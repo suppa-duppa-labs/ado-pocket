@@ -164,6 +164,19 @@ test "an update is offered only when it is newer and made for the Mac" {
     assert !offers("v1.1.0", "source.zip")
 }
 
+test "a look for updates that got no answer is repeated, a refused one is not" {
+    let s = State { net: Net.new() }
+    handle(mut s, .Tick)
+    assert s.net.out.len() == 0
+    comes(mut s, .Feed, 0, "")
+    handle(mut s, .Tick)
+    handle(mut s, .Tick)
+    assert s.net.out.len() == 1
+    comes(mut s, .Feed, 403, "{}")
+    handle(mut s, .Tick)
+    assert s.net.out.len() == 1
+}
+
 test "a long column draws only what is on screen and stops at its ends" {
     let r = Reel.new()
     r.fill([20.0 for _ in 0..100])

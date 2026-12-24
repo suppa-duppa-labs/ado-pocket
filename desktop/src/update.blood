@@ -259,6 +259,7 @@ priv fn sign_in(mut s: State) {
 }
 
 priv fn State.tick(mut s: State) {
+    if s.feed_missed { s.feed_missed = false; s.net.ask(.Feed, "GET", FEED) }
     if !(s.phase is .In) { return }
     if s.watches_run() { if s.run is .Some(r) { s.load_run(r.id) }; s.load_log() }
 }

@@ -186,6 +186,7 @@ pub fn version_number(tag: str) -> u64 {
 
 priv fn feed_came(mut s: State, status: i32, body: [u8]) {
     let asked = std.mem.replace(mut s.curious, false)
+    s.feed_missed = status == 0
     let .Some(r) = read<Release>(status, body) else { if asked { s.say("No update could be found", true) }; return }
     let version = r.tag_name.replace("v", "")
     if version_number(version) <= version_number(s.version) { if asked { s.say("ADO Pocket is up to date") }; return }

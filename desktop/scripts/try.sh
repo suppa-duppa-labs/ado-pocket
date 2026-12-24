@@ -1,6 +1,7 @@
 #!/bin/bash
 # On a Mac nobody is using: installs the app from its disk image, opens it, has it update itself, closes and
-# reopens its window, and checks that it starts and stops what it carries.
+# reopens its window, and checks that it starts and stops what it carries. The feed is not there yet when the app
+# first asks for it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 seen=$PWD/out/try
@@ -60,13 +61,17 @@ hdiutil detach -quiet "/Volumes/ADO Pocket"
 
 scripts/package.sh 1.0.1
 echo '{"tag_name":"v1.0.1","assets":[{"name":"ADO-Pocket-1.0.1-mac.zip","browser_download_url":"http://127.0.0.1:8123/ADO-Pocket-1.0.1-mac.zip"}]}' > out/feed.json
-python3 -m http.server 8123 --bind 127.0.0.1 -d out > /dev/null 2>&1 &
-feed=$!
 
 open --env ADO_POCKET_FEED=http://127.0.0.1:8123/feed.json "$app"
 within 20 runs Helpers/ado-pocket-engine
 sleep 3
 screencapture -x "$seen/start.png"
+
+python3 -m http.server 8123 --bind 127.0.0.1 -d out 2> "$seen/feed.log" &
+feed=$!
+within 45 grep feed.json "$seen/feed.log"
+sleep 2
+screencapture -x "$seen/offer.png"
 first=$(pgrep -f "MacOS/ADO Pocket")
 press middle 67 72
 within 60 is_version 1.0.1

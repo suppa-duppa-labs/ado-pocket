@@ -214,6 +214,7 @@ pub struct State {
     pub version: str = ""
     pub upgrade: Upgrade = .None
     pub curious: bool = false
+    pub feed_missed: bool = false
     pub clock: Clock = Clock {}
     pub system_dark: bool = true
     pub live: bool = false
