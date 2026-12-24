@@ -60,7 +60,10 @@ if [ -n "${SIGNING_KEY:-}" ]; then
   security unlock-keychain -p "$password" "$keychain"
   security import "$SIGNING_KEY" -k "$keychain" -P "$password" -T /usr/bin/codesign > /dev/null
   security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+  # Some versions of macOS only sign with a key that is in the search list. Deleting the keychain takes it off again.
+  security list-keychains -d user | tr -d '"' | xargs security list-keychains -d user -s "$keychain"
   identity=$(security find-identity -p codesigning "$keychain" | awk '/ADO Pocket/ { print $2; exit }')
+  [ -n "$identity" ] || { echo "$SIGNING_KEY holds no key made by scripts/signing-key.sh" >&2; exit 1; }
   signing=(--options runtime --timestamp=none --sign "$identity" --keychain "$keychain")
 else
   signing=(--sign -)

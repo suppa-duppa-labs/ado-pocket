@@ -163,6 +163,7 @@ Building needs a Mac with the Command Line Tools and that version of Blood.
 
 | Command in `desktop`                         | What it does                                                     |
 | -------------------------------------------- | ---------------------------------------------------------------- |
+| `blood pkg fetch`                            | Fetches what it builds on, once                                  |
 | `blood check --all-errors`                   | Types                                                            |
 | `blood test`                                 | Tests                                                            |
 | `bun scripts/palettes.ts`                    | Makes `src/palettes.blood` from `shared/themes.ts`               |
