@@ -1,4 +1,4 @@
 env = false
 
 [test]
-preload = ["./test/env.ts"]
+preload = ["./test/setup.ts"]
