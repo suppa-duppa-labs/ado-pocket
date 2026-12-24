@@ -3,7 +3,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   AzureOrganization,
+  ChangedFile,
   DesktopState,
+  FileDiff,
   PhoneAccess,
   PrDetail,
   PrSummary,
@@ -69,11 +71,16 @@ test('someone new signs in with Microsoft, picks a project and reviews, with no 
   });
   expect((await app.ok<PrPage>('GET', '/prs?status=active')).prs.length).toBeGreaterThan(0);
   const pr = await app.ok<PrDetail>('GET', '/prs/101');
-  const { files } = await app.ok<{ files: unknown[] }>(
+  const { files } = await app.ok<{ files: ChangedFile[] }>(
     'GET',
     `/prs/101/files?base=${pr.baseSha}&head=${pr.headSha}`,
   );
-  expect(files.length).toBe(5);
+  const values = files.at(-1) as ChangedFile;
+  const diff = await app.ok<FileDiff>(
+    'GET',
+    `/repos/${pr.repo.id}/diff?base=${pr.baseSha}&head=${pr.headSha}&path=${values.path}&oldSha=${values.oldSha}&newSha=${values.newSha}`,
+  );
+  expect(diff).toMatchObject({ kind: 'text', newTotal: 200 });
 });
 
 test('an access token works in place of a Microsoft sign-in, and a wrong one says so', async () => {

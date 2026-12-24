@@ -1,10 +1,14 @@
 import { join } from 'node:path';
 
+const command = process.env.ENGINE
+  ? [process.env.ENGINE]
+  : ['bun', join(import.meta.dir, '../server/desktop/main.ts')];
+
 type Options = { home: string; web: string; env: Record<string, string>; settings?: object };
 
 /** Starts the engine the way the Mac app does: settings on its input, its port on its output. */
 export async function startEngine({ home, web, env, settings }: Options) {
-  const engine = Bun.spawn(['bun', join(import.meta.dir, '../server/desktop/main.ts')], {
+  const engine = Bun.spawn(command, {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'inherit',

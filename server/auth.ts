@@ -1,12 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import {
-  type AuthenticationResponseJSON,
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  type RegistrationResponseJSON,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-} from '@simplewebauthn/server';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Access } from './access';
@@ -14,6 +7,8 @@ import type { Access } from './access';
 /** `origin` is the address this request came in on; `local` marks the app this server is part of. */
 export type Env = { Bindings: { origin: string; local?: boolean } };
 
+/** Loaded only where people sign in with passkeys, which the Mac app never does. */
+const webauthn = () => import('@simplewebauthn/server');
 const COOKIE = 'ado_pocket';
 const SESSION_AGE_S = 180 * 24 * 3600;
 const CHALLENGE_AGE_MS = 5 * 60_000;
@@ -151,7 +146,7 @@ export function createAuth(access: Access) {
     },
 
     async registrationOptions({ env }: Context<Env>) {
-      const options = await generateRegistrationOptions({
+      const options = await (await webauthn()).generateRegistrationOptions({
         rpName: 'ADO Pocket',
         rpID: hostOf(env.origin),
         userName: 'ADO Pocket',
@@ -165,7 +160,7 @@ export function createAuth(access: Access) {
     },
 
     async register(c: Context<Env>, response: RegistrationResponseJSON): Promise<boolean> {
-      const result = await verifyRegistrationResponse({
+      const result = await (await webauthn()).verifyRegistrationResponse({
         response,
         expectedChallenge: redeem,
         expectedOrigin: c.env.origin,
@@ -186,7 +181,7 @@ export function createAuth(access: Access) {
     },
 
     async signInOptions({ env }: Context<Env>) {
-      const options = await generateAuthenticationOptions({
+      const options = await (await webauthn()).generateAuthenticationOptions({
         rpID: hostOf(env.origin),
         userVerification: 'required',
       });
@@ -201,7 +196,7 @@ export function createAuth(access: Access) {
         failures.push(Date.now());
         return false;
       }
-      const result = await verifyAuthenticationResponse({
+      const result = await (await webauthn()).verifyAuthenticationResponse({
         response,
         expectedChallenge: redeem,
         expectedOrigin: c.env.origin,
