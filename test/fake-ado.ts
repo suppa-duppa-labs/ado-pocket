@@ -1,0 +1,581 @@
+import { Hono } from 'hono';
+import type {
+  RawComment,
+  RawEvaluation,
+  RawIdentity,
+  RawIteration,
+  RawPr,
+  RawThread,
+} from '../server/ado/raw';
+import { createFakePipelines, MERGE_COMMIT } from './fake-pipelines';
+import { buildFixture } from './fixture-repo';
+
+const PROJECT = '11111111-1111-4111-8111-111111111111';
+export const PROJECT_NAME = 'Web Shop';
+export const REPO = '22222222-2222-4222-8222-222222222222';
+export const LOCKED_REPO = '33333333-3333-4333-8333-333333333333';
+export const API_REPO = '44444444-4444-4444-8444-444444444444';
+export const me: RawIdentity = {
+  id: 'aaaaaaaa-0000-4000-8000-000000000001',
+  displayName: 'Sam Reid - Acme',
+};
+export const ana: RawIdentity = {
+  id: 'aaaaaaaa-0000-4000-8000-000000000002',
+  displayName: 'Ana Torres - Acme',
+};
+export const lee: RawIdentity = { id: 'aaaaaaaa-0000-4000-8000-000000000003', displayName: 'Lee Park' };
+const people = [me, ana, lee];
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+const picture = (label: string, color: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="${color}"/><text x="80" y="160" font-size="96" fill="#fff" font-family="sans-serif">${label}</text></svg>`;
+
+type State = {
+  prs: Map<number, RawPr>;
+  threads: Map<number, RawThread[]>;
+  iterations: Map<number, RawIteration[]>;
+  evaluations: Map<number, RawEvaluation[]>;
+  labels: Map<number, string[]>;
+  workItems: Map<number, number[]>;
+  attachments: Map<string, Uint8Array | string>;
+  writes: { method: string; path: string; body: unknown }[];
+  signedOut: boolean;
+  failNext: { path: RegExp; status: number; message: string } | null;
+};
+
+const now = () => new Date().toISOString();
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+const approverPolicy = (status: RawEvaluation['status']): RawEvaluation => ({
+  evaluationId: crypto.randomUUID(),
+  status,
+  configuration: {
+    id: 1,
+    isBlocking: true,
+    isEnabled: true,
+    type: { id: 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd', displayName: 'Minimum number of reviewers' },
+    settings: { minimumApproverCount: 1 },
+  },
+});
+const buildPolicy = (status: RawEvaluation['status']): RawEvaluation => ({
+  evaluationId: crypto.randomUUID(),
+  status,
+  context: { buildId: 9002 },
+  configuration: {
+    id: 2,
+    isBlocking: true,
+    isEnabled: true,
+    type: { id: '0609b952-1397-4640-95ec-e00a01b2c241', displayName: 'Build' },
+    settings: { displayName: 'Unit tests' },
+  },
+});
+
+export function createFakeAdo(root: string, port = 0) {
+  const fixture = buildFixture(root, REPO);
+  let nextId = 5000;
+  const id = () => nextId++;
+  const state: State = {
+    prs: new Map(),
+    threads: new Map(),
+    iterations: new Map(),
+    evaluations: new Map(),
+    labels: new Map(),
+    workItems: new Map(),
+    attachments: new Map(),
+    writes: [],
+    signedOut: false,
+    failNext: null,
+  };
+  const app = new Hono();
+  const pipelines = createFakePipelines({
+    project: PROJECT_NAME,
+    repos: { app: REPO, api: API_REPO, infrastructure: LOCKED_REPO },
+    me,
+    ana,
+    lee,
+  });
+  let base = '';
+
+  const comment = (author: RawIdentity, content: string, parent = 0, at = now()): RawComment => ({
+    id: parent === 0 ? 1 : id(),
+    parentCommentId: parent,
+    author,
+    content,
+    publishedDate: at,
+    lastContentUpdatedDate: at,
+    commentType: 'text',
+    usersLiked: [],
+  });
+  const addPr = (
+    pr: Partial<RawPr> & Pick<RawPr, 'pullRequestId' | 'title' | 'createdBy'>,
+    heads: string[],
+  ) => {
+    const full: RawPr = {
+      repository: { id: REPO, name: 'acme-shop-app' },
+      creationDate: hoursAgo(3),
+      status: 'active',
+      isDraft: false,
+      sourceRefName: 'refs/heads/feature/values',
+      targetRefName: 'refs/heads/main',
+      mergeStatus: 'succeeded',
+      reviewers: [],
+      lastMergeSourceCommit: { commitId: heads.at(-1) ?? '' },
+      lastMergeTargetCommit: { commitId: fixture.base },
+      ...pr,
+    };
+    state.prs.set(full.pullRequestId, full);
+    state.threads.set(full.pullRequestId, []);
+    state.labels.set(full.pullRequestId, []);
+    state.workItems.set(full.pullRequestId, []);
+    state.evaluations.set(full.pullRequestId, [approverPolicy('queued')]);
+    state.iterations.set(
+      full.pullRequestId,
+      heads.map((h, i) => ({
+        id: i + 1,
+        createdDate: hoursAgo(3 - i),
+        author: full.createdBy,
+        sourceRefCommit: { commitId: h },
+        commonRefCommit: { commitId: fixture.base },
+      })),
+    );
+    return full;
+  };
+
+  const attachment = (pr: number, name: string) =>
+    `${base}/${PROJECT}/_apis/git/repositories/${REPO}/pullRequests/${pr}/attachments/${name}`;
+
+  function seed() {
+    state.attachments.set('101/before.svg', picture('Before', '#8a3ffc'));
+    state.attachments.set('101/after.svg', picture('After', '#1192e8'));
+    addPr(
+      {
+        pullRequestId: 101,
+        title: 'Spell out one hundred and select the email',
+        createdBy: ana,
+        reviewers: [{ ...me, vote: 0, isRequired: true }],
+        description: [
+          'Values read better in words.',
+          'Second line of the same paragraph.',
+          '',
+          '| Before | After |',
+          '| --- | --- |',
+          `| ![Before](${attachment(101, 'before.svg')}) | [![After](${attachment(101, 'after.svg')})](${attachment(101, 'after.svg')}) |`,
+          '',
+          `Thanks @<${me.id.toUpperCase()}>, see !102 and #4321.`,
+        ].join('\n'),
+      },
+      [fixture.update1, fixture.update2],
+    );
+    state.threads.set(101, [
+      {
+        id: id(),
+        publishedDate: hoursAgo(2),
+        status: 'active',
+        comments: [comment(ana, 'Should this stay a **number**?', 0, hoursAgo(2))],
+        threadContext: {
+          filePath: '/src/values.ts',
+          rightFileStart: { line: 100, offset: 1 },
+          rightFileEnd: { line: 100, offset: 20 },
+        },
+      },
+      {
+        id: id(),
+        publishedDate: hoursAgo(1),
+        comments: [{ ...comment(ana, 'pushed', 0, hoursAgo(1)), commentType: 'system' }],
+        threadContext: null,
+        properties: {
+          CodeReviewThreadType: { $value: 'RefUpdate' },
+          CodeReviewRefNewCommitsCount: { $value: 1 },
+          CodeReviewRefUpdatedByIdentity: { $value: '1' },
+        },
+        identities: { '1': ana },
+      },
+    ]);
+    addPr(
+      {
+        pullRequestId: 102,
+        title: 'Correct value five',
+        createdBy: me,
+        sourceRefName: 'refs/heads/fix/mine',
+        description: 'Value five was wrong.',
+        reviewers: [{ ...ana, vote: 0 }],
+      },
+      [fixture.mineHead],
+    );
+    addPr(
+      {
+        pullRequestId: 103,
+        title: 'Somebody else entirely',
+        createdBy: lee,
+        reviewers: [{ ...ana, vote: 10 }],
+      },
+      [fixture.update1],
+    );
+    addPr(
+      {
+        pullRequestId: 104,
+        title: 'Mine with a failed build and conflicts',
+        createdBy: me,
+        mergeStatus: 'conflicts',
+        sourceRefName: 'refs/heads/fix/mine',
+      },
+      [fixture.mineHead],
+    );
+    state.evaluations.set(104, [approverPolicy('approved'), buildPolicy('rejected')]);
+    addPr(
+      {
+        pullRequestId: 90,
+        title: 'Finished earlier',
+        createdBy: me,
+        status: 'completed',
+        closedDate: hoursAgo(30),
+        lastMergeCommit: { commitId: MERGE_COMMIT },
+      },
+      [fixture.mineHead],
+    );
+  }
+
+  const missing = (message: string) => ({ message: `TF401180: ${message}`, typeKey: 'NotFound' });
+  const findPr = (value: string) => state.prs.get(Number(value));
+  const findThread = (pr: string, thread: string) =>
+    state.threads.get(Number(pr))?.find((t) => t.id === Number(thread));
+
+  app.use(async (c, next) => {
+    if (state.signedOut) return c.text('<html>sign in</html>', 203 as 200);
+    if (c.req.header('authorization') !== 'Bearer fake') return c.text('', 401);
+    const path = new URL(c.req.url).pathname;
+    if (c.req.method !== 'GET') {
+      const type = c.req.header('content-type') ?? '';
+      const body = type.includes('json')
+        ? await c.req.raw
+            .clone()
+            .json()
+            .catch(() => null)
+        : null;
+      if (!path.includes('IdentityPicker')) state.writes.push({ method: c.req.method, path, body });
+    }
+    if (state.failNext?.path.test(`${c.req.method} ${path}`)) {
+      const { status, message } = state.failNext;
+      state.failNext = null;
+      return c.json({ message }, status as 400);
+    }
+    await next();
+  });
+
+  app.get('/_apis/connectionData', (c) =>
+    c.json({ authenticatedUser: { id: me.id, providerDisplayName: me.displayName } }),
+  );
+  app.get(`/_apis/projects/${PROJECT_NAME}`, (c) => c.json({ id: PROJECT, name: PROJECT_NAME }));
+  app.get('/_apis/teams', (c) => c.json({ value: [] }));
+  app.get('/_apis/GraphProfile/MemberAvatars/:id', (c) => c.json(missing('no avatar'), 404));
+  app.get('/_apis/permissions/:ns/:bit', (c) =>
+    c.json({ value: [(c.req.query('tokens') ?? '').startsWith(`repoV2/${PROJECT}/${REPO}/`)] }),
+  );
+  app.get('/_apis/identities', (c) => {
+    const wanted = (c.req.query('identityIds') ?? '').split(',');
+    const found = people.filter((p) => wanted.includes(p.id));
+    return c.json({ value: found.map((p) => ({ id: p.id, providerDisplayName: p.displayName })) });
+  });
+  app.post('/_apis/IdentityPicker/Identities', async (c) => {
+    const { query } = await c.req.json<{ query: string }>();
+    const found = people.filter((p) => p.displayName.toLowerCase().includes(query.toLowerCase()));
+    return c.json({
+      results: [{ identities: found.map((p) => ({ localId: p.id, displayName: p.displayName })) }],
+    });
+  });
+
+  const git = new Hono();
+  git.get('/repositories', (c) =>
+    c.json({
+      value: [
+        { id: REPO, name: 'acme-shop-app', defaultBranch: 'refs/heads/main' },
+        {
+          id: API_REPO,
+          name: 'acme-shop-api',
+          defaultBranch: 'refs/heads/main',
+        },
+        { id: LOCKED_REPO, name: 'infrastructure', defaultBranch: 'refs/heads/main' },
+      ],
+    }),
+  );
+  git.get('/repositories/:repo/refs', (c) => {
+    const refs = ['heads/main', 'heads/feature/values', 'heads/fix/mine', 'tags/1.3.0', 'tags/1.4.0'];
+    const wanted = refs.filter((r) => r.startsWith(c.req.query('filter') ?? ''));
+    return c.json({ value: wanted.map((name) => ({ name: `refs/${name}` })) });
+  });
+  git.get('/pullrequests', (c) => {
+    const status = c.req.query('searchCriteria.status');
+    const found = [...state.prs.values()].filter((p) => p.status === status);
+    const skip = Number(c.req.query('$skip') ?? 0);
+    return c.json({ value: found.sort((a, b) => b.pullRequestId - a.pullRequestId).slice(skip) });
+  });
+  git.get('/pullrequests/:pr', (c) => {
+    const pr = findPr(c.req.param('pr'));
+    return pr ? c.json(pr) : c.json(missing('The requested pull request was not found.'), 404);
+  });
+  git.post('/repositories/:repo/pullrequests', async (c) => {
+    const body = await c.req.json<Partial<RawPr>>();
+    const pr = addPr(
+      {
+        ...body,
+        pullRequestId: id(),
+        title: body.title ?? '',
+        createdBy: me,
+        reviewers: (body.reviewers ?? []).map((r) => ({
+          ...(people.find((p) => p.id === r.id) ?? lee),
+          vote: 0,
+          isRequired: r.isRequired,
+        })),
+      },
+      [fixture.mineHead],
+    );
+    return c.json(pr, 201);
+  });
+
+  const pr = new Hono<{ Variables: { pr: RawPr } }>().basePath('/repositories/:repo/pullRequests/:pr');
+  pr.use(async (c, next) => {
+    const found = findPr(c.req.param('pr') ?? '');
+    if (!found) return c.json(missing('The requested pull request was not found.'), 404);
+    c.set('pr', found);
+    await next();
+  });
+  pr.get('/', (c) => c.json(c.get('pr')));
+  pr.patch('/', async (c) => {
+    const target = c.get('pr');
+    const body = await c.req.json<Partial<RawPr> & { completionOptions?: { bypassPolicy?: boolean } }>();
+    if (body.status === 'completed') {
+      const head = state.iterations.get(target.pullRequestId)?.at(-1)?.sourceRefCommit.commitId;
+      if (body.lastMergeSourceCommit?.commitId !== head) {
+        return c.json({ message: 'TF401192: The source branch has been updated.' }, 409);
+      }
+      const unmet = state.evaluations.get(target.pullRequestId)?.some((e) => e.status !== 'approved');
+      if (unmet && !body.completionOptions?.bypassPolicy) {
+        return c.json(
+          { message: 'TF402455: Pushes to this branch are not permitted; a policy is not met.' },
+          403,
+        );
+      }
+      Object.assign(target, { completionOptions: body.completionOptions, completionQueueTime: now() });
+      setTimeout(() => Object.assign(target, { status: 'completed', closedDate: now() }), 300);
+      return c.json({ ...target, mergeStatus: 'queued' });
+    }
+    if (body.autoCompleteSetBy) {
+      const off = /^0+-/.test(body.autoCompleteSetBy.id);
+      target.autoCompleteSetBy = off ? undefined : me;
+      if (body.completionOptions) target.completionOptions = body.completionOptions;
+      return c.json(target);
+    }
+    if (body.status === 'abandoned') target.closedDate = now();
+    Object.assign(target, body);
+    return c.json(target);
+  });
+  pr.get('/iterations', (c) => c.json({ value: state.iterations.get(c.get('pr').pullRequestId) }));
+  pr.get('/iterations/:n/changes', (c) =>
+    c.json({
+      changeEntries: fixture.files.map((path, i) => ({
+        changeTrackingId: i + 1,
+        item: { path: `/${path}` },
+      })),
+    }),
+  );
+  pr.get('/commits', (c) => {
+    const iterations = state.iterations.get(c.get('pr').pullRequestId) ?? [];
+    return c.json({
+      value: [...iterations].reverse().map((i) => ({
+        commitId: i.sourceRefCommit.commitId,
+        comment: `Update ${i.id}\n\nDetails of update ${i.id}`,
+        author: { name: i.author.displayName, date: i.createdDate },
+      })),
+    });
+  });
+  pr.get('/statuses', (c) => c.json({ value: [] }));
+  pr.get('/conflicts', (c) => c.json({ value: [{ conflictPath: '/src/values.ts' }] }));
+  pr.get('/labels', (c) =>
+    c.json({ value: state.labels.get(c.get('pr').pullRequestId)?.map((name) => ({ name, active: true })) }),
+  );
+  pr.post('/labels', async (c) => {
+    state.labels.get(c.get('pr').pullRequestId)?.push((await c.req.json<{ name: string }>()).name);
+    return c.json({});
+  });
+  pr.delete('/labels/:name', (c) => {
+    const key = c.get('pr').pullRequestId;
+    state.labels.set(key, state.labels.get(key)?.filter((l) => l !== c.req.param('name')) ?? []);
+    return c.body(null, 204);
+  });
+  pr.get('/workitems', (c) =>
+    c.json({ value: state.workItems.get(c.get('pr').pullRequestId)?.map((n) => ({ id: String(n) })) }),
+  );
+  pr.on(['PUT', 'PATCH'], '/reviewers/:id', async (c) => {
+    const target = c.get('pr');
+    const body = await c.req.json<{ vote?: number; isRequired?: boolean }>();
+    if (body.vote && target.isDraft)
+      return c.json({ message: 'You cannot vote on draft pull requests.' }, 400);
+    const known = target.reviewers.find((r) => r.id === c.req.param('id'));
+    if (known) Object.assign(known, body);
+    else
+      target.reviewers.push({ ...(people.find((p) => p.id === c.req.param('id')) ?? lee), vote: 0, ...body });
+    if (target.reviewers.some((r) => r.vote >= 5 && r.id !== target.createdBy.id)) {
+      for (const e of state.evaluations.get(target.pullRequestId) ?? []) {
+        if (e.configuration.settings.minimumApproverCount) e.status = 'approved';
+      }
+    }
+    return c.json({});
+  });
+  pr.delete('/reviewers/:id', (c) => {
+    const target = c.get('pr');
+    target.reviewers = target.reviewers.filter((r) => r.id !== c.req.param('id'));
+    return c.body(null, 204);
+  });
+  pr.get('/threads', (c) => c.json({ value: state.threads.get(c.get('pr').pullRequestId) }));
+  pr.post('/threads', async (c) => {
+    const body = await c.req.json<Pick<RawThread, 'comments' | 'threadContext'>>();
+    const thread: RawThread = {
+      id: id(),
+      publishedDate: now(),
+      status: 'active',
+      comments: [comment(me, body.comments[0]?.content ?? '')],
+      threadContext: body.threadContext ?? null,
+    };
+    state.threads.get(c.get('pr').pullRequestId)?.push(thread);
+    return c.json(thread);
+  });
+  pr.patch('/threads/:thread', async (c) => {
+    const names = ['', 'active', 'fixed', 'wontFix', 'closed', 'byDesign', 'pending'];
+    const thread = findThread(c.req.param('pr') ?? '', c.req.param('thread'));
+    if (thread) thread.status = names[(await c.req.json<{ status: number }>()).status];
+    return c.json(thread);
+  });
+  pr.post('/threads/:thread/comments', async (c) => {
+    const thread = findThread(c.req.param('pr') ?? '', c.req.param('thread'));
+    const created = comment(me, (await c.req.json<{ content: string }>()).content, 1);
+    thread?.comments.push(created);
+    return c.json(created);
+  });
+  pr.patch('/threads/:thread/comments/:comment', async (c) => {
+    const thread = findThread(c.req.param('pr') ?? '', c.req.param('thread'));
+    const found = thread?.comments.find((x) => x.id === Number(c.req.param('comment')));
+    const { content } = await c.req.json<{ content: string }>();
+    if (found)
+      Object.assign(found, { content, lastContentUpdatedDate: new Date(Date.now() + 1000).toISOString() });
+    return c.json(found);
+  });
+  pr.delete('/threads/:thread/comments/:comment', (c) => {
+    const thread = findThread(c.req.param('pr') ?? '', c.req.param('thread'));
+    const found = thread?.comments.find((x) => x.id === Number(c.req.param('comment')));
+    if (found) found.isDeleted = true;
+    return c.body(null, 200);
+  });
+  pr.on(['POST', 'DELETE'], '/threads/:thread/comments/:comment/likes', (c) => {
+    const thread = findThread(c.req.param('pr') ?? '', c.req.param('thread'));
+    const found = thread?.comments.find((x) => x.id === Number(c.req.param('comment')));
+    if (found) found.usersLiked = c.req.method === 'POST' ? [me] : [];
+    return c.body(null, 200);
+  });
+  pr.post('/attachments/:name', async (c) => {
+    const key = `${c.get('pr').pullRequestId}/${c.req.param('name')}`;
+    state.attachments.set(key, new Uint8Array(await c.req.arrayBuffer()));
+    return c.json({ url: attachment(c.get('pr').pullRequestId, c.req.param('name')) }, 201);
+  });
+  pr.get('/attachments/:name', (c) => {
+    const found = state.attachments.get(`${c.get('pr').pullRequestId}/${c.req.param('name')}`);
+    return found ? new Response(found as BodyInit) : c.body(PNG);
+  });
+
+  git.post('/repositories/:repo/reverts', (c) => c.json({ revertId: 1, status: 'queued' }));
+  git.get('/repositories/:repo/reverts/:id', (c) => c.json({ revertId: 1, status: 'completed' }));
+  git.post('/repositories/:repo/cherryPicks', (c) => c.json({ cherryPickId: 2, status: 'queued' }));
+  git.get('/repositories/:repo/cherryPicks/:id', (c) =>
+    c.json({ cherryPickId: 2, status: 'failed', detailedStatus: { conflict: true } }),
+  );
+  git.route('/', pr);
+  for (const project of [PROJECT, PROJECT_NAME]) app.route(`/${project}/_apis/git`, git);
+  app.route('/', pipelines.api);
+
+  app.get(`/${PROJECT_NAME}/_apis/policy/evaluations`, (c) => {
+    const [, project, pr] =
+      /^vstfs:\/\/\/CodeReview\/CodeReviewId\/(.+)\/(\d+)$/.exec(c.req.query('artifactId') ?? '') ?? [];
+    if (project !== PROJECT) return c.json({ message: 'Artifacts need the id of the project.' }, 400);
+    const key = Number(pr);
+    return c.json({ value: state.evaluations.get(key) ?? [] });
+  });
+  app.patch(`/${PROJECT_NAME}/_apis/policy/evaluations/:id`, (c) => {
+    for (const list of state.evaluations.values()) {
+      for (const e of list) if (e.evaluationId === c.req.param('id')) e.status = 'running';
+    }
+    return c.json({});
+  });
+  app.get(`/${PROJECT_NAME}/_apis/wit/workitems`, (c) =>
+    c.json({
+      value: (c.req.query('ids') ?? '').split(',').map((n) => ({
+        id: Number(n),
+        fields: {
+          'System.Title': `Story ${n}`,
+          'System.WorkItemType': 'User Story',
+          'System.State': 'Active',
+        },
+      })),
+    }),
+  );
+  app.get(`/${PROJECT_NAME}/_apis/wit/workitems/:id`, (c) => {
+    const n = Number(c.req.param('id'));
+    const linked = [...state.workItems].filter(([, items]) => items.includes(n));
+    return c.json({
+      rev: 3,
+      relations: linked.map(([p]) => ({ url: `vstfs:///Git/PullRequestId/${PROJECT}%2F${REPO}%2F${p}` })),
+    });
+  });
+  app.patch(`/${PROJECT_NAME}/_apis/wit/workitems/:id`, async (c) => {
+    const n = Number(c.req.param('id'));
+    const ops = await c.req.json<{ op: string; value?: { url: string } }[]>();
+    for (const op of ops) {
+      const target = Number(op.value?.url?.split('%2F').at(-1));
+      if (op.op === 'add') state.workItems.get(target)?.push(n);
+      if (op.op === 'remove') {
+        for (const [p, items] of state.workItems)
+          state.workItems.set(
+            p,
+            items.filter((i) => i !== n),
+          );
+      }
+    }
+    return c.json({});
+  });
+
+  const server = Bun.serve({ hostname: '127.0.0.1', port, fetch: app.fetch });
+  base = `http://127.0.0.1:${server.port}`;
+  seed();
+  return {
+    url: base,
+    fixture,
+    state,
+    pipelines,
+    comment,
+    addThread(prId: number, author: RawIdentity, content: string) {
+      const thread: RawThread = {
+        id: id(),
+        publishedDate: now(),
+        status: 'active',
+        comments: [comment(author, content)],
+        threadContext: null,
+      };
+      state.threads.get(prId)?.push(thread);
+      return thread;
+    },
+    push(prId: number, sha: string) {
+      const target = state.prs.get(prId);
+      const list = state.iterations.get(prId);
+      if (!target || !list) return;
+      target.lastMergeSourceCommit = { commitId: sha };
+      list.push({
+        id: list.length + 1,
+        createdDate: now(),
+        author: target.createdBy,
+        sourceRefCommit: { commitId: sha },
+        commonRefCommit: { commitId: fixture.base },
+      });
+    },
+    stop: () => server.stop(true),
+  };
+}

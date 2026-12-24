@@ -1,0 +1,23 @@
+import { ado, origin } from '../test/env';
+import '../server/index';
+import { config } from '../server/config';
+import { openStore } from '../server/store';
+import { signIn } from '../test/session';
+
+if (config.adoBase !== ado.url || config.adoToken !== 'fake')
+  throw new Error('Tests must use the fake server');
+
+const store = openStore(config.dataDir);
+Bun.serve({
+  hostname: '127.0.0.1',
+  port: Number(process.env.CONTROL_PORT),
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === '/session') return new Response(signIn(store));
+    if (url.pathname === '/setup-link')
+      return new Response(`${origin}/setup#${store.get('setupCode') ?? ''}`);
+    if (url.pathname === '/writes') return Response.json(ado.state.writes);
+    if (url.pathname === '/pr') return Response.json(ado.state.prs.get(Number(url.searchParams.get('id'))));
+    return new Response('ok');
+  },
+});

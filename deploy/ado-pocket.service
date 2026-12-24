@@ -1,0 +1,13 @@
+[Unit]
+Description=ADO Pocket
+
+[Service]
+WorkingDirectory=%h/ado-pocket
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.bun/bin/bun --env-file=.env server/index.ts
+Restart=always
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

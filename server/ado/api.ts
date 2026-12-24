@@ -1,0 +1,552 @@
+import type {
+  CompletionDefaults,
+  MergeStrategy,
+  NewComment,
+  Person,
+  PrDetail,
+  PrStatus,
+  Repo,
+  ThreadStatus,
+  Vote,
+  WorkItem,
+} from '../../shared/types';
+import { cached } from '../cached';
+import { config } from '../config';
+import { AdoError, ado, adoFetch } from './client';
+import {
+  checks,
+  isHuman,
+  lastReviewedUpdate,
+  type Me,
+  needsResolving,
+  person,
+  refName,
+  shortName,
+  strategy,
+  summary,
+  thread,
+  timelineEvent,
+  update,
+} from './map';
+import type { List, RawCommit, RawEvaluation, RawIteration, RawPr, RawStatus, RawThread } from './raw';
+
+const project = config.adoProject;
+const git = `${project}/_apis/git`;
+const GIT_SECURITY = '2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87';
+const BYPASS_PULL_REQUEST_POLICY = 32768;
+const IDENTITY_BASE = config.adoBase.replace('//dev.azure.com', '//vssps.dev.azure.com');
+const MENTION = /@<([0-9A-F-]{36})>/gi;
+
+export type Extras = { activeThreads: number; failedChecks: number; unread: boolean };
+export type PrRef = { id: number; repoId: string };
+
+const prPath = (pr: PrRef) => `${git}/repositories/${pr.repoId}/pullRequests/${pr.id}`;
+
+const projectId = cached(
+  Number.POSITIVE_INFINITY,
+  async () => (await ado<{ id: string }>(`_apis/projects/${project}`)).id,
+);
+
+let meJob: Promise<Me> | null = null;
+export function whoAmI(): Promise<Me> {
+  meJob ??= (async () => {
+    const [{ authenticatedUser }, teams] = await Promise.all([
+      ado<{ authenticatedUser: { id: string; providerDisplayName: string } }>('_apis/connectionData', {
+        version: '7.1-preview.1',
+      }),
+      ado<List<{ id: string }>>('_apis/teams', { query: { $mine: true }, version: '7.1-preview.3' }),
+    ]);
+    return {
+      id: authenticatedUser.id,
+      name: shortName(authenticatedUser.providerDisplayName),
+      teams: teams.value.map((t) => t.id),
+    };
+  })();
+  meJob.catch(() => {
+    meJob = null;
+  });
+  return meJob;
+}
+
+let reposJob: { at: number; job: Promise<Map<string, Repo>> } | null = null;
+export function repositories(): Promise<Map<string, Repo>> {
+  if (reposJob && Date.now() - reposJob.at < 10 * 60_000) return reposJob.job;
+  const job = ado<List<{ id: string; name: string; defaultBranch?: string; isDisabled?: boolean }>>(
+    `${git}/repositories`,
+  ).then(
+    ({ value }) =>
+      new Map(
+        value
+          .filter((r) => !r.isDisabled)
+          .map((r) => [
+            r.id,
+            {
+              id: r.id,
+              name: r.name,
+              short: shortName(r.name),
+              defaultBranch: (r.defaultBranch ?? 'refs/heads/main').replace('refs/heads/', ''),
+            },
+          ]),
+      ),
+  );
+  reposJob = { at: Date.now(), job };
+  job.catch(() => {
+    reposJob = null;
+  });
+  return job;
+}
+
+export async function listPrs(status: PrStatus, top = 200, skip = 0): Promise<RawPr[]> {
+  const { value } = await ado<List<RawPr>>(`${git}/pullrequests`, {
+    query: { 'searchCriteria.status': status, $top: top, $skip: skip },
+  });
+  return value;
+}
+
+export const rawPr = (pr: PrRef) => ado<RawPr>(prPath(pr));
+
+export async function findPr(id: number): Promise<RawPr> {
+  return ado<RawPr>(`${git}/pullrequests/${id}`);
+}
+
+const rawThreads = async (pr: PrRef, iteration?: number) =>
+  (
+    await ado<List<RawThread>>(`${prPath(pr)}/threads`, {
+      query: iteration ? { $iteration: iteration, $baseIteration: 0 } : {},
+    })
+  ).value;
+
+const rawEvaluations = async (id: number) =>
+  (
+    await ado<List<RawEvaluation>>(`${project}/_apis/policy/evaluations`, {
+      query: { artifactId: `vstfs:///CodeReview/CodeReviewId/${await projectId()}/${id}` },
+      version: '7.1-preview.1',
+    })
+  ).value;
+
+const rawStatuses = async (pr: PrRef) => (await ado<List<RawStatus>>(`${prPath(pr)}/statuses`)).value;
+
+export async function reviewState(pr: PrRef, me: Me) {
+  const [threads, evaluations, statuses] = await Promise.all([
+    rawThreads(pr),
+    rawEvaluations(pr.id),
+    rawStatuses(pr),
+  ]);
+  return {
+    threads: threads.filter(isHuman).map((t) => thread(t, me)),
+    checks: checks(evaluations, statuses),
+  };
+}
+
+const branchToken = async (repoId: string, branch: string) =>
+  `repoV2/${await projectId()}/${repoId}/refs/heads/${branch
+    .split('/')
+    .map((part) => Buffer.from(part, 'utf16le').toString('hex'))
+    .join('/')}`;
+
+const bypassCache = new Map<string, { at: number; value: boolean }>();
+async function canBypass(repoId: string, branch: string): Promise<boolean> {
+  const token = await branchToken(repoId, branch);
+  const hit = bypassCache.get(token);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
+  const { value } = await ado<List<boolean>>(
+    `_apis/permissions/${GIT_SECURITY}/${BYPASS_PULL_REQUEST_POLICY}`,
+    { query: { tokens: token } },
+  );
+  const allowed = value[0] === true;
+  bypassCache.set(token, { at: Date.now(), value: allowed });
+  return allowed;
+}
+
+async function workItems(pr: PrRef): Promise<WorkItem[]> {
+  const refs = (await ado<List<{ id: string }>>(`${prPath(pr)}/workitems`)).value;
+  if (refs.length === 0) return [];
+  const { value } = await ado<List<{ id: number; fields: Record<string, string> }>>(
+    `${project}/_apis/wit/workitems`,
+    {
+      query: {
+        ids: refs.map((r) => r.id).join(','),
+        fields: 'System.Title,System.WorkItemType,System.State',
+        errorPolicy: 'omit',
+      },
+    },
+  );
+  return value.filter(Boolean).map((w) => ({
+    id: w.id,
+    title: w.fields['System.Title'] ?? '',
+    type: w.fields['System.WorkItemType'] ?? '',
+    state: w.fields['System.State'] ?? '',
+    url: `${config.adoBase}/${project}/_workitems/edit/${w.id}`,
+  }));
+}
+
+const names = new Map<string, string>();
+async function resolveMentions(texts: string[], known: Person[]): Promise<Record<string, string>> {
+  for (const p of known) names.set(p.id.toLowerCase(), p.name);
+  const ids = new Set<string>();
+  for (const text of texts) for (const m of text.matchAll(MENTION)) if (m[1]) ids.add(m[1].toLowerCase());
+  const unknown = [...ids].filter((id) => !names.has(id));
+  if (unknown.length > 0) {
+    const found = await ado<List<{ id: string; providerDisplayName: string } | null>>(
+      `${IDENTITY_BASE}/_apis/identities`,
+      { query: { identityIds: unknown.join(',') } },
+    ).catch(() => ({ value: [] }));
+    for (const i of found.value) if (i) names.set(i.id.toLowerCase(), shortName(i.providerDisplayName));
+  }
+  return Object.fromEntries([...ids].map((id) => [id, names.get(id) ?? 'someone']));
+}
+
+export async function detail(
+  ref: PrRef,
+  me: Me,
+  unread: boolean,
+  defaults: Omit<CompletionDefaults, 'message'>,
+): Promise<PrDetail> {
+  const path = prPath(ref);
+  const [pr, iterations, evaluations, statuses, commits, labels, items, repos] = await Promise.all([
+    rawPr(ref),
+    ado<List<RawIteration>>(`${path}/iterations`),
+    rawEvaluations(ref.id),
+    rawStatuses(ref),
+    ado<List<RawCommit>>(`${path}/commits`, { query: { $top: 250 } }),
+    ado<List<{ name: string; active: boolean }>>(`${path}/labels`),
+    workItems(ref),
+    repositories(),
+  ]);
+  const updates = iterations.value.map(update);
+  const latest = updates.at(-1);
+  const [raw, bypass, conflicts] = await Promise.all([
+    rawThreads(ref, latest?.id),
+    canBypass(ref.repoId, pr.targetRefName.replace('refs/heads/', '')),
+    pr.mergeStatus === 'conflicts'
+      ? ado<List<{ conflictPath: string }>>(`${path}/conflicts`).catch(() => ({ value: [] }))
+      : { value: [] },
+  ]);
+  const threads = raw.filter(isHuman).map((t) => thread(t, me));
+  const allChecks = checks(evaluations, statuses);
+  const activeThreads = threads.filter(needsResolving).length;
+  const people = [person(pr.createdBy), ...pr.reviewers.map(person)];
+  for (const t of threads) for (const c of t.comments) people.push(c.author);
+  const base = summary(pr, me, repos, {
+    activeThreads,
+    failedChecks: allChecks.filter((c) => c.state === 'failed').length,
+    unread,
+  });
+  const description = pr.description ?? '';
+  return {
+    ...base,
+    headSha: latest?.head ?? base.headSha,
+    baseSha: latest?.base ?? pr.lastMergeTargetCommit?.commitId ?? '',
+    description,
+    updates,
+    commits: commits.value.map((c) => {
+      const [subject = '', ...rest] = c.comment.split('\n');
+      return {
+        sha: c.commitId,
+        subject,
+        body: rest.join('\n').trim(),
+        author: shortName(c.author.name),
+        at: c.author.date,
+      };
+    }),
+    checks: allChecks,
+    threads,
+    timeline: raw.map(timelineEvent).filter((e) => e !== null),
+    workItems: items,
+    labels: labels.value.filter((l) => l.active).map((l) => l.name),
+    conflictFiles: conflicts.value.map((c) => c.conflictPath.replace(/^\//, '')),
+    canBypass: bypass,
+    completion: {
+      strategy: strategy(pr.completionOptions?.mergeStrategy) ?? defaults.strategy,
+      deleteSource: pr.completionOptions?.deleteSourceBranch ?? defaults.deleteSource,
+      transitionWorkItems: pr.completionOptions?.transitionWorkItems ?? defaults.transitionWorkItems,
+      message:
+        pr.completionOptions?.mergeCommitMessage ??
+        `Merged PR ${pr.pullRequestId}: ${pr.title}${description ? `\n\n${description}` : ''}`,
+    },
+    lastVotedUpdate: lastReviewedUpdate(raw, updates, me),
+    mergeError: pr.status === 'active' ? (pr.mergeFailureMessage ?? null) : null,
+    mentions: await resolveMentions(
+      [description, ...threads.flatMap((t) => t.comments.map((c) => c.content))],
+      people,
+    ),
+    url: `${config.adoBase}/${project}/_git/${encodeURIComponent(pr.repository.name)}/pullrequest/${pr.pullRequestId}`,
+  };
+}
+
+const patchPr = (pr: PrRef, body: unknown) => ado<RawPr>(prPath(pr), { method: 'PATCH', body });
+
+export type PrEdit = {
+  title?: string;
+  description?: string;
+  isDraft?: boolean;
+  target?: string;
+  status?: 'active' | 'abandoned';
+};
+export function editPr(pr: PrRef, { target, ...rest }: PrEdit) {
+  return patchPr(pr, { ...rest, ...(target ? { targetRefName: refName(target) } : {}) });
+}
+
+export type Completion = {
+  strategy: MergeStrategy;
+  deleteSource: boolean;
+  transitionWorkItems: boolean;
+  message?: string;
+};
+
+const completionOptions = (o: Completion) => ({
+  mergeStrategy: o.strategy,
+  deleteSourceBranch: o.deleteSource,
+  transitionWorkItems: o.transitionWorkItems,
+  ...(o.message ? { mergeCommitMessage: o.message } : {}),
+});
+
+export async function completePr(
+  pr: PrRef,
+  o: Completion & { head: string; bypass: boolean; bypassReason?: string },
+): Promise<RawPr> {
+  let current = await patchPr(pr, {
+    status: 'completed',
+    lastMergeSourceCommit: { commitId: o.head },
+    completionOptions: {
+      ...completionOptions(o),
+      bypassPolicy: o.bypass,
+      ...(o.bypass && o.bypassReason ? { bypassReason: o.bypassReason } : {}),
+    },
+  });
+  for (let i = 0; i < 40 && current.status === 'active'; i++) {
+    if (i > 1 && !current.completionQueueTime && current.mergeStatus !== 'queued') break;
+    await Bun.sleep(i < 10 ? 500 : 1500);
+    current = await rawPr(pr);
+  }
+  if (current.status !== 'completed') {
+    const reason =
+      current.mergeStatus === 'conflicts'
+        ? 'The branch has conflicts with the target'
+        : (current.mergeFailureMessage ?? 'Azure DevOps has not finished merging this pull request');
+    throw new AdoError(reason, 409);
+  }
+  return current;
+}
+
+export function setAutoComplete(pr: PrRef, userId: string, o: Completion) {
+  return patchPr(pr, { autoCompleteSetBy: { id: userId }, completionOptions: completionOptions(o) });
+}
+export function cancelAutoComplete(pr: PrRef) {
+  return patchPr(pr, { autoCompleteSetBy: { id: '00000000-0000-0000-0000-000000000000' } });
+}
+export const restartMerge = (pr: PrRef) => patchPr(pr, { mergeStatus: 'queued' });
+
+export const setReviewer = (pr: PrRef, id: string, body: { vote?: Vote; isRequired?: boolean }) =>
+  ado(`${prPath(pr)}/reviewers/${id}`, { method: 'PUT', body: { id, ...body } });
+export const setRequired = (pr: PrRef, id: string, isRequired: boolean) =>
+  ado(`${prPath(pr)}/reviewers/${id}`, { method: 'PATCH', body: { isRequired } });
+export const removeReviewer = (pr: PrRef, id: string) =>
+  ado(`${prPath(pr)}/reviewers/${id}`, { method: 'DELETE' });
+
+const statusCodes: Record<Exclude<ThreadStatus, 'unknown'>, number> = {
+  active: 1,
+  fixed: 2,
+  wontFix: 3,
+  closed: 4,
+  byDesign: 5,
+  pending: 6,
+};
+
+export async function latestIteration(pr: PrRef): Promise<number | undefined> {
+  return (await ado<List<RawIteration>>(`${prPath(pr)}/iterations`)).value.at(-1)?.id;
+}
+
+export async function trackingIds(pr: PrRef, iteration: number): Promise<Map<string, number>> {
+  const ids = new Map<string, number>();
+  for (let skip = 0; ; skip += 2000) {
+    const { changeEntries } = await ado<{
+      changeEntries: { changeTrackingId: number; item: { path?: string }; originalPath?: string }[];
+    }>(`${prPath(pr)}/iterations/${iteration}/changes`, { query: { $top: 2000, $skip: skip } });
+    for (const c of changeEntries) {
+      const path = c.item.path ?? c.originalPath;
+      if (path) ids.set(path.replace(/^\//, ''), c.changeTrackingId);
+    }
+    if (changeEntries.length < 2000) return ids;
+  }
+}
+
+export async function addThread(
+  pr: PrRef,
+  { anchor, content }: NewComment,
+  position?: { iteration: number; tracking: Map<string, number> },
+): Promise<RawThread> {
+  const lines =
+    anchor && 'side' in anchor
+      ? {
+          [`${anchor.side}FileStart`]: { line: anchor.start, offset: 1 },
+          [`${anchor.side}FileEnd`]: { line: anchor.end, offset: 200 },
+        }
+      : {};
+  const tracking = anchor ? position?.tracking.get(anchor.path) : undefined;
+  return ado<RawThread>(`${prPath(pr)}/threads`, {
+    method: 'POST',
+    body: {
+      status: statusCodes.active,
+      comments: [{ parentCommentId: 0, content, commentType: 1 }],
+      ...(anchor ? { threadContext: { filePath: `/${anchor.path}`, ...lines } } : {}),
+      ...(position && tracking !== undefined
+        ? {
+            pullRequestThreadContext: {
+              changeTrackingId: tracking,
+              iterationContext: {
+                firstComparingIteration: position.iteration,
+                secondComparingIteration: position.iteration,
+              },
+            },
+          }
+        : {}),
+    },
+  });
+}
+
+export const setThreadStatus = (pr: PrRef, threadId: number, status: Exclude<ThreadStatus, 'unknown'>) =>
+  ado(`${prPath(pr)}/threads/${threadId}`, { method: 'PATCH', body: { status: statusCodes[status] } });
+export const reply = (pr: PrRef, threadId: number, content: string) =>
+  ado(`${prPath(pr)}/threads/${threadId}/comments`, {
+    method: 'POST',
+    body: { content, parentCommentId: 1, commentType: 1 },
+  });
+export const editComment = (pr: PrRef, threadId: number, commentId: number, content: string) =>
+  ado(`${prPath(pr)}/threads/${threadId}/comments/${commentId}`, { method: 'PATCH', body: { content } });
+export const deleteComment = (pr: PrRef, threadId: number, commentId: number) =>
+  ado(`${prPath(pr)}/threads/${threadId}/comments/${commentId}`, { method: 'DELETE' });
+export const setLike = (pr: PrRef, threadId: number, commentId: number, liked: boolean) =>
+  ado(`${prPath(pr)}/threads/${threadId}/comments/${commentId}/likes`, { method: liked ? 'POST' : 'DELETE' });
+
+export async function attach(pr: PrRef, fileName: string, data: ArrayBuffer): Promise<string> {
+  const { url } = await ado<{ url: string }>(`${prPath(pr)}/attachments/${encodeURIComponent(fileName)}`, {
+    method: 'POST',
+    raw: data,
+    contentType: 'application/octet-stream',
+  });
+  return url;
+}
+
+export const addLabel = (pr: PrRef, name: string) =>
+  ado(`${prPath(pr)}/labels`, { method: 'POST', body: { name } });
+export const removeLabel = (pr: PrRef, name: string) =>
+  ado(`${prPath(pr)}/labels/${encodeURIComponent(name)}`, { method: 'DELETE' });
+
+async function workItemRelation(pr: PrRef, workItemId: number) {
+  const url = `vstfs:///Git/PullRequestId/${await projectId()}%2F${pr.repoId}%2F${pr.id}`;
+  const item = await ado<{ rev: number; relations?: { url: string }[] }>(
+    `${project}/_apis/wit/workitems/${workItemId}`,
+    { query: { $expand: 'relations' } },
+  );
+  const index = (item.relations ?? []).findIndex((r) => r.url.toLowerCase() === url.toLowerCase());
+  return { url, index, rev: item.rev };
+}
+const patchWorkItem = (id: number, body: unknown) =>
+  ado(`${project}/_apis/wit/workitems/${id}`, {
+    method: 'PATCH',
+    body,
+    contentType: 'application/json-patch+json',
+  });
+
+export async function linkWorkItem(pr: PrRef, workItemId: number) {
+  const { url, index } = await workItemRelation(pr, workItemId);
+  if (index >= 0) return;
+  const value = { rel: 'ArtifactLink', url, attributes: { name: 'Pull Request' } };
+  await patchWorkItem(workItemId, [{ op: 'add', path: '/relations/-', value }]);
+}
+export async function unlinkWorkItem(pr: PrRef, workItemId: number) {
+  const { index, rev } = await workItemRelation(pr, workItemId);
+  if (index < 0) return;
+  await patchWorkItem(workItemId, [
+    { op: 'test', path: '/rev', value: rev },
+    { op: 'remove', path: `/relations/${index}` },
+  ]);
+}
+
+export const requeueCheck = (evaluationId: string) =>
+  ado(`${project}/_apis/policy/evaluations/${evaluationId}`, { method: 'PATCH', version: '7.1-preview.1' });
+
+export async function branches(repoId: string): Promise<string[]> {
+  const { value } = await ado<List<{ name: string }>>(`${git}/repositories/${repoId}/refs`, {
+    query: { filter: 'heads/', $top: 1000 },
+  });
+  return value.map((r) => r.name.replace('refs/heads/', ''));
+}
+
+export type NewPr = {
+  repoId: string;
+  source: string;
+  target: string;
+  title: string;
+  description: string;
+  isDraft: boolean;
+  reviewers: { id: string; isRequired: boolean }[];
+};
+export const createPr = ({ repoId, source, target, ...rest }: NewPr) =>
+  ado<RawPr>(`${git}/repositories/${repoId}/pullrequests`, {
+    method: 'POST',
+    body: { ...rest, sourceRefName: refName(source), targetRefName: refName(target) },
+  });
+
+export async function branchFromPr(
+  pr: PrRef,
+  kind: 'reverts' | 'cherryPicks',
+  onto: string,
+): Promise<string> {
+  const branch = `${kind === 'reverts' ? 'revert' : 'cherry-pick'}-pr-${pr.id}`;
+  type Operation = {
+    revertId?: number;
+    cherryPickId?: number;
+    status: string;
+    detailedStatus?: { conflict?: boolean; failureMessage?: string };
+  };
+  const path = `${git}/repositories/${pr.repoId}/${kind}`;
+  let op = await ado<Operation>(path, {
+    method: 'POST',
+    body: {
+      generatedRefName: refName(branch),
+      ontoRefName: refName(onto),
+      source: { pullRequestId: pr.id },
+      repository: { id: pr.repoId },
+    },
+  });
+  const id = op.revertId ?? op.cherryPickId;
+  for (let i = 0; i < 40 && /queued|inProgress/.test(op.status); i++) {
+    await Bun.sleep(500);
+    op = await ado<Operation>(`${path}/${id}`);
+  }
+  if (op.status !== 'completed') {
+    const conflict = op.detailedStatus?.conflict;
+    throw new AdoError(
+      conflict
+        ? `It conflicts with ${onto}`
+        : (op.detailedStatus?.failureMessage ?? 'Azure DevOps could not do that'),
+      409,
+    );
+  }
+  return branch;
+}
+
+export async function searchPeople(query: string): Promise<Person[]> {
+  const { results } = await ado<{
+    results: { identities: { localId: string | null; displayName: string }[] }[];
+  }>('_apis/IdentityPicker/Identities', {
+    method: 'POST',
+    version: '7.1-preview.1',
+    body: {
+      query,
+      identityTypes: ['user', 'group'],
+      operationScopes: ['ims', 'source'],
+      options: { MinResults: 5, MaxResults: 12 },
+      properties: ['DisplayName'],
+    },
+  });
+  return results
+    .flatMap((r) => r.identities)
+    .filter((i) => i.localId)
+    .map((i) => ({ id: i.localId as string, name: shortName(i.displayName) }));
+}
+
+export const avatar = (id: string) =>
+  adoFetch(`_apis/GraphProfile/MemberAvatars/${id}`, { query: { size: 2 }, accept: '*/*' });
