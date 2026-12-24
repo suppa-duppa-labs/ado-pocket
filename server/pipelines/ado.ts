@@ -11,6 +11,7 @@ const TEN_MINUTES = 10 * 60_000;
 export type RawDefinition = {
   id: number;
   name: string;
+  path?: string;
   queueStatus: 'enabled' | 'paused' | 'disabled';
   repository: { id: string; name: string; type: string };
   process: { yamlFilename?: string };

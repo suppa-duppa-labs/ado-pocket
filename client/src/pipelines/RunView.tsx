@@ -29,27 +29,29 @@ type MenuProps = { run: RunDetail; onDialog: (d: RunDialog) => void; onRunAgain:
 
 export function RunMenu({ run, onDialog, onRunAgain }: MenuProps) {
   const { ref } = run;
-  const again: MenuItem[] = ref
-    ? [
-        {
-          label: 'Run again',
-          onSelect: () => onRunAgain({ pipeline: run.pipeline.id, ref, parameters: run.parameters }),
-        },
-      ]
-    : [];
+  const again: MenuItem[] =
+    ref && run.canRun
+      ? [
+          {
+            label: 'Run again',
+            onSelect: () => onRunAgain({ pipeline: run.pipeline.id, ref, parameters: run.parameters }),
+          },
+        ]
+      : [];
+  const done = run.canRun ? run.stages.filter(isDone) : [];
   const items: MenuItem[] = [
     ...again,
-    ...run.stages.filter(isDone).map((stage) => ({
+    ...done.map((stage) => ({
       label: `Rerun ${stageName(run, stage)}`,
       onSelect: () => onDialog({ kind: 'rerun', stage }),
     })),
-    ...(again.length > 0 || run.stages.some(isDone) ? (['divider'] as const) : []),
+    ...(again.length > 0 || done.length > 0 ? (['divider'] as const) : []),
     {
       label: 'Copy link',
       onSelect: () => navigator.clipboard.writeText(run.url).then(() => toast.success('Copied')),
     },
     { label: 'Open in Azure DevOps', onSelect: () => window.open(run.url, '_blank', 'noreferrer') },
-    ...(isActive(run.state)
+    ...(isActive(run.state) && run.canCancel
       ? ([
           'divider',
           { label: 'Cancel run', danger: true, onSelect: () => onDialog({ kind: 'cancel' }) },
@@ -85,7 +87,7 @@ export function RunActions({ run, className, onDialog }: ActionsProps) {
       </footer>
     );
   }
-  if (!stopped || isActive(run.state)) return null;
+  if (!stopped || isActive(run.state) || !run.canRun) return null;
   return (
     <footer className={className}>
       <button type="button" className={button} onClick={() => onDialog({ kind: 'rerun', stage: stopped })}>

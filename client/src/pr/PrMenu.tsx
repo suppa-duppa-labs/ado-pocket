@@ -22,11 +22,17 @@ export function PrMenu({ pr, onDialog, onNewFrom }: Props) {
     if (result) onNewFrom(result.branch, `${kind === 'revert' ? 'Revert' : 'Cherry-pick'} "${pr.title}"`);
   };
   const items: MenuItem[] = [
-    { label: 'Edit', onSelect: () => onDialog('edit') },
+    ...(pr.canEdit ? [{ label: 'Edit', onSelect: () => onDialog('edit') }] : []),
     ...(open
       ? ([
           { label: 'Review', onSelect: () => onDialog('review') },
-          { label: 'Merge', onSelect: () => onDialog('merge'), disabled: pr.isDraft },
+          ...(pr.canMerge
+            ? [{ label: 'Merge', onSelect: () => onDialog('merge'), disabled: pr.isDraft }]
+            : []),
+        ] satisfies MenuItem[])
+      : []),
+    ...(open && pr.canEdit
+      ? ([
           {
             label: pr.isDraft ? 'Publish' : 'Convert to draft',
             onSelect: () =>
@@ -41,7 +47,7 @@ export function PrMenu({ pr, onDialog, onNewFrom }: Props) {
           },
         ] satisfies MenuItem[])
       : []),
-    ...(pr.status === 'completed'
+    ...(pr.status === 'completed' && pr.canMerge
       ? ([
           { label: 'Revert', onSelect: () => branch('revert', pr.target) },
           { label: 'Cherry-pick', onSelect: () => branch('cherry-pick', pr.repo.defaultBranch) },
@@ -53,7 +59,7 @@ export function PrMenu({ pr, onDialog, onNewFrom }: Props) {
       onSelect: () => navigator.clipboard.writeText(pr.url).then(() => toast.success('Copied')),
     },
     { label: 'Open in Azure DevOps', onSelect: () => window.open(pr.url, '_blank', 'noreferrer') },
-    ...(pr.status === 'completed'
+    ...(pr.status === 'completed' || !pr.canEdit
       ? []
       : ([
           'divider',

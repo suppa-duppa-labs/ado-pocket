@@ -418,7 +418,7 @@ function PrActions({ pr, me, onDialog }: { pr: PrDetail; me: Person; onDialog: (
   const reviewLabel =
     drafts > 0 ? `Post ${plural(drafts, 'comment')}` : vote === 0 ? 'Review' : 'Change review';
   const mergeFirst = mine || vote >= 5;
-  const review = (!mine || drafts > 0) && (
+  const review = pr.canEdit && (!mine || drafts > 0) && (
     <button
       key="review"
       type="button"
@@ -428,27 +428,29 @@ function PrActions({ pr, me, onDialog }: { pr: PrDetail; me: Person; onDialog: (
       {reviewLabel}
     </button>
   );
-  const merge = pr.isDraft ? (
-    mine && (
-      <button
-        key="publish"
-        type="button"
-        className="button big primary"
-        onClick={() => act('PATCH', '', { isDraft: false })}
-      >
-        Publish
-      </button>
-    )
-  ) : (
-    <button
-      key="merge"
-      type="button"
-      className={`button big ${mergeFirst && drafts === 0 ? 'primary' : ''}`}
-      onClick={() => onDialog('merge')}
-    >
-      {pr.autoComplete ? 'Auto-complete on' : 'Merge'}
-    </button>
-  );
+  const merge = pr.isDraft
+    ? mine &&
+      pr.canEdit && (
+        <button
+          key="publish"
+          type="button"
+          className="button big primary"
+          onClick={() => act('PATCH', '', { isDraft: false })}
+        >
+          Publish
+        </button>
+      )
+    : pr.canMerge && (
+        <button
+          key="merge"
+          type="button"
+          className={`button big ${mergeFirst && drafts === 0 ? 'primary' : ''}`}
+          onClick={() => onDialog('merge')}
+        >
+          {pr.autoComplete ? 'Auto-complete on' : 'Merge'}
+        </button>
+      );
+  if (!review && !merge) return null;
   return <footer className="action-bar">{mergeFirst ? [review, merge] : [merge, review]}</footer>;
 }
 
@@ -753,12 +755,12 @@ function Sidebar({ pr, me, route, onDialog }: SidebarProps) {
           <CommitList pr={pr} selected={route.commit} />
         )}
       </div>
-      {pr.status === 'active' && (
+      {pr.status === 'active' && (pr.canEdit || pr.canMerge) && (
         <footer className="side-foot">
-          {(!mine || drafts > 0) && (
+          {pr.canEdit && (!mine || drafts > 0) && (
             <ReviewForm key={`${pr.id}${pr.isDraft}`} pr={pr} myVote={myVote(pr, me)} />
           )}
-          {pr.isDraft && mine ? (
+          {pr.isDraft && mine && pr.canEdit ? (
             <button
               type="button"
               className="button primary wide"
@@ -767,7 +769,8 @@ function Sidebar({ pr, me, route, onDialog }: SidebarProps) {
               Publish
             </button>
           ) : (
-            !pr.isDraft && (
+            !pr.isDraft &&
+            pr.canMerge && (
               <button
                 type="button"
                 className={`button wide ${mine && drafts === 0 ? 'primary' : ''}`}

@@ -120,25 +120,27 @@ export function ThreadCard({ pr, thread, showPlace = false }: Props) {
           }}
         />
       ) : (
-        <footer className="thread-foot">
-          <button type="button" className="reply-prompt" onClick={() => setReplying(true)}>
-            Reply
-          </button>
-          {isOpen(thread) ? (
-            <span className="split-button">
-              <button type="button" className="button" onClick={() => setStatus('fixed')}>
-                Resolve
-              </button>
+        pr.canEdit && (
+          <footer className="thread-foot">
+            <button type="button" className="reply-prompt" onClick={() => setReplying(true)}>
+              Reply
+            </button>
+            {isOpen(thread) ? (
+              <span className="split-button">
+                <button type="button" className="button" onClick={() => setStatus('fixed')}>
+                  Resolve
+                </button>
+                <Menu title="Status" items={statusItems} className="button" align="end">
+                  <ChevronDownIcon />
+                </Menu>
+              </span>
+            ) : (
               <Menu title="Status" items={statusItems} className="button" align="end">
-                <ChevronDownIcon />
+                {threadLabel[thread.status]} <ChevronDownIcon />
               </Menu>
-            </span>
-          ) : (
-            <Menu title="Status" items={statusItems} className="button" align="end">
-              {threadLabel[thread.status]} <ChevronDownIcon />
-            </Menu>
-          )}
-        </footer>
+            )}
+          </footer>
+        )
       )}
     </article>
   );

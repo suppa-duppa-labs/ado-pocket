@@ -90,6 +90,8 @@ export type PrDetail = PrSummary & {
   workItems: WorkItem[];
   labels: string[];
   conflictFiles: string[];
+  canMerge: boolean;
+  canEdit: boolean;
   canBypass: boolean;
   completion: CompletionDefaults;
   lastVotedUpdate: number | null;
@@ -145,7 +147,14 @@ export type RunState =
   'queued' | 'waiting' | 'running' | 'passed' | 'warning' | 'failed' | 'canceled' | 'skipped';
 export type RunKind = 'deployments' | 'all';
 
-export type Pipeline = { id: number; name: string; repoId: string; repo: string; deploys: boolean };
+export type Pipeline = {
+  id: number;
+  name: string;
+  repoId: string;
+  repo: string;
+  deploys: boolean;
+  canRun: boolean;
+};
 export type GitRef = { name: string; tag: boolean };
 export type Parameter = {
   name: string;
@@ -177,6 +186,8 @@ export type Stage = StageSummary & Timed & { attempt: number; jobs: Job[]; appro
 export type RunChange = { sha: string; subject: string; author: string; pr: number | null };
 export type RunDetail = Omit<RunSummary, 'stages'> & {
   stages: Stage[];
+  canRun: boolean;
+  canCancel: boolean;
   parameters: Record<string, string>;
   changes: RunChange[];
   url: string;

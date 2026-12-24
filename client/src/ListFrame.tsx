@@ -100,7 +100,7 @@ type FrameProps = {
   text: string;
   onText: (text: string) => void;
   addLabel: string;
-  onAdd: () => void;
+  onAdd: (() => void) | null;
   onSettings: () => void;
   children: ReactNode;
 };
@@ -131,9 +131,11 @@ export function ListFrame(props: FrameProps) {
               <span>{filter.label}</span>
               <ChevronDownIcon />
             </Menu>
-            <button type="button" className="icon-button" aria-label={addLabel} onClick={onAdd}>
-              <PlusIcon size={20} />
-            </button>
+            {onAdd && (
+              <button type="button" className="icon-button" aria-label={addLabel} onClick={onAdd}>
+                <PlusIcon size={20} />
+              </button>
+            )}
             <button type="button" className="icon-button" aria-label="Settings" onClick={onSettings}>
               <GearIcon size={20} />
             </button>
@@ -145,9 +147,11 @@ export function ListFrame(props: FrameProps) {
           {views}
           <div className="list-tools-row">
             {search}
-            <button type="button" className="button icon-only" aria-label={addLabel} onClick={onAdd}>
-              <PlusIcon />
-            </button>
+            {onAdd && (
+              <button type="button" className="button icon-only" aria-label={addLabel} onClick={onAdd}>
+                <PlusIcon />
+              </button>
+            )}
           </div>
         </div>
       )}

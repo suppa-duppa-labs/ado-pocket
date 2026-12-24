@@ -14,7 +14,7 @@ export type RunSeed = { pipeline?: number; ref?: GitRef; parameters?: Record<str
 export function NewRun({ seed, onClose }: { seed: RunSeed; onClose: () => void }) {
   const { repos } = usePrefs();
   const known = usePipelines().data ?? [];
-  const pipelines = known.filter((p) => inRepos(repos, p.repoId) || p.id === seed.pipeline);
+  const pipelines = known.filter((p) => p.canRun && (inRepos(repos, p.repoId) || p.id === seed.pipeline));
   const [picked, setPicked] = useState(seed.pipeline);
   const [refName, setRefName] = useState(seed.ref?.name);
   const [values, setValues] = useState(seed.parameters ?? {});

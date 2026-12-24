@@ -10,8 +10,9 @@ import type {
   StageSummary,
   StepLog,
 } from '../../shared/types';
-import { whoAmI } from '../ado/api';
+import { projectId, whoAmI } from '../ado/api';
 import { shortName } from '../ado/map';
+import { allowed, pipelineToken } from '../ado/permissions';
 import type { RawPr } from '../ado/raw';
 import type { Alert } from '../alerts';
 import { cached } from '../cached';
@@ -86,14 +87,19 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
   async function pipelines(): Promise<Pipeline[]> {
     const [definitions, environments] = await Promise.all([ado.definitions(), records()]);
     const deploying = new Set(environments.flatMap((e) => [...e.pipelines.keys()]));
-    return [...definitions.values()]
-      .filter((d) => d.repository.type === 'TfsGit')
-      .map((d) => ({
+    const hosted = [...definitions.values()].filter((d) => d.repository.type === 'TfsGit');
+    const project = await projectId();
+    const canRun = await allowed(
+      hosted.map((d) => ({ permission: 'queueRuns', token: pipelineToken(project, d) })),
+    );
+    return hosted
+      .map((d, i) => ({
         id: d.id,
         name: shortName(d.name),
         repoId: d.repository.id,
         repo: shortName(d.repository.name),
         deploys: deploying.has(d.id),
+        canRun: canRun[i] === true,
       }))
       .sort((a, b) => Number(b.deploys) - Number(a.deploys) || a.name.localeCompare(b.name));
   }
@@ -124,9 +130,17 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
     ]);
     const stages = stagesOf(timeline, approvals);
     const needsMe = stages.some((s) => s.approval?.mine);
+    const pipeline = (await ado.definitions()).get(build.definition.id) ?? build.definition;
+    const token = pipelineToken(await projectId(), pipeline);
+    const [canRun = false, canCancel = false] = await allowed([
+      { permission: 'queueRuns', token },
+      { permission: 'stopRuns', token },
+    ]);
     return {
       ...runSummary(build, subjects.get(build.sourceVersion) ?? '', outline(stages), needsMe),
       stages,
+      canRun,
+      canCancel,
       parameters: Object.fromEntries(
         Object.entries(build.templateParameters ?? {}).map(([name, value]) => [name, String(value)]),
       ),

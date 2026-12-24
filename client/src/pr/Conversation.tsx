@@ -107,7 +107,7 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
           .map((d) => (
             <DraftCard key={d.id} pr={pr} draft={d} />
           ))}
-        <NewCommentBox pr={pr} draft={{ anchor: null }} storageKey={`general:${pr.id}`} />
+        {pr.canEdit && <NewCommentBox pr={pr} draft={{ anchor: null }} storageKey={`general:${pr.id}`} />}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { SyncIcon, TagIcon } from '@primer/octicons-react';
 import { useState } from 'react';
 import type { Deployment, GitRef, RunKind, RunSummary, StageSummary } from '../../../shared/types';
-import { fetchRuns, isActive, useEnvironments, useRuns } from '../api';
+import { fetchRuns, isActive, useEnvironments, usePipelines, useRuns } from '../api';
 import { ago, dayLabel, runLabel } from '../format';
 import { inRepos, ListFrame, ListRow, matches } from '../ListFrame';
 import { type Prefs, setPrefs, usePrefs } from '../prefs';
@@ -22,6 +22,7 @@ export function RunList({ hidden, selected, onRun, onSettings }: Props) {
   useMinuteTick();
   const { runsView, repos } = usePrefs();
   const [text, setText] = useState('');
+  const canRun = usePipelines().data?.some((p) => p.canRun) ?? true;
   return (
     <ListFrame
       name="Pipelines"
@@ -37,7 +38,7 @@ export function RunList({ hidden, selected, onRun, onSettings }: Props) {
       text={text}
       onText={setText}
       addLabel="Run pipeline"
-      onAdd={onRun}
+      onAdd={canRun ? onRun : null}
       onSettings={onSettings}
     >
       {runsView === 'environments' ? (

@@ -42,10 +42,12 @@ type State = {
   workItems: Map<number, number[]>;
   attachments: Map<string, Uint8Array | string>;
   writes: { method: string; path: string; body: unknown }[];
+  denied: Set<number>;
   signedOut: boolean;
   failNext: { path: RegExp; status: number; message: string } | null;
 };
 
+const QUESTIONS = /IdentityPicker|permissionevaluationbatch/;
 const now = () => new Date().toISOString();
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 const approverPolicy = (status: RawEvaluation['status']): RawEvaluation => ({
@@ -85,6 +87,7 @@ export function createFakeAdo(root: string, port = 0) {
     workItems: new Map(),
     attachments: new Map(),
     writes: [],
+    denied: new Set(),
     signedOut: false,
     failNext: null,
   };
@@ -254,7 +257,7 @@ export function createFakeAdo(root: string, port = 0) {
             .json()
             .catch(() => null)
         : null;
-      if (!path.includes('IdentityPicker')) state.writes.push({ method: c.req.method, path, body });
+      if (!QUESTIONS.test(path)) state.writes.push({ method: c.req.method, path, body });
     }
     if (state.failNext?.path.test(`${c.req.method} ${path}`)) {
       const { status, message } = state.failNext;
@@ -270,9 +273,12 @@ export function createFakeAdo(root: string, port = 0) {
   app.get(`/_apis/projects/${PROJECT_NAME}`, (c) => c.json({ id: PROJECT, name: PROJECT_NAME }));
   app.get('/_apis/teams', (c) => c.json({ value: [] }));
   app.get('/_apis/GraphProfile/MemberAvatars/:id', (c) => c.json(missing('no avatar'), 404));
-  app.get('/_apis/permissions/:ns/:bit', (c) =>
-    c.json({ value: [(c.req.query('tokens') ?? '').startsWith(`repoV2/${PROJECT}/${REPO}/`)] }),
-  );
+  app.post('/_apis/security/permissionevaluationbatch', async (c) => {
+    const { evaluations } = await c.req.json<{ evaluations: { permissions: number; token: string }[] }>();
+    return c.json({
+      evaluations: evaluations.map((e) => ({ ...e, value: !state.denied.has(e.permissions) })),
+    });
+  });
   app.get('/_apis/identities', (c) => {
     const wanted = (c.req.query('identityIds') ?? '').split(',');
     const found = people.filter((p) => wanted.includes(p.id));

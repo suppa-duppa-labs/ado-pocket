@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { forgetPermissions } from '../server/ado/permissions';
 import type { Alert } from '../server/alerts';
 import { createApp } from '../server/app';
 import { config } from '../server/config';
@@ -240,6 +241,17 @@ test('approves, rejects, cancels and retries only what was asked', async () => {
   await ok('POST', '/runs/9002/stages/Build/retry', { allJobs: false });
   expect(ado.state.writes[0]?.body).toEqual({ state: 'retry', forceRetryAllJobs: false });
   expect((await detail(9002)).stages[0]).toMatchObject({ state: 'running', attempt: 2 });
+});
+
+test('says which runs may be started or stopped', async () => {
+  expect(await detail(9002)).toMatchObject({ canRun: true, canCancel: true });
+  ado.state.denied = new Set([128, 512]);
+  forgetPermissions();
+  expect(await detail(9002)).toMatchObject({ canRun: false, canCancel: false });
+  const pipelines = await ok<Pipeline[]>('GET', '/pipelines');
+  expect(pipelines.some((p) => p.canRun)).toBe(false);
+  ado.state.denied = new Set();
+  forgetPermissions();
 });
 
 test('starts a run on a branch or tag with its parameters', async () => {

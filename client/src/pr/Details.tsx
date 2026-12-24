@@ -95,7 +95,7 @@ export function Details({ pr }: { pr: PrDetail }) {
           </ul>
         </Section>
       )}
-      <Section title="Reviewers" onAdd={open ? () => setAdding('person') : undefined}>
+      <Section title="Reviewers" onAdd={open && pr.canEdit ? () => setAdding('person') : undefined}>
         <ul>
           {pr.reviewers.map((r) => (
             <li key={r.id}>
@@ -103,7 +103,7 @@ export function Details({ pr }: { pr: PrDetail }) {
               <span className="ellipsis">{r.name}</span>
               {r.required && <span className="tag">Required</span>}
               <VoteIcon vote={r.vote} />
-              {open && (
+              {open && pr.canEdit && (
                 <Menu
                   title={r.name}
                   className="icon-button small"
@@ -123,37 +123,41 @@ export function Details({ pr }: { pr: PrDetail }) {
           ))}
         </ul>
       </Section>
-      <Section title="Work items" onAdd={() => setAdding('item')}>
+      <Section title="Work items" onAdd={pr.canEdit ? () => setAdding('item') : undefined}>
         <ul>
           {pr.workItems.map((w) => (
             <li key={w.id}>
               <a className="clamp" href={w.url} target="_blank" rel="noreferrer">
                 #{w.id} {w.title}
               </a>
-              <button
-                type="button"
-                className="icon-button small"
-                aria-label={`Unlink ${w.id}`}
-                onClick={() => act('DELETE', `/work-items/${w.id}`)}
-              >
-                <XIcon />
-              </button>
+              {pr.canEdit && (
+                <button
+                  type="button"
+                  className="icon-button small"
+                  aria-label={`Unlink ${w.id}`}
+                  onClick={() => act('DELETE', `/work-items/${w.id}`)}
+                >
+                  <XIcon />
+                </button>
+              )}
             </li>
           ))}
         </ul>
       </Section>
-      <Section title="Tags" onAdd={() => setAdding('label')}>
+      <Section title="Tags" onAdd={pr.canEdit ? () => setAdding('label') : undefined}>
         <div className="labels">
           {pr.labels.map((l) => (
             <span key={l} className="tag">
               {l}
-              <button
-                type="button"
-                aria-label={`Remove ${l}`}
-                onClick={() => act('DELETE', `/labels/${encodeURIComponent(l)}`)}
-              >
-                <XIcon size={12} />
-              </button>
+              {pr.canEdit && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${l}`}
+                  onClick={() => act('DELETE', `/labels/${encodeURIComponent(l)}`)}
+                >
+                  <XIcon size={12} />
+                </button>
+              )}
             </span>
           ))}
         </div>

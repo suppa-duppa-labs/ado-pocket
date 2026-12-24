@@ -6,6 +6,7 @@ type App = {
   url: string;
   setupLink: () => Promise<string>;
   writes: () => Promise<Write[]>;
+  deny: (...permissions: number[]) => Promise<unknown>;
   open: (path: string) => Promise<Page>;
 };
 
@@ -52,6 +53,7 @@ export const test = base.extend<{ app: App; problems: string[] }>({
       url,
       setupLink: async () => (await ask('/setup-link')).text(),
       writes: async () => (await ask('/writes')).json() as Promise<Write[]>,
+      deny: (...permissions) => ask(`/deny?${permissions.map((p) => `permission=${p}`).join('&')}`),
       open: async (path) => {
         const [name = '', value = ''] = (await (await ask('/session')).text()).split('=');
         await context.addCookies([{ name, value, url }]);

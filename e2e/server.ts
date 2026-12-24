@@ -1,5 +1,6 @@
 import { ado, origin } from '../test/env';
 import '../server/index';
+import { forgetPermissions } from '../server/ado/permissions';
 import { config } from '../server/config';
 import { openStore } from '../server/store';
 import { signIn } from '../test/session';
@@ -16,6 +17,10 @@ Bun.serve({
     if (url.pathname === '/session') return new Response(signIn(store));
     if (url.pathname === '/setup-link')
       return new Response(`${origin}/setup#${store.get('setupCode') ?? ''}`);
+    if (url.pathname === '/deny') {
+      ado.state.denied = new Set(url.searchParams.getAll('permission').map(Number));
+      forgetPermissions();
+    }
     if (url.pathname === '/writes') return Response.json(ado.state.writes);
     if (url.pathname === '/pr') return Response.json(ado.state.prs.get(Number(url.searchParams.get('id'))));
     return new Response('ok');

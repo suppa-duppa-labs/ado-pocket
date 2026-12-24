@@ -28,12 +28,11 @@ import {
   timelineEvent,
   update,
 } from './map';
+import { allowed, branchToken } from './permissions';
 import type { List, RawCommit, RawEvaluation, RawIteration, RawPr, RawStatus, RawThread } from './raw';
 
 const project = config.adoProject;
 const git = `${project}/_apis/git`;
-const GIT_SECURITY = '2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87';
-const BYPASS_PULL_REQUEST_POLICY = 32768;
 const IDENTITY_BASE = config.adoBase.replace('//dev.azure.com', '//vssps.dev.azure.com');
 const MENTION = /@<([0-9A-F-]{36})>/gi;
 
@@ -42,7 +41,7 @@ export type PrRef = { id: number; repoId: string };
 
 const prPath = (pr: PrRef) => `${git}/repositories/${pr.repoId}/pullRequests/${pr.id}`;
 
-const projectId = cached(
+export const projectId = cached(
   Number.POSITIVE_INFINITY,
   async () => (await ado<{ id: string }>(`_apis/projects/${project}`)).id,
 );
@@ -138,24 +137,14 @@ export async function reviewState(pr: PrRef, me: Me) {
   };
 }
 
-const branchToken = async (repoId: string, branch: string) =>
-  `repoV2/${await projectId()}/${repoId}/refs/heads/${branch
-    .split('/')
-    .map((part) => Buffer.from(part, 'utf16le').toString('hex'))
-    .join('/')}`;
-
-const bypassCache = new Map<string, { at: number; value: boolean }>();
-async function canBypass(repoId: string, branch: string): Promise<boolean> {
-  const token = await branchToken(repoId, branch);
-  const hit = bypassCache.get(token);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
-  const { value } = await ado<List<boolean>>(
-    `_apis/permissions/${GIT_SECURITY}/${BYPASS_PULL_REQUEST_POLICY}`,
-    { query: { tokens: token } },
-  );
-  const allowed = value[0] === true;
-  bypassCache.set(token, { at: Date.now(), value: allowed });
-  return allowed;
+async function permissionsOn(repoId: string, branch: string) {
+  const token = branchToken(await projectId(), repoId, branch);
+  const [canMerge = false, canEdit = false, canBypass = false] = await allowed([
+    { permission: 'contribute', token },
+    { permission: 'editPrs', token },
+    { permission: 'bypassPolicies', token },
+  ]);
+  return { canMerge, canEdit, canBypass };
 }
 
 async function workItems(pr: PrRef): Promise<WorkItem[]> {
@@ -215,9 +204,9 @@ export async function detail(
   ]);
   const updates = iterations.value.map(update);
   const latest = updates.at(-1);
-  const [raw, bypass, conflicts] = await Promise.all([
+  const [raw, permissions, conflicts] = await Promise.all([
     rawThreads(ref, latest?.id),
-    canBypass(ref.repoId, pr.targetRefName.replace('refs/heads/', '')),
+    permissionsOn(ref.repoId, pr.targetRefName.replace('refs/heads/', '')),
     pr.mergeStatus === 'conflicts'
       ? ado<List<{ conflictPath: string }>>(`${path}/conflicts`).catch(() => ({ value: [] }))
       : { value: [] },
@@ -255,7 +244,7 @@ export async function detail(
     workItems: items,
     labels: labels.value.filter((l) => l.active).map((l) => l.name),
     conflictFiles: conflicts.value.map((c) => c.conflictPath.replace(/^\//, '')),
-    canBypass: bypass,
+    ...permissions,
     completion: {
       strategy: strategy(pr.completionOptions?.mergeStrategy) ?? defaults.strategy,
       deleteSource: pr.completionOptions?.deleteSourceBranch ?? defaults.deleteSource,
@@ -305,6 +294,12 @@ export async function completePr(
   pr: PrRef,
   o: Completion & { head: string; bypass: boolean; bypassReason?: string },
 ): Promise<RawPr> {
+  if (o.bypass) {
+    const target = (await rawPr(pr)).targetRefName.replace('refs/heads/', '');
+    if (!(await permissionsOn(pr.repoId, target)).canBypass) {
+      throw new AdoError(`You are not allowed to bypass the policies of ${target}`, 403);
+    }
+  }
   let current = await patchPr(pr, {
     status: 'completed',
     lastMergeSourceCommit: { commitId: o.head },

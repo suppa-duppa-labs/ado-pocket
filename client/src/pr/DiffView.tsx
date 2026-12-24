@@ -295,8 +295,8 @@ function TextDiff({ pr, set, file, diff }: Props & { diff: Extract<FileDiff, { k
           data-wrap={wrap || columns || undefined}
           data-split={columns || undefined}
           style={{ minWidth: width }}
-          onClick={tap}
-          onMouseOver={hover}
+          onClick={pr.canEdit ? tap : undefined}
+          onMouseOver={pr.canEdit ? hover : undefined}
           onMouseLeave={() => {
             if (adder.current) adder.current.hidden = true;
           }}

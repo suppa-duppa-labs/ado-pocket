@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { forgetPermissions } from '../server/ado/permissions';
 import type { Alert } from '../server/alerts';
 import { createApp } from '../server/app';
 import { config } from '../server/config';
@@ -51,6 +52,12 @@ async function ok<T>(method: string, path: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 const detail = (id: number) => ok<PrDetail>('GET', `/prs/${id}`);
+async function permissionsAs(denied: number[]) {
+  ado.state.denied = new Set(denied);
+  forgetPermissions();
+  const { canMerge, canEdit, canBypass } = await detail(104);
+  return { canMerge, canEdit, canBypass };
+}
 const merge = { strategy: 'noFastForward', deleteSource: true, transitionWorkItems: false };
 
 test('nothing is readable without a session, and nothing writable from another origin', async () => {
@@ -227,6 +234,25 @@ test('merges only what was reviewed, and only bypasses when told to', async () =
   await Bun.sleep(50);
   const { prs } = await ok<{ prs: PrSummary[] }>('GET', '/prs');
   expect(prs.some((p) => p.id === 102)).toBe(false);
+});
+
+test('offers a bypass only to someone Azure DevOps lets bypass, and refuses it for anyone else', async () => {
+  const BYPASS = 32768;
+  const allowed = await permissionsAs([BYPASS]);
+  expect(allowed).toEqual({ canMerge: true, canEdit: true, canBypass: false });
+  const { headSha } = await detail(104);
+  const refused = await send('POST', '/prs/104/complete', { ...merge, head: headSha, bypass: true });
+  expect([refused.status, await refused.json()]).toEqual([
+    403,
+    { error: 'You are not allowed to bypass the policies of main' },
+  ]);
+  expect(ado.state.writes).toEqual([]);
+  expect(await permissionsAs([4, 16384, BYPASS])).toEqual({
+    canMerge: false,
+    canEdit: false,
+    canBypass: false,
+  });
+  expect(await permissionsAs([])).toEqual({ canMerge: true, canEdit: true, canBypass: true });
 });
 
 test('changes everything else about a pull request', async () => {

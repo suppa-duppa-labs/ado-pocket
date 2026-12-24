@@ -94,6 +94,23 @@ test('merges past the approval policy only through the red button', async ({ app
   });
 });
 
+test('offers no bypass, merge or review to people without the permission', async ({ app }) => {
+  await app.deny(32768);
+  const page = await app.open('/pr/102');
+  await page.getByRole('button', { name: 'Merge into main' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Merge into main' });
+  await expect(sheet.getByRole('button', { name: 'Merge when ready' })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Bypass and merge' })).toHaveCount(0);
+  await expect(sheet.getByLabel('Reason for bypassing')).toHaveCount(0);
+
+  await app.deny(4, 16384, 32768);
+  await page.goto(`${app.url}/pr/101`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Merge/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reply' })).toHaveCount(0);
+  await expect(page.locator('.side-foot')).toHaveCount(0);
+});
+
 test('cannot merge while there are conflicts', async ({ app }) => {
   const page = await app.open('/pr/104');
   await page.getByRole('button', { name: 'Merge into main' }).click();
