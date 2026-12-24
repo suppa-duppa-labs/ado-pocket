@@ -1,0 +1,434 @@
+namespace pocket
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Section { prs, pipelines }
+@derive(Copy, Eq)
+pub enum SideTab { changes, commits }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Appearance { system, light, dark }
+@derive(Copy, Eq, Show, std.Json)
+pub enum RunsView { deployments, all, environments }
+
+@derive(Eq, std.Json)
+pub struct Prefs {
+    pub server: str = ""
+    pub appearance: Appearance = .system
+    pub theme: str = "github"
+    pub repos: Vec<str> = []
+    pub collapsed: Vec<str> = []
+    pub runsView: RunsView = .deployments
+    pub wrap: bool = false
+    pub split: bool = false
+    pub ignoreSpace: bool = false
+    pub notify: bool = true
+    pub listOpen: bool = true
+    pub listWidth: u32 = 280
+    pub filesWidth: u32 = 310
+    pub skipped: str = ""
+}
+
+@derive(Eq)
+pub struct Compare { pub commit: str = "", pub since: Option<u64> = .None }
+pub fn Compare.is_whole(c: Compare) -> bool { c.commit.is_empty() && c.since is .None }
+
+pub enum Ask {
+    Token
+    Session
+    Repos
+    Prs { status: PrStatus, skip: u64 }
+    Pr { id: u64 }
+    PrRuns { id: u64 }
+    Files { pr: u64, compare: Compare }
+    Drafts { pr: u64 }
+    Diff { pr: u64, key: str }
+    Expand { pr: u64, key: str, from: u64, shift: i64 }
+    Snippet { key: str }
+    People { query: str }
+    Branches { repo: str }
+    Tags { repo: str }
+    Runs { view: RunsView, more: bool }
+    Environments
+    Pipelines
+    Parameters { key: str }
+    Run { id: u64 }
+    Log { run: u64, log: u64 }
+    Picture { url: str }
+    Upload { area: str }
+    Feed
+    Azure
+    Silent
+    Done { call: Call }
+}
+
+pub enum Payload { Empty, Json { text: str }, Bytes { data: Vec<u8> } }
+pub struct Request { pub id: u64, pub ask: Ask, pub method: str, pub path: str, pub payload: Payload = .Empty }
+
+pub enum Then {
+    Stay
+    CloseSheet
+    Sent { area: str }
+    Resolve { area: str, pr: u64, thread: u64 }
+    OpenPr
+    OpenRun
+    Propose { repo: str, title: str }
+    SignedOut
+}
+pub struct Call {
+    pub method: str
+    pub path: str
+    pub body: str = ""
+    pub then: Then = .Stay
+    pub toast: str = ""
+}
+
+pub struct Net {
+    priv next: u64 = 1
+    pub out: Vec<Request> = []
+    pub drop: Vec<u64> = []
+    priv waiting: Vec<(u64, str, Ask)> = []
+}
+
+pub struct Loaded<T> { pub value: Option<T> = .None, pub why: str = "", pub rev: u64 = 0 }
+
+pub fn unloaded<T>() -> Loaded<T> { Loaded<T> {} }
+
+@derive(Eq)
+pub struct Pick { pub path: str, pub side: Side, pub anchor: u64, pub start: u64, pub end: u64, pub writing: bool }
+
+pub struct OpenDiff {
+    pub diff: Loaded<FileDiff> = unloaded<FileDiff>()
+    pub extra: Map<u64, DiffLine> = std.Map.new<u64, DiffLine>()
+    pub accepted: bool = false
+}
+
+pub struct PrView {
+    pub id: u64
+    pub detail: Loaded<PrDetail> = unloaded<PrDetail>()
+    pub runs: Vec<RunSummary> = []
+    pub files: Loaded<FileSet> = unloaded<FileSet>()
+    pub drafts: Vec<Draft> = []
+    pub tab: SideTab = .changes
+    pub compare: Compare = Compare {}
+    /// `.None` shows the conversation.
+    pub file: Option<str> = .None
+    pub diffs: Map<str, OpenDiff> = std.Map.new<str, OpenDiff>()
+    pub pick: Option<Pick> = .None
+    pub focus: Option<u64> = .None
+    pub marks: u64 = 0
+    pub folds: Map<u64, bool> = std.Map.new<u64, bool>()
+    /// The vote the review form sends; `.None` to comment only.
+    pub vote: Option<i64> = .None
+    pub voted: bool = false
+}
+
+pub struct RunView {
+    pub id: u64
+    pub detail: Loaded<RunDetail> = unloaded<RunDetail>()
+    pub open: Map<str, bool> = std.Map.new<str, bool>()
+    pub step: Option<str> = .None
+    pub logs: Map<u64, Loaded<StepLog>> = std.Map.new<u64, Loaded<StepLog>>()
+}
+
+pub enum Phase { SignedOut, Waiting, Entering, In }
+
+pub enum Item {
+    Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false }
+    Line
+}
+pub struct Menu {
+    pub at: ui.Rect
+    pub items: Vec<Item>
+    pub stays: MenuOf = .Once
+}
+@derive(Copy, Eq)
+pub enum MenuOf { Once, Repos }
+
+pub enum Sheet {
+    Settings
+    Merge { pr: u64, strategy: Strategy, delete_source: bool, transition: bool }
+    EditPr { pr: u64 }
+    NewPr { repo: str, draft: bool }
+    People { of: PeopleFor }
+    LinkItem { pr: u64 }
+    AddTag { pr: u64 }
+    /// `ref` is the branch or tag to start from; empty for the repository's own.
+    NewRun { pipeline: u64, ref: str, values: Map<str, str> }
+    Rerun { run: u64, stage: str, name: str, partly: bool }
+    CancelRun { run: u64 }
+    Approve { run: u64, name: str, approval: str, yes: bool }
+    Delete { what: str, call: Call }
+    Picture { url: str }
+}
+@derive(Copy, Eq)
+pub enum PeopleFor { Reviewer { pr: u64 }, NewPr }
+
+pub struct Toast { pub text: str, pub bad: bool = false, pub at: i64 = 0 }
+
+@derive(Eq, std.Json)
+pub struct Unsent { pub area: str, pub text: str }
+
+pub enum Upgrade { None, Ready { version: str, url: str }, Installing { version: str }, Failed { version: str, url: str, why: str }, Installed { version: str } }
+
+@derive(std.Json)
+pub struct AzurePrompt { pub url: str, pub code: str }
+
+pub struct State {
+    pub prefs: Prefs = Prefs {}
+    pub saved: Prefs = Prefs {}
+    pub stored: Vec<Unsent> = []
+    pub token: str = ""
+    pub phase: Phase = .SignedOut
+    pub why: str = ""
+    pub proof: Option<Proof> = .None
+    pub session: Option<Session> = .None
+    pub version: str = ""
+    pub upgrade: Upgrade = .None
+    pub curious: bool = false
+    pub clock: Clock = Clock {}
+    pub system_dark: bool = true
+    pub live: bool = false
+    pub focused: bool = true
+
+    pub section: Section = .prs
+    pub filtering: bool = false
+    pub status: PrStatus = .active
+    pub repos: Vec<Repo> = []
+    pub active: Loaded<PrPage> = unloaded<PrPage>()
+    pub completed: Loaded<PrPage> = unloaded<PrPage>()
+    pub abandoned: Loaded<PrPage> = unloaded<PrPage>()
+    pub deployments: Loaded<RunPage> = unloaded<RunPage>()
+    pub all_runs: Loaded<RunPage> = unloaded<RunPage>()
+    pub environments: Loaded<Vec<Environment>> = unloaded<Vec<Environment>>()
+    pub pipelines: Vec<Pipeline> = []
+    pub parameters: Map<str, Loaded<Vec<Parameter>>> = std.Map.new<str, Loaded<Vec<Parameter>>>()
+    pub branches: Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
+    pub tags: Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
+    pub people: Map<str, Vec<Person>> = std.Map.new<str, Vec<Person>>()
+    pub snippets: Map<str, Vec<Vec<Token>>> = std.Map.new<str, Vec<Vec<Token>>>()
+
+    pub pr: Option<PrView> = .None
+    /// Pull requests seen before, latest last, so going back to one is instant.
+    pub kept: Vec<PrView> = []
+    pub run: Option<RunView> = .None
+
+    pub texts: Map<str, str> = std.Map.new<str, str>()
+    pub areas: Map<str, TextArea> = std.Map.new<str, TextArea>()
+    pub writing: Vec<str> = []
+    pub uploading: Vec<str> = []
+    pub busy: Vec<str> = []
+    pub menu: Option<Menu> = .None
+    pub sheets: Vec<Sheet> = []
+    pub toasts: Vec<Toast> = []
+
+    pub net: Net
+    /// A fresh random name for the next draft; the main loop makes another once it is used.
+    pub spare: str = ""
+    pub picked: Vec<Person> = []
+    pub invited: Vec<Person> = []
+    pub azure: Option<AzurePrompt> = .None
+    pub orders: Vec<Order> = []
+    pub later: Vec<(str, u64)> = []
+    pub wheel: Wheel = Wheel {}
+    pub gallery: Gallery = Gallery {}
+    pub over: Option<(u64, u64)> = .None
+    pub jump: Jump = .Top
+    /// How often `jump` was set; the drawing goes there once for each.
+    pub jumps: u64 = 0
+}
+
+/// Every wheel movement over the diff or a log so far; the drawing keeps how much it has followed.
+@derive(Copy)
+pub struct Wheel { pub x: f32 = 0.0, pub y: f32 = 0.0, pub drag: Option<f32> = .None }
+@derive(Copy)
+pub enum Jump { Line { side: Side, at: u64 }, Top }
+
+pub enum Order {
+    Browse { url: str }
+    Copy { text: str }
+    PasteInto { area: str }
+    PickImage { area: str }
+    Listen
+    StopListening
+    Stream { on: bool }
+    KeepToken { token: str }
+    ForgetToken
+    Install { url: str, version: str }
+    Relaunch
+    Notify { title: str, body: str, path: str }
+    /// Puts the keyboard in a composer or, as `field:NAME`, in a field.
+    Focus { area: str }
+    Show
+    Look
+}
+
+pub enum Msg {
+    Nothing
+    Started
+    Tick
+    Answer { ask: Ask, status: i32, body: Vec<u8> }
+    Push { body: Vec<u8> }
+    Live { on: bool }
+    Code { code: str }
+    SystemLook { dark: bool }
+    Updated { ok: bool, why: str }
+    Clicked { path: str }
+    Window { focused: bool }
+    FocusAt { id: ui.Id }
+
+    SignIn
+    StopSignIn
+    Refresh
+    Section { to: Section }
+    Status { to: PrStatus }
+    More
+    OpenPr { id: u64 }
+    OpenFile { path: str }
+    Conversation
+    Side { to: SideTab }
+    Compare { to: Compare }
+    GoTo { path: str, side: Option<Side>, at: u64 }
+    OpenRun { id: u64 }
+    OpenStep { step: str }
+    Summary
+    Step { down: bool }
+    ToggleViewed
+    OpenPath { path: str }
+
+    Type { name: str, text: str }
+    Area { name: str, edit: AreaEdit }
+    Pasted { area: str, text: str }
+    Image { area: str, name: str, data: Vec<u8> }
+    Say { text: str, bad: bool }
+    Write { area: str, first: str }
+    Unwrite { area: str }
+    Send { area: str, how: How }
+    Insert { area: str, text: str }
+    Mention { area: str, person: Person }
+
+    OpenMenu { at: ui.Rect, menu: MenuKind }
+    CloseMenu
+    Choose { at: u64 }
+    Open { sheet: Sheet }
+    Swap { sheet: Sheet }
+    Close
+    CloseAll
+    Escape
+
+    Change { prefs: Prefs }
+    Repo { id: str }
+    AllRepos
+    Fold { group: str }
+    Call { call: Call }
+    Viewed { paths: Vec<str>, on: bool }
+    Vote { vote: Option<i64> }
+    FoldThread { id: u64, open: bool }
+    Pick { pick: Option<Pick> }
+    Expand { from: u64, to: u64, shift: i64 }
+    Accept
+    CopyLines
+    Do { order: Order }
+    Later
+    InstallUpdate
+    Wheel { dx: f32, dy: f32 }
+    Scrub { by: f32 }
+    ToggleStage { id: str }
+    AddReviewer { person: Person }
+    DropReviewer { id: str }
+    Merge { bypass: bool }
+    MergeLater
+    Submit
+    AzureSignIn
+    SkipUpdate
+    CheckUpdate
+    Over { row: Option<(u64, u64)> }
+    Filtering { on: bool }
+    CopyLog
+    Zoom { to: Zoom }
+    Look { at: u64 }
+    Turn { on: bool }
+    Together
+    UseRepo { id: str }
+    UsePipeline { id: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum How { Now, Review, Resolve }
+
+pub enum MenuKind {
+    Repos
+    Pr
+    Vote
+    Compare
+    DiffOptions
+    Reviewer { person: Reviewer }
+    Status { thread: u64 }
+    Comment { thread: u64, comment: u64 }
+    Draft { id: str }
+    Run
+    Strategy
+    Pick { name: str, now: str, from: Vec<str> }
+    FormRepo
+    Pipelines
+}
+
+pub fn edit<T: std.Storable>(mut slot: Option<T>, body: |mut T| -> ()) {
+    match move std.mem.replace(mut slot, .None) {
+        .Some(x) => { let held = move x; body(mut held); slot = .Some(move held) }
+        .None => {}
+    }
+}
+
+pub fn State.me(s: State) -> Person {
+    match s.session { .Some(x) => x.me.clone() ?? Person { id: "", name: "" }, .None => Person { id: "", name: "" } }
+}
+pub fn State.dark(s: State) -> bool { match s.prefs.appearance { .system => s.system_dark, .dark => true, .light => false } }
+pub fn State.is_busy(s: State, path: str) -> bool { s.busy.contains(path) }
+pub fn State.text(s: State, name: str) -> str { s.texts.lookup_str(name) ?? "" }
+pub fn State.area(s: State, name: str) -> str { match s.areas.get_view_str(name) { .Some(a) => a.text.clone(), .None => "" } }
+pub fn State.typing(s: State) -> str {
+    let out = ""
+    s.areas.for_each { name, a => if a.focused { out = name.clone() } }
+    out
+}
+pub fn State.writes(s: State, area: str) -> bool { s.writing.contains(area) }
+pub fn State.in_repos(s: State, id: str) -> bool { s.prefs.repos.is_empty() || s.prefs.repos.contains(id) }
+
+pub fn State.page(s: State) -> Loaded<PrPage> { match s.status { .active => s.active.clone(), .completed => s.completed.clone(), .abandoned => s.abandoned.clone() } }
+
+pub fn my_vote(reviewers: [Reviewer], me: str) -> i64 {
+    for r in reviewers { if r.id == me { return r.vote } }
+    0
+}
+
+pub fn unmet(pr: PrDetail) -> Vec<Check> { [c.clone() for c in pr.checks if c.blocking && !(c.state is .passed)] }
+
+pub fn Net.ask(mut n: Net, move ask: Ask, method: str, path: str, move payload: Payload = .Empty) {
+    let key = "$method $path"
+    if method == "GET" {
+        for was in n.waiting { if was.1 == key { n.drop.push(was.0) } }
+        n.waiting.retain({ was => was.1 != key })
+    }
+    let id = n.next
+    n.next += 1
+    n.waiting.push((id, key, ask.clone()))
+    n.out.push(Request { id, ask: move ask, method: method.clone(), path: path.clone(), payload: move payload })
+}
+
+pub fn Net.asking(n: Net, path: str) -> bool {
+    let key = "GET $path"
+    for was in n.waiting { if was.1 == key { return true } }
+    false
+}
+
+pub fn Net.new() -> Net { Net { waiting: [] } }
+
+pub fn Net.settle(mut n: Net, id: u64) -> Option<Ask> {
+    for i in 0..n.waiting.len() { if n.waiting[i].0 == id { return match n.waiting.try_remove(i) { .Some(was) => .Some(was.2.clone()), .None => .None } } }
+    .None
+}
+
+pub fn Net.forget(mut n: Net) {
+    for was in n.waiting { n.drop.push(was.0) }
+    n.waiting = []
+    n.out = []
+}

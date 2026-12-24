@@ -1,0 +1,475 @@
+namespace pocket
+
+pub const FEED: str = "https://api.github.com/repos/suppa-duppa-labs/ado-pocket/releases/latest"
+const TOAST: i64 = 4_000
+
+pub fn State.say(mut s: State, text: str, bad: bool = false) {
+    s.toasts.push(Toast { text: text.clone(), bad, at: s.clock.now })
+    if s.toasts.len() > 3 { let _ = s.toasts.try_remove(0) }
+}
+
+pub fn State.call(mut s: State, move call: Call) {
+    let key = "${call.method} ${call.path}"
+    if s.busy.contains(key) { return }
+    s.busy.push(key)
+    let body = if call.body.is_empty() { "{}" } else { call.body.clone() }
+    let (method, path) = (call.method.clone(), call.path.clone())
+    s.net.ask(.Done { call: move call }, method, path, if method == "DELETE" { .Empty } else { .Json { text: body } })
+}
+
+pub fn State.sending(s: State, prefix: str) -> bool {
+    for b in s.busy { if b.contains(prefix) { return true } }
+    false
+}
+
+pub fn sheet_key(sheet: Sheet) -> str { match sheet { .People { .. } => "people", .Picture { .. } => "picture", _ => "form" } }
+
+pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if m is .FocusAt { id } { c.focus(id); return }
+    let toasts = s.toasts.len()
+    handle(mut s, move m)
+    if s.toasts.len() > toasts { c.after(std.time.seconds(5), .Later) }
+}
+
+pub fn handle(mut s: State, move m: Msg) {
+    match m {
+        .Nothing => {}
+        .Started => {
+            s.net.ask(.Feed, "GET", FEED)
+            if s.token.is_empty() { s.phase = .SignedOut; s.texts.insert("server", s.prefs.server.clone()) } else { s.enter() }
+        }
+        .Tick => s.tick()
+        .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < TOAST }) }
+        .Answer { ask, status, body } => answer(mut s, ask, status, body)
+        .Push { body } => push(mut s, body)
+        .Live { on } => { if on && !s.live && s.phase is .In { s.load_everything() }; s.live = on }
+        .Code { code } => {
+            let .Some(p) = s.proof else { return }
+            s.phase = .Entering
+            s.orders.push(.StopListening)
+            let body = object([("code", quoted(code)), ("verifier", quoted(p.verifier))])
+            s.net.ask(.Token, "POST", "/api/connect/token", .Json { text: body })
+        }
+        .SystemLook { dark } => s.system_dark = dark
+        .Updated { ok, why } => updated(mut s, ok, why)
+        .Clicked { path } => { s.orders.push(.Show); handle(mut s, .OpenPath { path: path.clone() }) }
+        .Window { focused } => s.focused = focused
+        .FocusAt { .. } => {}
+        .Say { text, bad } => s.say(text, bad)
+
+        .SignIn => sign_in(mut s)
+        .StopSignIn => { s.phase = .SignedOut; s.proof = .None; s.orders.push(.StopListening) }
+        .Refresh => if s.phase is .In { s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything() }
+
+        .Section { to } => { s.section = to; s.filtering = false }
+        .Status { to } => { s.status = to; s.load_prs(to) }
+        .More => more(mut s)
+        .OpenPr { id } => open_pr(mut s, id)
+        .OpenFile { path } => open_file(mut s, path, .Top)
+        .Conversation => { edit(mut s.pr, { mut p => p.file = .None; p.pick = .None }); s.leap(.Top); s.load_snippets() }
+        .Side { to } => {
+            let back = false
+            edit(mut s.pr, { mut p => p.tab = to; if to is .changes && !p.compare.commit.is_empty() { p.compare = Compare {}; back = true } })
+            if back { s.load_files() }
+        }
+        .Compare { to } => {
+            edit(mut s.pr, { mut p => p.compare = to.clone(); p.pick = .None; if p.file is .None { p.file = .Some("") } })
+            s.load_files()
+        }
+        .GoTo { path, side, at } => {
+            let back = false
+            edit(mut s.pr, { mut p => if !p.compare.is_whole() { p.compare = Compare {}; back = true } })
+            if back { s.load_files() }
+            open_file(mut s, path, match side { .Some(x) => .Line { side: x, at }, .None => .Top })
+        }
+        .OpenRun { id } => open_run(mut s, id)
+        .OpenStep { step } => { edit(mut s.run, { mut r => r.step = .Some(step.clone()) }); s.leap(.Top); s.load_log() }
+        .Summary => edit(mut s.run, { mut r => r.step = .None })
+        .Step { down } => step(mut s, down)
+        .ToggleViewed => {
+            let .Some(p) = s.pr else { return }
+            let .Some(at) = p.file_at() else { return }
+            let .Some(set) = p.files.value else { return }
+            let (path, on) = (set.files[at].path.clone(), !set.files[at].viewed)
+            viewed(mut s, [path], on)
+        }
+        .OpenPath { path } => open_path(mut s, path)
+
+        .Type { name, text } => { s.texts.insert(name.clone(), text.clone()); typed(mut s, name, text) }
+        .Area { name, edit } => edited(mut s, name, edit)
+        .Pasted { area, text } => edited(mut s, area, .Pasted { text: text.clone() })
+        .Insert { area, text } => { edited(mut s, area, .Pasted { text: text.clone() }); s.orders.push(.Focus { area: area.clone() }) }
+        .Image { area, name, data } => {
+            let id = area_parts(area)
+            if id.len() < 2 { return }
+            if !s.uploading.contains(area) { s.uploading.push(area.clone()) }
+            s.net.ask(.Upload { area: area.clone() }, "POST", "/api/prs/${id[1]}/attachments?name=${encode(name)}", .Bytes { data: data.clone() })
+        }
+        .Write { area, first } => {
+            if !s.writing.contains(area) { s.writing.push(area.clone()) }
+            if !s.areas.contains_str(area) { s.areas.insert(area.clone(), TextArea.of(first)) }
+            s.mark()
+            s.orders.push(.Focus { area: area.clone() })
+        }
+        .Unwrite { area } => s.unwrite(area)
+        .Send { area, how } => send(mut s, area, how)
+        .Mention { area, person } => mention(mut s, area, person)
+
+        .OpenMenu { at, menu } => s.menu = .Some(menu_of(s, at, menu))
+        .CloseMenu => s.menu = .None
+        .Choose { at } => choose(mut s, at)
+        .Open { sheet } => { s.menu = .None; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
+        .Swap { sheet } => { let _ = s.sheets.try_pop(); s.sheets.push(sheet.clone()) }
+        .Close => { let _ = s.sheets.try_pop() }
+        .CloseAll => s.sheets = []
+        .Escape => escape(mut s)
+
+        .Change { prefs } => {
+            let before = std.mem.replace(mut s.prefs, prefs.clone())
+            if before.runsView != s.prefs.runsView || before.repos != s.prefs.repos { s.load_runs(s.prefs.runsView) }
+            if before.ignoreSpace != s.prefs.ignoreSpace { load_shown(mut s) }
+        }
+        .Repo { id } => {
+            if s.prefs.repos.find_index({ r => r == id }) is .Some(at) { let _ = s.prefs.repos.try_remove(at) } else { s.prefs.repos.push(id.clone()) }
+            refilter(mut s)
+        }
+        .AllRepos => { s.prefs.repos = []; refilter(mut s) }
+        .Fold { group } => if s.prefs.collapsed.find_index({ g => g == group }) is .Some(at) { let _ = s.prefs.collapsed.try_remove(at) } else { s.prefs.collapsed.push(group.clone()) }
+        .Call { call } => { foresee(mut s, call); s.call(call.clone()) }
+        .Viewed { paths, on } => viewed(mut s, paths, on)
+        .Vote { vote } => edit(mut s.pr, { mut p => p.vote = vote; p.voted = true })
+        .FoldThread { id, open } => edit(mut s.pr, { mut p => p.folds.insert(id, open); p.marks += 1 })
+        .Pick { pick } => {
+            s.over = .None
+            let writes = pick is .Some(Pick { writing: true, .. })
+            let id: u64 = 0
+            edit(mut s.pr, { mut p => p.pick = pick.clone(); id = p.id })
+            if writes { let name = "new:$id"; if !s.areas.contains_str(name) { s.areas.insert(name.clone(), TextArea {}) }; s.orders.push(.Focus { area: name }) }
+            s.mark()
+        }
+        .Expand { from, to, shift } => expand(mut s, from, to, shift)
+        .Accept => { let key = s.shown_diff(); edit(mut s.pr, { mut p => p.diffs.modify(key, { mut d => d.accepted = true }); p.marks += 1 }) }
+        .CopyLines => copy_lines(mut s)
+        .Do { order } => s.orders.push(order.clone())
+        .InstallUpdate => match s.upgrade {
+            .Ready { version, url } | .Failed { version, url, .. } => { s.orders.push(.Install { url: url.clone(), version: version.clone() }); s.upgrade = .Installing { version: version.clone() } }
+            .Installed { .. } => s.orders.push(.Relaunch)
+            _ => {}
+        }
+        .Wheel { dx, dy } => { s.wheel.x += dx; s.wheel.y += dy; s.wheel.drag = .None }
+        .Scrub { by } => s.wheel.drag = .Some(by)
+        .ToggleStage { id } => edit(mut s.run, { mut r => let open = r.open.lookup_str(id) ?? stage_opens(r, id); r.open.insert(id.clone(), !open) })
+        .AddReviewer { person } => add_reviewer(mut s, person)
+        .DropReviewer { id } => s.invited.retain({ p => p.id != id })
+        .Merge { bypass } => merge(mut s, bypass)
+        .MergeLater => merge_later(mut s)
+        .Submit => submit(mut s)
+        .AzureSignIn => s.net.ask(.Azure, "POST", "/api/azure/sign-in", .Json { text: "{}" })
+        .CheckUpdate => { s.curious = true; s.orders.push(.Look) }
+        .CopyLog => copy_log(mut s)
+        .Over { row } => s.over = row
+        .Filtering { on } => s.filtering = on
+        .Zoom { to } => s.gallery.zoom = to
+        .Look { at } => s.gallery.pick(at)
+        .Turn { on } => s.gallery.turn(on)
+        .Together => s.gallery.switch()
+        .UseRepo { id } => {
+            let draft = if s.sheets.is_empty() { false } else { match s.sheets[s.sheets.len() - 1] { .NewPr { draft, .. } => draft, _ => false } }
+            let _ = s.sheets.try_pop()
+            s.sheets.push(.NewPr { repo: id.clone(), draft })
+            s.texts.insert("new-source", "")
+            use_repo(mut s, id)
+        }
+        .UsePipeline { id } => { let _ = s.sheets.try_pop(); s.sheets.push(.NewRun { pipeline: id, ref: "", values: std.Map.new<str, str>() }); use_pipeline(mut s, id, "") }
+        .SkipUpdate => if s.upgrade is .Ready { version, .. } { s.prefs.skipped = version.clone(); s.upgrade = .None }
+    }
+}
+
+pub fn State.leap(mut s: State, to: Jump) { s.jump = to; s.jumps += 1; s.wheel.drag = .None }
+
+pub fn State.mark(mut s: State) { edit(mut s.pr, { mut p => p.marks += 1 }) }
+
+pub fn State.enter(mut s: State) {
+    s.phase = .In
+    s.why = ""
+    s.load_everything()
+    s.orders.push(.Stream { on: true })
+}
+
+pub fn State.leave(mut s: State, why: str) {
+    s.net.forget()
+    s.orders.push(.Stream { on: false })
+    s.orders.push(.ForgetToken)
+    let areas = if why.is_empty() { std.Map.new<str, TextArea>() } else { std.mem.replace(mut s.areas, std.Map.new<str, TextArea>()) }
+    let kept = (s.prefs.clone(), s.version.clone(), s.system_dark, s.clock, s.upgrade.clone(), s.focused)
+    let (orders, net) = (std.mem.replace(mut s.orders, []), std.mem.replace(mut s.net, Net.new()))
+    s = State { prefs: kept.0.clone(), saved: s.saved.clone(), stored: s.stored.clone(), areas: move areas, version: kept.1.clone(), system_dark: kept.2, clock: kept.3, upgrade: kept.4.clone(), focused: kept.5, net: move net, orders: move orders, why: why.clone() }
+    s.texts.insert("server", s.prefs.server.clone())
+}
+
+pub fn server_address(typed: str) -> Option<str> {
+    let t = typed.trim()
+    while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    if t.is_empty() || t.contains(" ") { return .None }
+    let low = t.lower()
+    if low.starts_with("http://") { return if low.starts_with("http://localhost") || low.starts_with("http://127.0.0.1") { .Some(t) } else { .None } }
+    if !low.starts_with("https://") { t = "https://$t" }
+    let host = t[8..].clone()
+    let slash = host.find("/") ?? host.len()
+    .Some("https://${host[0..slash]}")
+}
+
+priv fn sign_in(mut s: State) {
+    match server_address(s.text("server")) {
+        .Some(address) => {
+            s.prefs.server = address.clone()
+            s.texts.insert("server", address.clone())
+            s.why = ""
+            s.phase = .Waiting
+            s.orders.push(.Listen)
+        }
+        .None => s.why = "Enter your server's https address"
+    }
+}
+
+priv fn State.tick(mut s: State) {
+    if !(s.phase is .In) { return }
+    if s.watches_run() { if s.run is .Some(r) { s.load_run(r.id) }; s.load_log() }
+}
+
+pub fn State.watches_run(s: State) -> bool {
+    if !(s.section is .pipelines) { return false }
+    match s.run { .Some(r) => match r.detail.value { .Some(d) => is_active(d.state), .None => false }, .None => false }
+}
+
+priv fn updated(mut s: State, ok: bool, why: str) {
+    let was = std.mem.replace(mut s.upgrade, .None)
+    if was is .Installing { version } {
+        if ok {
+            s.upgrade = .Installed { version: version.clone() }
+            if !s.is_mid_way() { s.orders.push(.Relaunch) }
+        } else {
+            s.upgrade = .None
+            s.say(why, true)
+            s.net.ask(.Feed, "GET", FEED)
+        }
+    }
+}
+
+pub fn State.is_mid_way(s: State) -> bool {
+    if !s.sheets.is_empty() || !s.typing().is_empty() { return true }
+    for name in s.areas.keys_view() { if name.starts_with("edit:") { return true } }
+    false
+}
+
+pub fn State.unsent(s: State) -> Vec<Unsent> {
+    let all: Vec<Unsent> = []
+    s.areas.for_each { name, a => if (name.starts_with("new:") || name.starts_with("reply:") || name.starts_with("review:") || name.starts_with("general:")) && !a.text.trim().is_empty() { all.push(Unsent { area: name.clone(), text: a.text.clone() }) } }
+    all.sort_by({ a, b => a.area.cmp(b.area) })
+    all
+}
+
+priv fn refilter(mut s: State) {
+    s.load_runs(s.prefs.runsView)
+    if s.menu is .Some(menu) { if menu.stays is .Repos { let at = menu.at; s.menu = .Some(menu_of(s, at, .Repos)) } }
+}
+
+priv fn more(mut s: State) {
+    if s.section is .prs {
+        let page = s.page()
+        if page.value is .Some(p) { s.load_prs(s.status, p.prs.len()) }
+        return
+    }
+    let runs = if s.prefs.runsView is .all { s.all_runs.clone() } else { s.deployments.clone() }
+    let .Some(page) = runs.value else { return }
+    let oldest = ""
+    for r in page.runs { if oldest.is_empty() || r.queuedAt < oldest { oldest = r.queuedAt.clone() } }
+    s.load_runs(s.prefs.runsView, oldest)
+}
+
+priv const KEPT: u64 = 12
+
+pub fn open_pr(mut s: State, id: u64) {
+    s.section = .prs
+    if s.pr is .Some(p) { if p.id == id { s.load_pr(id); return } }
+    match move std.mem.replace(mut s.pr, .None) {
+        .Some(was) => { s.kept.push(move was); if s.kept.len() > KEPT { let _ = s.kept.try_remove(0) } }
+        .None => {}
+    }
+    let at = s.kept.find_index({ p => p.id == id })
+    let view: Option<PrView> = match at { .Some(i) => s.kept.try_remove(i), .None => .None }
+    s.pr = .Some(view ?? PrView { id })
+    s.leap(.Top)
+    s.load_pr(id)
+    s.net.ask(.Silent, "POST", "/api/prs/$id/seen", .Json { text: "{}" })
+    edit(mut s.active.value, { mut page => for pr in mut page.prs { if pr.id == id { pr.unread = false } } })
+}
+
+pub fn open_file(mut s: State, path: str, jump: Jump) {
+    edit(mut s.pr, { mut p => p.file = .Some(path.clone()); p.pick = .None })
+    s.leap(jump)
+    load_shown(mut s)
+}
+
+pub fn load_shown(mut s: State) {
+    let .Some(p) = s.pr else { return }
+    let .Some(at) = p.file_at() else { return }
+    s.load_diff(at)
+    s.load_diff(at + 1)
+}
+
+priv fn step(mut s: State, down: bool) {
+    if !(s.section is .prs) || !s.sheets.is_empty() || s.menu is .Some(_) { return }
+    let .Some(p) = s.pr else { return }
+    let .Some(set) = p.files.value else { return }
+    if set.files.is_empty() { return }
+    let to = match p.file_at() {
+        .Some(at) => if down { std.num.min(at + 1, set.files.len() - 1) } else if at > 0 { at - 1 } else { at }
+        .None => if down { 0 } else { return }
+    }
+    let path = set.files[to].path.clone()
+    if p.file == .Some(path.clone()) { return }
+    open_file(mut s, path, .Top)
+}
+
+pub fn open_run(mut s: State, id: u64) {
+    s.section = .pipelines
+    let same = match s.run { .Some(r) => r.id == id, .None => false }
+    if !same { s.run = .Some(RunView { id }) }
+    s.load_run(id)
+}
+
+pub fn open_path(mut s: State, path: str) {
+    let (route, query) = (path.clone(), "")
+    let at = path.find("?") ?? path.len()
+    if at < path.len() { route = path[0..at].clone(); query = path[at + 1..].clone() }
+    let parts = [p.clone() for p in route.split("/") if !p.is_empty()]
+    if parts.is_empty() { return }
+    s.sheets = []
+    s.menu = .None
+    if parts[0] == "pipelines" { s.section = .pipelines; return }
+    if parts.len() < 2 { return }
+    let id = std.text.parse_u64(parts[1]) ?? 0
+    if id == 0 { return }
+    if parts[0] == "runs" {
+        open_run(mut s, id)
+        if parts.len() > 3 { handle(mut s, .OpenStep { step: parts[3].clone() }) } else { handle(mut s, .Summary) }
+        return
+    }
+    if parts[0] != "pr" { return }
+    open_pr(mut s, id)
+    for q in query.split("&") { if q.starts_with("thread=") { let thread = std.text.parse_u64(q[7..]) ?? 0; edit(mut s.pr, { mut p => p.focus = .Some(thread); p.file = .None }) } }
+    if parts.len() > 3 {
+        let file = parts[3].clone()
+        for i in 4..parts.len() { file.push("/"); file.push(parts[i]) }
+        open_file(mut s, decode_path(file), .Top)
+    } else { handle(mut s, .Conversation) }
+    follow_focus(mut s)
+}
+
+pub fn decode_path(text: str) -> str {
+    if !text.contains("%") { return text.clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '%' && i + 2 < text.len() { out.push((nibble(text.byte(i + 1)) << 4u8) | nibble(text.byte(i + 2))); i += 3 }
+        else { out.push(text.byte(i)); i += 1 }
+    }
+    std.text.from_utf8_lossy(out)
+}
+priv fn nibble(c: u8) -> u8 { if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10u8 } else if c >= 'A' && c <= 'F' { c - 'A' + 10u8 } else { 0u8 } }
+
+pub fn follow_focus(mut s: State) {
+    let .Some(p) = s.pr else { return }
+    let .Some(id) = p.focus else { return }
+    let .Some(d) = p.detail.value else { return }
+    for t in d.threads {
+        if t.id != id { continue }
+        if t.anchor is .Some(a) { if a.side is .Some(side) { let (path, at) = (a.path.clone(), a.end); edit(mut s.pr, { mut q => q.focus = .None; q.folds.insert(id, true) }); open_file(mut s, path, .Line { side, at }); return } }
+    }
+}
+
+priv fn viewed(mut s: State, paths: Vec<str>, on: bool) {
+    let files: Vec<ChangedFile> = []
+    let id: u64 = 0
+    edit(mut s.pr, { mut p =>
+        id = p.id
+        edit(mut p.files.value, { mut set => for f in mut set.files { if paths.contains(f.path) && f.viewed != on { f.viewed = on; files.push(f.clone()) } } })
+    })
+    if files.is_empty() { return }
+    s.net.ask(.Done { call: Call { method: "PUT", path: "/api/prs/$id/viewed" } }, "PUT", "/api/prs/$id/viewed", .Json { text: object([("files", std.json.encode<Vec<ChangedFile>>(files)), ("viewed", "$on")]) })
+}
+
+priv fn expand(mut s: State, from: u64, to: u64, shift: i64) {
+    let key = s.shown_diff()
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let .Some(at) = p.file_at() else { return }
+    let .Some(set) = p.files.value else { return }
+    let f = set.files[at].clone()
+    let .Some(sha) = f.newSha else { return }
+    let id = p.id
+    s.net.ask(.Expand { pr: id, key, from, shift }, "GET", "/api/repos/${d.repo.id}/lines?path=${encode(f.path)}&sha=$sha&from=$from&to=$to")
+}
+
+pub fn State.picked_text(s: State) -> str {
+    let .Some(p) = s.pr else { return "" }
+    let .Some(k) = p.pick else { return "" }
+    let .Some(open) = p.diffs.get_view_str(s.shown_diff()) else { return "" }
+    let .Some(d) = open.diff.value else { return "" }
+    let out = ""
+    for h in d.hunks { for l in h.lines {
+        let n = if k.side is .left { l.o } else { l.n }
+        if n is .Some(at) { if at >= k.start && at <= k.end { if !out.is_empty() || at > k.start { out.push("\n") }; for t in l.s { out.push(t.text) } } }
+    } }
+    out
+}
+
+priv fn copy_lines(mut s: State) { let text = s.picked_text(); if !text.is_empty() { s.orders.push(.Copy { text }); s.say("Copied") } }
+
+priv fn copy_log(mut s: State) {
+    let .Some(step) = s.step_of() else { return }
+    let .Some(id) = step.log else { return }
+    let .Some(r) = s.run else { return }
+    let .Some(come) = r.logs.get_view(id) else { return }
+    let .Some(log) = come.value else { return }
+    let text = ""
+    for l in log.lines { text.push(l.text); text.push("\n") }
+    s.orders.push(.Copy { text })
+    s.say("Copied")
+}
+
+priv fn escape(mut s: State) {
+    if s.menu is .Some(_) { s.menu = .None; return }
+    if !s.sheets.is_empty() { let _ = s.sheets.try_pop(); return }
+    if s.filtering { let name = if s.section is .prs { "prs" } else { "runs" }; s.texts.insert(name, ""); return }
+    let area = s.typing()
+    if !area.is_empty() && !area.starts_with("new:") {
+        if s.writes(area) && s.area(area).trim().is_empty() { s.unwrite(area) }
+        return
+    }
+    let id: u64 = 0
+    edit(mut s.pr, { mut p => if p.pick is .Some(_) { id = p.id; p.pick = .None; p.marks += 1 } })
+    if id > 0 && s.area("new:$id").trim().is_empty() { let _ = s.areas.remove("new:$id") }
+}
+
+priv fn choose(mut s: State, at: u64) {
+    if at == AZURE_PAGE { if s.azure is .Some(a) { s.orders.push(.Copy { text: a.code.clone() }); s.orders.push(.Browse { url: a.url.clone() }) }; return }
+    let .Some(menu) = s.menu else { return }
+    let .Some(item) = menu.items.get_view(at) else { return }
+    if item is .Do { msg, off, .. } {
+        if off { return }
+        let next = msg.clone()
+        if menu.stays is .Once { s.menu = .None }
+        handle(mut s, move next)
+    }
+}
+
+pub fn area_parts(area: str) -> Vec<str> { [p.clone() for p in area.split(":")] }
+
+pub fn State.unwrite(mut s: State, area: str) {
+    s.writing.retain({ w => w != area })
+    let _ = s.areas.remove(area)
+    if area.starts_with("new:") { edit(mut s.pr, { mut p => p.pick = .None }) }
+    s.mark()
+}

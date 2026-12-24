@@ -1,0 +1,298 @@
+namespace pocket
+
+priv fn tab(look: Look, mut v: ui.View<Msg>, key: str, text: str, n: u64, on: bool, move msg: Msg) {
+    let p = look.p
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press) }) }) { mut v =>
+        v.on_click(move msg)
+        v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, "text", text, if on { semibold(BODY) } else { regular(BODY) }, p.text)
+            if n > 0 { count(look, mut v, "n", n) }
+        }
+        if on { v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => v.rect("bar", ui.Box { w: .Fill, h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(p.accent) }) }) } }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, text)
+}
+
+pub fn tabs(look: Look, mut v: ui.View<Msg>, key: str, a: (str, u64, Msg), b: (str, u64, Msg), second: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0) }) { mut v =>
+        tab(look, mut v, "a", a.0, a.1, !second, a.2.clone())
+        tab(look, mut v, "b", b.0, b.1, second, b.2.clone())
+    }
+    rule(look, mut v, "$key-line")
+}
+
+pub fn State.waiting_review(s: State) -> u64 {
+    let n: u64 = 0
+    let me = s.me().id
+    if s.active.value is .Some(page) { for pr in page.prs { if pr.group is .review && !pr.isDraft && s.in_repos(pr.repo.id) && my_vote(pr.reviewers, me) == 0 { n += 1 } } }
+    n
+}
+pub fn State.waiting_runs(s: State) -> u64 {
+    let n: u64 = 0
+    if s.deployments.value is .Some(page) { for r in page.runs { if r.needsMe { n += 1 } } }
+    n
+}
+
+pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+    let runs = s.section is .pipelines
+    tabs(look, mut v, "sections", ("Pull requests", s.waiting_review(), .Section { to: .prs }), ("Pipelines", s.waiting_runs(), .Section { to: .pipelines }), runs)
+    v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 9.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        if runs {
+            let at: u64 = match s.prefs.runsView { .deployments => 0, .all => 1, .environments => 2 }
+            segments(look, mut v, "view", ["Deployments", "All", "Environments"], at, { i => .Change { prefs: Prefs { runsView: match i { 0 => .deployments, 1 => .all, _ => .environments }, ..s.prefs.clone() } } })
+        } else {
+            let at: u64 = match s.status { .active => 0, .completed => 1, .abandoned => 2 }
+            segments(look, mut v, "status", ["Open", "Completed", "Abandoned"], at, { i => .Status { to: match i { 0 => .active, 1 => .completed, _ => .abandoned } } })
+        }
+        v.row("find", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            search(look, mut v, s, if runs { "runs" } else { "prs" })
+            let p = look.p
+            if s.something_new() is .Some(sheet) {
+                v.row("add", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.button), hover_bg: .Some(p.press), pressed_bg: .Some(p.hover), border: .Some(p.field_line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+                    v.on_click(.Open { sheet: sheet.clone() })
+                    symbol(mut v, "plus", "plus", 12.5, p.text)
+                }
+                v.describe(0u8, if runs { "Run pipeline" } else { "New pull request" })
+            }
+        }
+    }
+    rule(look, mut v, "head-line")
+    let key = if runs { match s.prefs.runsView { .deployments => "deployments", .all => "all", .environments => "environments" } } else { status_id(s.status) }
+    v.scroll("rows-$key", ui.Box { w: .Fill, h: .Fill }) { mut v => if runs { if s.prefs.runsView is .environments { env_rows(mut look, mut v, s) } else { run_rows(mut look, mut v, s) } } else { pr_rows(mut look, mut v, s, wide) } }
+}
+
+pub fn State.usual_repo(s: State) -> str {
+    let usual = [r.clone() for r in s.repos if s.in_repos(r.id)]
+    for r in usual { if r.short == "app" { return r.id.clone() } }
+    if usual.is_empty() { "" } else { usual[0].id.clone() }
+}
+
+priv fn heading(look: Look, mut v: ui.View<Msg>, key: str, title: str, n: u64, folds: Option<bool>) {
+    let p = look.p
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(29.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(p.alt), hover_bg: .Some(if folds is .None { p.alt } else { p.press }), pressed_bg: .Some(p.press) }) }) { mut v =>
+        if folds is .Some(closed) {
+            v.on_click(.Fold { group: title.clone() })
+            symbol(mut v, "twist", if closed { "chevron-right" } else { "chevron-down" }, 9.5, p.muted)
+        }
+        say(mut v, "title", title, semibold(12.0), p.text)
+        if n > 0 { count(look, mut v, "n", n) }
+    }
+    if folds is .Some(closed) { v.describe(if closed { 0u8 } else { ui.EXPANDED }, title) }
+    rule(look, mut v, "$key-line")
+}
+
+pub fn row_style(look: Look, on: bool) -> ui.Style {
+    let p = look.p
+    if on { ui.Style { bg: .Some(p.accent), hover_bg: .Some(p.accent), pressed_bg: .Some(p.accent) } } else { ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press) } }
+}
+
+priv fn pr_matches(pr: PrSummary, q: str) -> bool { q.is_empty() || holds("${pr.id} ${pr.title} ${pr.author.name} ${pr.source} ${pr.repo.short}", q) }
+
+pub fn State.group(s: State, page: PrPage, g: Group, q: str) -> Vec<PrSummary> {
+    let me = s.me().id
+    let out = [pr.clone() for pr in page.prs if pr.group == g && s.in_repos(pr.repo.id) && pr_matches(pr, q)]
+    if g is .review && s.status is .active {
+        out.sort_by({ a, b =>
+            let (x, y): (u64, u64) = (if my_vote(a.reviewers, me) != 0 { 1 } else { 0 }, if my_vote(b.reviewers, me) != 0 { 1 } else { 0 })
+            x.cmp(y).then(b.id.cmp(a.id))
+        })
+    }
+    out
+}
+
+priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+    let page = s.page()
+    let .Some(prs) = page.value else {
+        if page.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", page.why) }
+        return
+    }
+    let q = s.text("prs").trim()
+    let total: u64 = 0
+    let shown = match s.pr { .Some(p) => p.id, .None => 0 }
+    for g in [(Group.review, "To review"), (Group.mine, "Mine"), (Group.other, "Other")] {
+        let mine = s.group(prs, g.0, q)
+        if mine.is_empty() { continue }
+        total += mine.len()
+        let closed = s.prefs.collapsed.contains(g.1) && q.is_empty()
+        heading(look, mut v, g.1, g.1, mine.len(), .Some(closed))
+        if !closed { for pr in mine { pr_row(mut look, mut v, s, pr, pr.id == shown, wide) } }
+    }
+    if total == 0 { empty(look, mut v, "none", if q.is_empty() && s.prefs.repos.is_empty() { "No pull requests" } else { "No pull requests match" }) }
+    if prs.more { load_more(look, mut v, s.net.asking("/api/prs?status=${status_id(s.status)}&skip=${prs.prs.len()}")) }
+}
+
+priv fn load_more(look: Look, mut v: ui.View<Msg>, busy: bool) {
+    v.row("more", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(10.0) }) { mut v => button(look, mut v, "go", if busy { "Loading" } else { "Load more" }, .Plain, .More, .Fill, busy) }
+}
+
+pub fn pr_icon(mut v: ui.View<Msg>, key: str, status: PrStatus, draft: bool, size: f32, ink: Inks) {
+    match status {
+        .completed => symbol(mut v, key, "git-merge", size, ink.merged),
+        .abandoned => symbol(mut v, key, "git-pull-request-closed", size, ink.bad),
+        .active => symbol(mut v, key, if draft { "git-pull-request-draft" } else { "git-pull-request" }, size, if draft { ink.muted } else { ink.good }),
+    }
+}
+
+pub fn vote_icon(mut v: ui.View<Msg>, key: str, vote: i64, ink: Inks) {
+    match vote {
+        10 => symbol(mut v, key, "check-circle-fill", 13.0, ink.good)
+        5 => symbol(mut v, key, "check-circle", 13.0, ink.good)
+        -5 => symbol(mut v, key, "clock", 13.0, ink.warn)
+        -10 => symbol(mut v, key, "x-circle-fill", 13.0, ink.bad)
+        _ => symbol(mut v, key, "dot-fill", 6.0, ink.faint)
+    }
+}
+
+pub fn run_icon(mut v: ui.View<Msg>, key: str, state: RunState, size: f32, ink: Inks) {
+    match state {
+        .passed => symbol(mut v, key, "check-circle-fill", size, ink.good),
+        .failed => symbol(mut v, key, "x-circle-fill", size, ink.bad),
+        .warning => symbol(mut v, key, "alert-fill", size, ink.warn),
+        .running => symbol(mut v, key, "dot-fill", size, ink.warn),
+        .waiting => symbol(mut v, key, "clock", size, ink.warn),
+        .queued => symbol(mut v, key, "circle", size, ink.faint),
+        .canceled | .skipped => symbol(mut v, key, "circle-slash", size, ink.faint)
+    }
+}
+
+pub fn words(mut v: ui.View<Msg>, texts: [str], ink: ui.Color) { for i in 0..texts.len() { if !texts[i].is_empty() { say(mut v, "word$i", texts[i], regular(SMALL), ink) } } }
+
+priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on: bool, wide: f32) needs { Mac } {
+    let ink = look.inks(on)
+    let vote = my_vote(pr.reviewers, s.me().id)
+    v.row_ix(pr.id, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: inset(14.0, 9.0, 12.0, 9.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.OpenPr { id: pr.id })
+        v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+            if pr.group is .mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 14.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
+        }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.text_box("title", pr.title, .Fixed(wide - 60.0), .Hug, v.style(ui.Style { font: if pr.unread { semibold(BODY) } else { regular(BODY) }, color: .Some(ink.text) }))
+            v.row("meta", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, gap: 7.0 }) { mut v =>
+                words(mut v, ["#${pr.id}", pr.repo.short.clone(), s.clock.age(pr.closedAt ?? pr.createdAt)], ink.muted)
+                if pr.isDraft { tag(look, mut v, "draft", "Draft", .Some(ink.muted)) }
+                v.spacer("mid", .Fill, .Fixed(1.0))
+                if pr.autoComplete { tag(look, mut v, "auto", "Auto", .Some(ink.muted)) }
+                if pr.conflicts { symbol(mut v, "conflicts", "alert", 13.0, ink.warn) }
+                if pr.failedChecks > 0 { symbol(mut v, "failed", "x-circle-fill", 13.0, ink.bad) }
+                if pr.activeThreads > 0 { v.row("comments", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 3.0 }) { mut v => symbol(mut v, "icon", "comment", 12.5, ink.muted); say(mut v, "n", "${pr.activeThreads}", regular(SMALL), ink.muted) } }
+                if pr.group is .review && vote != 0 { vote_icon(mut v, "vote", vote, ink) }
+                if pr.group is .mine { for r in pr.reviewers { if r.vote != 0 { vote_icon(mut v, "vote-${r.id}", r.vote, ink) } } }
+            }
+        }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, "#${pr.id} ${pr.title}")
+    rule(look, mut v, "line${pr.id}")
+}
+
+priv fn urgency(r: RunSummary) -> u64 { if r.needsMe { 0 } else if is_active(r.state) { 1 } else { 2 } }
+
+priv fn run_rows(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
+    let page = if s.prefs.runsView is .all { s.all_runs.clone() } else { s.deployments.clone() }
+    let .Some(all) = page.value else {
+        if page.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", page.why) }
+        return
+    }
+    let q = s.text("runs").trim()
+    let runs = [r.clone() for r in all.runs if q.is_empty() || holds("${r.id} ${r.number} ${r.title} ${r.pipeline.name} ${match r.ref { .Some(x) => x.name.clone(), .None => "" }} ${match r.by { .Some(x) => x.name.clone(), .None => "" }}", q)]
+    runs.sort_by({ a, b => urgency(a).cmp(urgency(b)).then(b.id.cmp(a.id)) })
+    if runs.is_empty() { empty(look, mut v, "none", if q.is_empty() { "No runs" } else { "No runs match" }) }
+    let shown = match s.run { .Some(r) => r.id, .None => 0 }
+    let last = ""
+    for r in runs {
+        let group = match urgency(r) { 0 => "Needs your approval", 1 => "In progress", _ => s.clock.day_label(r.queuedAt) }
+        if group != last {
+            let n: u64 = 0
+            if urgency(r) < 2 { for x in runs { if urgency(x) == urgency(r) { n += 1 } } }
+            heading(look, mut v, group, group, n, .None)
+            last = group
+        }
+        run_row(mut look, mut v, s, r, r.id == shown)
+    }
+    if all.more { load_more(look, mut v, false) }
+}
+
+pub fn ref_name(mut v: ui.View<Msg>, key: str, ref: GitRef, font: ui.Font, ink: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+        if ref.tag { symbol(mut v, "tag", "tag", 10.5, ink) }
+        say(mut v, "name", ref.name, font, ink)
+    }
+}
+
+pub fn stage_icons(mut v: ui.View<Msg>, stages: [StageSummary], ink: Inks) {
+    if stages.len() < 2 { return }
+    v.row("stages", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v => for i in 0..stages.len() { run_icon(mut v, "stage$i", stages[i].state, 11.0, ink) } }
+}
+
+priv fn run_row(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunSummary, on: bool) needs { Mac } {
+    let ink = look.inks(on)
+    v.row_ix(r.id, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: inset(14.0, 9.0, 12.0, 9.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.OpenRun { id: r.id })
+        v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => run_icon(mut v, "icon", r.state, 14.0, ink) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: regular(BODY), color: .Some(ink.text) }))
+            v.row("meta", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, gap: 7.0 }) { mut v =>
+                if r.by is .Some(who) { avatar(mut look, mut v, "who", who, 16.0) }
+                say(mut v, "pipeline", r.pipeline.name, regular(SMALL), ink.muted)
+                if r.ref is .Some(ref) { v.row("ref", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+                    if ref.tag { symbol(mut v, "tag", "tag", 10.5, ink.muted) }
+                    fit(mut v, "name", "${ref.name}  ${s.clock.age(r.queuedAt)}", regular(SMALL), ink.muted)
+                } } else { say(mut v, "age", s.clock.age(r.queuedAt), regular(SMALL), ink.muted); v.spacer("mid", .Fill, .Fixed(1.0)) }
+                stage_icons(mut v, r.stages, ink)
+            }
+        }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, r.title)
+    rule(look, mut v, "line${r.id}")
+}
+
+priv fn env_rows(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
+    let .Some(all) = s.environments.value else {
+        if s.environments.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", s.environments.why) }
+        return
+    }
+    let q = s.text("runs").trim()
+    let shown = match s.run { .Some(r) => r.id, .None => 0 }
+    let none = true
+    for e in all {
+        let first = true
+        for i in 0..e.deployments.len() {
+            let d = e.deployments[i]
+            let live = match d.live { .Some(l) => "${l.title} ${match l.ref { .Some(x) => x.name.clone(), .None => "" }}", .None => "" }
+            if !s.in_repos(d.pipeline.repoId) || !holds("${e.name} ${d.pipeline.name} $live", q) { continue }
+            if first { heading(look, mut v, "env${e.id}", e.name, 0, .None); first = false; none = false }
+            if d.latest is .Some(l) { env_row(mut look, mut v, "latest${e.id}-$i", l.run, l.run == shown, l.state, d.pipeline.name, "", run_label(l.state), .None, l.number) }
+            if d.live is .Some(l) {
+                let version = match l.ref { .Some(x) => if x.tag { x.name.clone() } else { "" }, .None => "" }
+                let branch = match l.ref { .Some(x) => if x.tag { "" } else { x.name.clone() }, .None => "" }
+                let when = match d.liveAt { .Some(at) => s.clock.age(at), .None => "" }
+                env_row(mut look, mut v, "live${e.id}-$i", l.id, l.id == shown, .passed, if version.is_empty() { d.pipeline.name.clone() } else { "${d.pipeline.name}  $version" }, l.title, branch, l.by.clone(), when)
+            }
+        }
+    }
+    if none { empty(look, mut v, "none", if q.is_empty() { "No deployments" } else { "No deployments match" }) }
+}
+
+priv fn env_row(mut look: Look, mut v: ui.View<Msg>, key: str, run: u64, on: bool, state: RunState, title: str, about: str, first: str, by: Option<Person>, last: str) needs { Mac } {
+    let ink = look.inks(on)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: inset(14.0, 9.0, 12.0, 9.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.OpenRun { id: run })
+        v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => run_icon(mut v, "icon", state, 14.0, ink) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            fit(mut v, "title", title, medium(BODY), ink.text)
+            if !about.is_empty() { fit(mut v, "about", about, regular(12.0), ink.text) }
+            v.row("meta", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, gap: 7.0 }) { mut v =>
+                if by is .Some(who) { avatar(mut look, mut v, "who", who, 16.0) }
+                words(mut v, [first.clone(), last.clone()], ink.muted)
+            }
+        }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, title)
+    rule(look, mut v, "$key-line")
+}
+
+pub fn State.something_new(s: State) -> Option<Sheet> {
+    if s.section is .prs { return .Some(.NewPr { repo: s.usual_repo(), draft: false }) }
+    let all = s.runnable()
+    if all.is_empty() { return .None }
+    .Some(.NewRun { pipeline: all[0].id, ref: "", values: std.Map.new<str, str>() })
+}

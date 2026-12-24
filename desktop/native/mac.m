@@ -1,0 +1,557 @@
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#import <Security/Security.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6 };
+
+@interface PocketEvent : NSObject {
+@public
+    uint64_t ident;
+    uint32_t kind;
+    int32_t status;
+    NSData *body;
+}
+@end
+@implementation PocketEvent
+@end
+
+void pocket_show(void);
+
+static NSMutableArray<PocketEvent *> *g_events;
+static NSMutableDictionary<NSNumber *, NSURLSessionTask *> *g_tasks;
+static NSURLSession *g_session;
+static int g_pipe[2] = {-1, -1};
+
+static NSString *text_of(const uint8_t *bytes, uint64_t len) {
+    return [[NSString alloc] initWithBytes:bytes length:(NSUInteger)len encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+static void post(uint32_t kind, uint64_t ident, int32_t status, NSData *body) {
+    PocketEvent *e = [PocketEvent new];
+    e->kind = kind;
+    e->ident = ident;
+    e->status = status;
+    e->body = body ?: [NSData data];
+    @synchronized(g_events) {
+        [g_events addObject:e];
+    }
+    uint8_t one = 1;
+    (void)!write(g_pipe[1], &one, 1);
+}
+
+@interface PocketRefuseRedirects : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation PocketRefuseRedirects
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))done {
+    done(nil);
+}
+@end
+
+@interface PocketLook : NSObject
+@end
+@implementation PocketLook
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    post(EventLook, 0, 0, nil);
+}
+@end
+
+static NSURLSessionConfiguration *plain_configuration(NSTimeInterval idle) {
+    NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    c.HTTPShouldSetCookies = NO;
+    c.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+    c.URLCache = nil;
+    c.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    c.timeoutIntervalForRequest = idle;
+    c.HTTPMaximumConnectionsPerHost = 8;
+    return c;
+}
+
+int32_t pocket_start(void) {
+    if (g_pipe[0] >= 0) return g_pipe[0];
+    if (pipe(g_pipe) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        fcntl(g_pipe[i], F_SETFL, O_NONBLOCK);
+        fcntl(g_pipe[i], F_SETFD, FD_CLOEXEC);
+    }
+    g_events = [NSMutableArray array];
+    g_tasks = [NSMutableDictionary dictionary];
+    g_session = [NSURLSession sessionWithConfiguration:plain_configuration(90) delegate:[PocketRefuseRedirects new] delegateQueue:nil];
+    static PocketLook *look;
+    look = [PocketLook new];
+    [[NSApplication sharedApplication] addObserver:look forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    return g_pipe[0];
+}
+
+static NSMutableURLRequest *request_for(NSString *method, NSString *url, NSString *cookie, NSString *origin) {
+    NSURL *target = [NSURL URLWithString:url];
+    if (!target) return nil;
+    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:target];
+    r.HTTPMethod = method;
+    if (cookie.length) [r setValue:cookie forHTTPHeaderField:@"Cookie"];
+    if (origin.length) [r setValue:origin forHTTPHeaderField:@"Origin"];
+    [r setValue:@"ADO Pocket for Mac" forHTTPHeaderField:@"User-Agent"];
+    return r;
+}
+
+void pocket_send(uint64_t ident, const uint8_t *method, uint64_t method_len, const uint8_t *url, uint64_t url_len,
+                 const uint8_t *cookie, uint64_t cookie_len, const uint8_t *origin, uint64_t origin_len,
+                 const uint8_t *type, uint64_t type_len, const uint8_t *body, uint64_t body_len) {
+    @autoreleasepool {
+        NSMutableURLRequest *r = request_for(text_of(method, method_len), text_of(url, url_len), text_of(cookie, cookie_len), text_of(origin, origin_len));
+        if (!r) {
+            post(EventAnswer, ident, 0, nil);
+            return;
+        }
+        if (type_len) {
+            [r setValue:text_of(type, type_len) forHTTPHeaderField:@"Content-Type"];
+            r.HTTPBody = [NSData dataWithBytes:body length:(NSUInteger)body_len];
+        }
+        NSURLSessionTask *task = [g_session dataTaskWithRequest:r completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            @synchronized(g_tasks) {
+                [g_tasks removeObjectForKey:@(ident)];
+            }
+            if (error.code == NSURLErrorCancelled) return;
+            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            post(EventAnswer, ident, error ? 0 : (int32_t)status, error ? nil : data);
+        }];
+        @synchronized(g_tasks) {
+            g_tasks[@(ident)] = task;
+        }
+        [task resume];
+    }
+}
+
+void pocket_cancel(uint64_t ident) {
+    @synchronized(g_tasks) {
+        [g_tasks[@(ident)] cancel];
+    }
+}
+
+int32_t pocket_next(uint64_t *ident, uint32_t *kind, int32_t *status, uint64_t *len) {
+    uint8_t drop[64];
+    @synchronized(g_events) {
+        PocketEvent *e = g_events.firstObject;
+        if (!e) {
+            while (read(g_pipe[0], drop, sizeof drop) > 0) {
+            }
+            return 0;
+        }
+        *ident = e->ident;
+        *kind = e->kind;
+        *status = e->status;
+        *len = e->body.length;
+        return 1;
+    }
+}
+
+void pocket_take(uint8_t *out, uint64_t cap) {
+    @synchronized(g_events) {
+        PocketEvent *e = g_events.firstObject;
+        if (!e) return;
+        if (cap >= e->body.length) [e->body getBytes:out length:e->body.length];
+        [g_events removeObjectAtIndex:0];
+    }
+}
+
+@interface PocketStream : NSObject <NSURLSessionDataDelegate>
+@end
+
+static NSURLSession *g_stream_session;
+static NSURLSessionTask *g_stream;
+static NSString *g_stream_url, *g_stream_cookie;
+static uint64_t g_stream_round;
+static int g_stream_failures;
+
+static void open_stream(void) {
+    if (!g_stream_url) return;
+    static PocketStream *delegate;
+    if (!g_stream_session) {
+        delegate = [PocketStream new];
+        g_stream_session = [NSURLSession sessionWithConfiguration:plain_configuration(75) delegate:delegate delegateQueue:[NSOperationQueue mainQueue]];
+    }
+    NSMutableURLRequest *r = request_for(@"GET", g_stream_url, g_stream_cookie, @"");
+    [r setValue:@"text/event-stream" forHTTPHeaderField:@"Accept"];
+    g_stream = [g_stream_session dataTaskWithRequest:r];
+    [g_stream resume];
+}
+
+@implementation PocketStream {
+    NSMutableData *_waiting;
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))done {
+    NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
+    _waiting = [NSMutableData data];
+    if (task != g_stream || status != 200) {
+        done(NSURLSessionResponseCancel);
+        return;
+    }
+    g_stream_failures = 0;
+    post(EventLive, 0, 1, nil);
+    done(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    if (task != g_stream) return;
+    [_waiting appendData:data];
+    NSData *gap = [@"\n\n" dataUsingEncoding:NSUTF8StringEncoding];
+    for (;;) {
+        NSRange end = [_waiting rangeOfData:gap options:0 range:NSMakeRange(0, _waiting.length)];
+        if (end.location == NSNotFound) break;
+        NSString *block = [[NSString alloc] initWithData:[_waiting subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+        [_waiting replaceBytesInRange:NSMakeRange(0, NSMaxRange(end)) withBytes:NULL length:0];
+        for (NSString *line in [block componentsSeparatedByString:@"\n"]) {
+            if (![line hasPrefix:@"data:"]) continue;
+            NSString *payload = [[line substringFromIndex:5] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (payload.length) post(EventPush, 0, 0, [payload dataUsingEncoding:NSUTF8StringEncoding]);
+        }
+    }
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (task != g_stream) return;
+    g_stream = nil;
+    post(EventLive, 0, 0, nil);
+    uint64_t round = g_stream_round;
+    double wait = MIN(30.0, 1.0 * (1 << MIN(g_stream_failures, 5)));
+    g_stream_failures++;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (round == g_stream_round && !g_stream) open_stream();
+    });
+}
+@end
+
+void pocket_stream(const uint8_t *url, uint64_t url_len, const uint8_t *cookie, uint64_t cookie_len) {
+    NSURLSessionTask *old = g_stream;
+    g_stream = nil;
+    [old cancel];
+    g_stream_round++;
+    g_stream_failures = 0;
+    g_stream_url = url_len ? text_of(url, url_len) : nil;
+    g_stream_cookie = text_of(cookie, cookie_len);
+    open_stream();
+}
+
+static dispatch_source_t g_listener;
+
+static void answer_browser(int client, NSString *state, NSString *done) {
+    struct timeval limit = {.tv_sec = 5};
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    char head[8192];
+    size_t have = 0;
+    while (have < sizeof head - 1) {
+        ssize_t n = read(client, head + have, sizeof head - 1 - have);
+        if (n <= 0) break;
+        have += (size_t)n;
+        head[have] = 0;
+        if (strstr(head, "\r\n\r\n")) break;
+    }
+    head[have] = 0;
+    NSArray<NSString *> *words = [@(head) componentsSeparatedByString:@" "];
+    NSString *code = nil, *given = nil;
+    if (words.count > 1 && [words[0] isEqualToString:@"GET"]) {
+        for (NSURLQueryItem *q in [NSURLComponents componentsWithString:words[1]].queryItems) {
+            if ([q.name isEqualToString:@"code"]) code = q.value;
+            if ([q.name isEqualToString:@"state"]) given = q.value;
+        }
+    }
+    BOOL good = code.length > 0 && [given isEqualToString:state];
+    NSString *reply = good
+        ? [NSString stringWithFormat:@"HTTP/1.1 302 Found\r\nLocation: %@\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", done]
+        : @"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    NSData *out = [reply dataUsingEncoding:NSUTF8StringEncoding];
+    (void)!write(client, out.bytes, out.length);
+    close(client);
+    if (good) post(EventCode, 0, 0, [code dataUsingEncoding:NSUTF8StringEncoding]);
+}
+
+void pocket_listen_stop(void) {
+    if (g_listener) dispatch_source_cancel(g_listener);
+    g_listener = nil;
+}
+
+int32_t pocket_listen(const uint8_t *state, uint64_t state_len, const uint8_t *done, uint64_t done_len) {
+    pocket_listen_stop();
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof at;
+    if (bind(fd, (struct sockaddr *)&at, sizeof at) != 0 || listen(fd, 8) != 0 || getsockname(fd, (struct sockaddr *)&at, &size) != 0) {
+        close(fd);
+        return 0;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    NSString *want = text_of(state, state_len), *then = text_of(done, done_len);
+    dispatch_queue_t queue = dispatch_queue_create("pocket.listen", DISPATCH_QUEUE_SERIAL);
+    g_listener = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, queue);
+    dispatch_source_set_event_handler(g_listener, ^{
+        int client = accept(fd, NULL, NULL);
+        if (client >= 0) answer_browser(client, want, then);
+    });
+    dispatch_source_set_cancel_handler(g_listener, ^{
+        close(fd);
+    });
+    dispatch_resume(g_listener);
+    return ntohs(at.sin_port);
+}
+
+int32_t pocket_random(uint8_t *out, uint64_t len) { return SecRandomCopyBytes(kSecRandomDefault, (size_t)len, out) == errSecSuccess; }
+
+int32_t pocket_dark(void) {
+    NSAppearanceName name = [[NSApplication sharedApplication].effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [name isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+static CTFontRef font_of(float size, uint32_t face) {
+    static CTFontRef kept[8][64];
+    uint32_t slot = (uint32_t)lroundf(size * 2.0f);
+    if (face >= 8 || slot >= 64) return NULL;
+    if (kept[face][slot]) return kept[face][slot];
+    const NSFontWeight weights[4] = {NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold};
+    NSFont *font = face == 4 ? [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular] : [NSFont systemFontOfSize:size weight:weights[face & 3]];
+    NSFontDescriptor *exact = [font.fontDescriptor fontDescriptorByAddingAttributes:@{(id)kCTFontOpticalSizeAttribute : @(size)}];
+    font = [NSFont fontWithDescriptor:exact size:size] ?: font;
+    return kept[face][slot] = (__bridge_retained CTFontRef)font;
+}
+
+float pocket_measure(const uint8_t *text, uint64_t len, float size, uint32_t face) {
+    CTFontRef font = font_of(size, face);
+    if (!font || len == 0) return 0;
+    @autoreleasepool {
+        NSAttributedString *line = [[NSAttributedString alloc] initWithString:text_of(text, len) attributes:@{(id)kCTFontAttributeName : (__bridge id)font}];
+        CTLineRef laid = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
+        double width = CTLineGetTypographicBounds(laid, NULL, NULL, NULL);
+        CFRelease(laid);
+        return (float)width;
+    }
+}
+
+static NSData *g_pixels;
+
+static CGImageRef bitmap_of(NSData *data, uint32_t most) {
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) return NULL;
+    NSDictionary *how = @{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+        (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize : @(most),
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)how);
+    CFRelease(source);
+    return image;
+}
+
+static CGImageRef drawing_of(NSData *data, uint32_t most) {
+    NSImage *drawing = [[NSImage alloc] initWithData:data];
+    CGFloat side = MAX(drawing.size.width, drawing.size.height);
+    if (side < 1) return NULL;
+    CGFloat scale = MIN(2, most / side);
+    NSRect at = NSMakeRect(0, 0, ceil(drawing.size.width * scale), ceil(drawing.size.height * scale));
+    CGImageRef image = [drawing CGImageForProposedRect:&at context:nil hints:nil];
+    return image ? CGImageRetain(image) : NULL;
+}
+
+int32_t pocket_image(const uint8_t *bytes, uint64_t len, uint32_t most, uint32_t *w, uint32_t *h) {
+    @autoreleasepool {
+        g_pixels = nil;
+        NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)len freeWhenDone:NO];
+        int density = 1;
+        CGImageRef image = bitmap_of(data, most);
+        if (!image) {
+            density = 2;
+            image = drawing_of(data, most);
+        }
+        if (!image) return 0;
+        size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+        NSMutableData *out = [NSMutableData dataWithLength:iw * ih * 4];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef c = CGBitmapContextCreate(out.mutableBytes, iw, ih, 8, iw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (!c) {
+            CGImageRelease(image);
+            return 0;
+        }
+        CGContextDrawImage(c, CGRectMake(0, 0, iw, ih), image);
+        CGContextRelease(c);
+        CGImageRelease(image);
+        uint8_t *p = out.mutableBytes;
+        for (size_t i = 0; i < iw * ih; i++, p += 4) {
+            if (p[3] == 0 || p[3] == 255) continue;
+            for (int k = 0; k < 3; k++) p[k] = (uint8_t)MIN(255, (p[k] * 255 + p[3] / 2) / p[3]);
+        }
+        g_pixels = out;
+        *w = (uint32_t)iw;
+        *h = (uint32_t)ih;
+        return density;
+    }
+}
+
+void pocket_pixels(uint8_t *out, uint64_t cap) {
+    if (g_pixels && cap >= g_pixels.length) [g_pixels getBytes:out length:g_pixels.length];
+    g_pixels = nil;
+}
+
+@interface PocketDrag : NSView
+@end
+@implementation PocketDrag
+- (void)mouseDown:(NSEvent *)event {
+    if (event.clickCount == 2) {
+        NSString *action = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+        if ([action isEqualToString:@"Minimize"]) [self.window performMiniaturize:nil];
+        else if (![action isEqualToString:@"None"]) [self.window performZoom:nil];
+        return;
+    }
+    [self.window performWindowDragWithEvent:event];
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+@end
+
+static NSWindow *main_window(void) {
+    for (NSWindow *w in NSApp.windows)
+        if ((w.styleMask & NSWindowStyleMaskResizable) && w.contentView) return w;
+    return nil;
+}
+
+@interface PocketWindow : NSObject
+@end
+@implementation PocketWindow
+- (void)close:(id)sender {
+    [main_window() orderOut:nil];
+}
+- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    pocket_show();
+}
+@end
+
+void pocket_show(void) {
+    NSWindow *w = main_window();
+    if (w.miniaturized) [w deminiaturize:nil];
+    [w makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+// The close button puts the window away and the app stays for its notifications; a click in the Dock brings it back.
+void pocket_stay(void) {
+    static PocketWindow *keeper;
+    NSButton *close = [main_window() standardWindowButton:NSWindowCloseButton];
+    if (keeper || !close) return;
+    keeper = [PocketWindow new];
+    close.target = keeper;
+    close.action = @selector(close:);
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:keeper andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
+}
+
+void pocket_drag_areas(float left, float left_width, float right, float right_width, float height) {
+    static PocketDrag *areas[2];
+    NSView *root = main_window().contentView;
+    if (!root) return;
+    CGFloat top = root.isFlipped ? 0 : root.bounds.size.height - height;
+    NSRect frames[2] = {NSMakeRect(left, top, left_width, height), NSMakeRect(right, top, right_width, height)};
+    for (int i = 0; i < 2; i++) {
+        if (!areas[i]) areas[i] = [PocketDrag new];
+        if (areas[i].superview != root) [root addSubview:areas[i]];
+        if (!NSEqualRects(areas[i].frame, frames[i])) areas[i].frame = frames[i];
+        areas[i].autoresizingMask = root.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
+        areas[i].hidden = frames[i].size.width <= 0;
+    }
+}
+
+int32_t pocket_version(uint8_t *out, uint64_t cap) {
+    NSData *v = [([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
+    if (v.length > cap) return 0;
+    [v getBytes:out length:v.length];
+    return (int32_t)v.length;
+}
+
+int32_t pocket_file(const uint8_t *name, uint64_t n, uint8_t *out, uint64_t cap) {
+    NSString *wanted = text_of(name, n);
+    NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:wanted];
+    if (![NSFileManager.defaultManager fileExistsAtPath:path])
+        path = [[NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"../assets"] stringByAppendingPathComponent:wanted];
+    NSData *v = [path dataUsingEncoding:NSUTF8StringEncoding];
+    if (v.length > cap) return 0;
+    [v getBytes:out length:v.length];
+    return (int32_t)v.length;
+}
+
+static int run_tool(NSString *path, NSArray<NSString *> *arguments) {
+    NSTask *t = [NSTask new];
+    t.executableURL = [NSURL fileURLWithPath:path];
+    t.arguments = arguments;
+    t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    t.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![t launchAndReturnError:nil]) return -1;
+    [t waitUntilExit];
+    return t.terminationStatus;
+}
+
+static BOOL same_signer(NSURL *app) {
+    SecCodeRef me = NULL;
+    SecStaticCodeRef mine = NULL, theirs = NULL;
+    SecRequirementRef rule = NULL;
+    BOOL ok = SecCodeCopySelf(kSecCSDefaultFlags, &me) == errSecSuccess
+        && SecCodeCopyStaticCode(me, kSecCSDefaultFlags, &mine) == errSecSuccess
+        && SecCodeCopyDesignatedRequirement(mine, kSecCSDefaultFlags, &rule) == errSecSuccess
+        && SecStaticCodeCreateWithPath((__bridge CFURLRef)app, kSecCSDefaultFlags, &theirs) == errSecSuccess
+        && SecStaticCodeCheckValidity(theirs, kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode, rule) == errSecSuccess;
+    if (me) CFRelease(me);
+    if (mine) CFRelease(mine);
+    if (theirs) CFRelease(theirs);
+    if (rule) CFRelease(rule);
+    return ok;
+}
+
+static NSString *install(NSURL *zip, NSString *version) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *here = NSBundle.mainBundle.bundleURL;
+    if (![here.pathExtension isEqualToString:@"app"]) return @"This copy can't update itself";
+    if (![files isWritableFileAtPath:here.URLByDeletingLastPathComponent.path]) return @"Move ADO Pocket to Applications first";
+    NSURL *room = [files URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:here create:YES error:nil];
+    if (!room) return @"There is no room to unpack the update";
+    NSString *problem = nil;
+    if (run_tool(@"/usr/bin/ditto", @[ @"-x", @"-k", zip.path, room.path ]) != 0) problem = @"The download is damaged";
+    NSURL *fresh = nil;
+    for (NSURL *u in [files contentsOfDirectoryAtURL:room includingPropertiesForKeys:nil options:0 error:nil])
+        if ([u.pathExtension isEqualToString:@"app"]) fresh = u;
+    NSDictionary *info = fresh ? [NSDictionary dictionaryWithContentsOfURL:[fresh URLByAppendingPathComponent:@"Contents/Info.plist"]] : nil;
+    if (!problem && (![info[@"CFBundleIdentifier"] isEqual:NSBundle.mainBundle.bundleIdentifier] || ![info[@"CFBundleShortVersionString"] isEqual:version] || !same_signer(fresh)))
+        problem = @"The download is not a genuine ADO Pocket";
+    if (!problem) {
+        NSError *error = nil;
+        if (![files replaceItemAtURL:here withItemAtURL:fresh backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:&error])
+            problem = error.localizedDescription ?: @"The update could not be put in place";
+    }
+    [files removeItemAtURL:room error:nil];
+    return problem;
+}
+
+void pocket_update(const uint8_t *url, uint64_t url_len, const uint8_t *version, uint64_t version_len) {
+    NSString *want = text_of(version, version_len);
+    NSURL *from = [NSURL URLWithString:text_of(url, url_len)];
+    void (^finish)(NSString *) = ^(NSString *problem) {
+        post(EventUpdate, 0, problem ? 0 : 1, [problem dataUsingEncoding:NSUTF8StringEncoding]);
+    };
+    if (!from) return finish(@"The update has no download");
+    NSURLSession *web = [NSURLSession sessionWithConfiguration:plain_configuration(60)];
+    [[web downloadTaskWithURL:from completionHandler:^(NSURL *file, NSURLResponse *response, NSError *error) {
+        if (error || ((NSHTTPURLResponse *)response).statusCode != 200) return finish(@"The update could not be downloaded");
+        finish(install(file, want));
+    }] resume];
+    [web finishTasksAndInvalidate];
+}
+
+void pocket_relaunch(void) {
+    NSTask *t = [NSTask new];
+    t.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+    t.arguments = @[ @"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open \"$2\"", @"sh", [NSString stringWithFormat:@"%d", getpid()], NSBundle.mainBundle.bundlePath ];
+    [t launchAndReturnError:nil];
+}

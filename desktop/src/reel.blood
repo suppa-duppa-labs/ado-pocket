@@ -1,0 +1,64 @@
+namespace pocket
+
+pub struct Reel {
+    priv tops: Vec<f32> = [0.0]
+    pub y: f32 = 0.0
+    priv view: f32 = 0.0
+    priv followed: f32 = 0.0
+    priv held: Option<f32> = .None
+}
+
+pub fn Reel.new() -> Reel { Reel { tops: [0.0] } }
+
+pub fn Reel.fill(mut r: Reel, heights: [f32]) {
+    let tops: Vec<f32> = [0.0]
+    let y: f32 = 0.0
+    for h in heights { y += h; tops.push(y) }
+    r.tops = move tops
+}
+
+pub fn Reel.len(r: Reel) -> u64 { r.tops.len() - 1 }
+pub fn Reel.tall(r: Reel) -> f32 { r.tops[r.tops.len() - 1] }
+pub fn Reel.top(r: Reel, row: u64) -> f32 { r.tops[std.num.min(row, r.len())] }
+
+pub fn Reel.go(mut r: Reel, y: f32) { r.y = std.num.clamp(y, 0.0, std.num.max(r.tall() - r.view, 0.0)) }
+
+pub fn Reel.follow(mut r: Reel, wheel: Wheel, view: f32) {
+    r.view = view
+    let y = r.y + wheel.y - r.followed
+    r.followed = wheel.y
+    match wheel.drag {
+        .Some(by) => { let from = r.held ?? r.y; r.held = .Some(from); y = from + by * (r.tall() - view) / std.num.max(view - r.thumb() - 4.0, 1.0) }
+        .None => r.held = .None
+    }
+    r.go(y)
+}
+
+priv fn Reel.thumb(r: Reel) -> f32 { std.num.max(r.view * r.view / std.num.max(r.tall(), 1.0), 28.0) }
+
+pub fn Reel.at(r: Reel, y: f32) -> u64 {
+    let want = r.y + y
+    let (lo, hi): (u64, u64) = (0, r.tops.len() - 1)
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if r.tops[mid] <= want { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+pub fn Reel.draw(r: Reel, ink: ui.Color, mut v: ui.View<Msg>, key: str, row: |mut ui.View<Msg>, u64| -> ()) {
+    if r.len() == 0 { return }
+    let first = r.at(-60.0)
+    let end = std.num.min(r.at(r.view + 60.0) + 1, r.len())
+    v.list(key, ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first, end, anchor: first, top: r.tops[first] - r.y, sticky: .None, count: r.len() }) { mut v =>
+        for i in first..end { v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(r.tops[i + 1] - r.tops[i]) }) { mut v => row(mut v, i) } }
+    }
+    if r.tall() <= r.view { return }
+    let thumb = r.thumb()
+    let run = r.view - thumb - 4.0
+    let over = r.tall() - r.view
+    v.row("$key-bar", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: inset(0.0, 2.0 + run * r.y / over, 2.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.row("thumb", ui.Box { w: .Fixed(9.0), h: .Fixed(thumb), justify: .End }) { mut v => v.rect("bar", ui.Box { w: .Fixed(6.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink.with_alpha(0.45)), hover_bg: .Some(ink.with_alpha(0.8)), inherit_hover: true, radius: 3.0 }) }) }
+        v.on_drag { e => match e.kind { .Start => .Some(.Scrub { by: 0.0 }), .Move => .Some(.Scrub { by: e.dy }), .End | .Cancel => .Some(.Wheel { dx: 0.0, dy: 0.0 }) } }
+    }
+}

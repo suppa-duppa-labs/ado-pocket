@@ -1,0 +1,186 @@
+namespace pocket
+
+@derive(Copy, Eq)
+pub enum Tick { Off, On, Mixed }
+@derive(Copy, Eq)
+pub enum Kind { Plain, Primary, Danger }
+
+pub fn say(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: ui.Color) { v.text_box(key, text, .Hug, .Fixed(line_of(font)), v.style(ui.Style { font, color: .Some(ink) })) }
+
+pub fn fit(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: ui.Color, w: ui.Sizing = .Fill) { v.text_box(key, text, w, .Fixed(line_of(font)), v.style(ui.Style { font, color: .Some(ink) })) }
+
+pub fn wrap(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: ui.Color) { v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) })) }
+
+pub const ICONS: u8 = 16
+
+pub fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, ink: ui.Color) {
+    v.text_box(key, glyph(name), .Fixed(size + 2.0), .Fixed(size + 2.0), v.style(ui.Style { font: ui.Font.aligned(size, ICONS, .Center), color: .Some(ink) }))
+    v.decorative()
+}
+
+pub fn rule(look: Look, mut v: ui.View<Msg>, key: str) { v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
+
+pub fn tick(look: Look, mut v: ui.View<Msg>, key: str, state: Tick, on: bool) {
+    let p = look.p
+    let full = !(state is .Off)
+    let style = v.style(ui.Style { bg: if full && !on { .Some(p.accent) } else { .Some(clear()) }, border: .Some(if on { p.on_accent } else if full { p.accent } else { p.faint }), border_w: 1.0, radius: 3.5 })
+    v.row(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style }) { mut v =>
+        if full { symbol(mut v, "mark", if state is .Mixed { "dash" } else { "check" }, 12.0, p.on_accent) }
+    }
+}
+
+pub fn checkbox(look: Look, mut v: ui.View<Msg>, key: str, label: str, state: Tick, on: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move msg)
+        tick(look, mut v, "box", state, on)
+    }
+    v.describe(if state is .On { ui.CHECKED } else { 0u8 }, label)
+}
+
+pub fn icon_button(look: Look, mut v: ui.View<Msg>, key: str, name: str, label: str, move msg: Msg, size: f32 = 28.0, on: bool = false, off: bool = false) {
+    let p = look.p
+    let style = v.style(ui.Style { bg: .Some(if on { p.press } else { clear() }), hover_bg: .Some(if off { clear() } else { p.hover }), pressed_bg: .Some(if off { clear() } else { p.press }), radius: 6.0 })
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style }) { mut v =>
+        if !off { v.on_click(move msg) }
+        symbol(mut v, "icon", name, if size < 26.0 { 12.0 } else { 14.0 }, if off { p.faint } else { p.muted })
+    }
+    v.describe(0u8, label)
+}
+
+pub fn menu_button(look: Look, mut v: ui.View<Msg>, key: str, name: str, label: str, menu: MenuKind, size: f32 = 28.0) {
+    let p = look.p
+    let style = v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), radius: 6.0 })
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style }) { mut v => symbol(mut v, "icon", name, if size < 26.0 { 12.0 } else { 14.0 }, p.muted) }
+    opens(mut v, label, menu)
+}
+
+pub fn opens(mut v: ui.View<Msg>, label: str, menu: MenuKind) {
+    v.on_input { move e => match e.kind { .Down { button: .Left, .. } => .Send(.OpenMenu { at: e.rect, menu: menu.clone() }), _ => .Pass } }
+    v.describe(0u8, label)
+}
+
+priv fn button_style(look: Look, kind: Kind, off: bool) -> ui.Style {
+    let p = look.p
+    let base = match kind {
+        .Plain => ui.Style { bg: .Some(p.button), hover_bg: .Some(p.press), pressed_bg: .Some(p.hover), border: .Some(p.field_line), border_w: 1.0, color: .Some(p.text) }
+        .Primary => ui.Style { bg: .Some(p.accent), hover_bg: .Some(p.accent_hover), pressed_bg: .Some(p.accent_hover), color: .Some(p.on_accent) }
+        .Danger => ui.Style { bg: .Some(p.danger), hover_bg: .Some(p.danger_hover), pressed_bg: .Some(p.danger_hover), color: .Some(p.on_accent) }
+    }
+    ui.Style { font: ui.Font.aligned(BODY, ui.FACE_MEDIUM, .Center), radius: 6.0, opacity: if off { 0.5 } else { 1.0 }, pad: ui.Insets.xy(12.0, 0.0), ..base }
+}
+
+pub fn button(look: Look, mut v: ui.View<Msg>, key: str, label: str, kind: Kind, move msg: Msg, w: ui.Sizing = .Hug, off: bool = false) {
+    let style = button_style(look, kind, off)
+    if off { style.hover_bg = style.bg; style.pressed_bg = style.bg }
+    v.row(key, ui.Box { w, h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(style) }) { mut v =>
+        if !off { v.on_click(move msg) }
+        let ink = style.color ?? look.p.text
+        if w is .Hug { say(mut v, "label", label, medium(BODY), ink) } else { v.text_box("label", label, .Fill, .Fixed(line_of(medium(BODY))), v.style(ui.Style { font: ui.Font.aligned(BODY, ui.FACE_MEDIUM, .Center), color: .Some(ink) })) }
+    }
+    v.describe(if off { ui.DISABLED } else { 0u8 }, label)
+}
+
+pub fn split_button(look: Look, mut v: ui.View<Msg>, key: str, label: str, kind: Kind, move msg: Msg, menu: MenuKind, off: bool = false) {
+    let style = button_style(look, kind, off)
+    let plain = kind is .Plain
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), style: v.style(ui.Style { bg: style.bg, border: style.border, border_w: style.border_w, radius: 6.0, clip_children: true }) }) { mut v =>
+        let ink = style.color ?? look.p.text
+        let half = v.style(ui.Style { bg: .Some(clear()), hover_bg: if off { .Some(clear()) } else { style.hover_bg }, pressed_bg: if off { .Some(clear()) } else { style.pressed_bg }, opacity: style.opacity })
+        v.row("main", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: half }) { mut v => if !off { v.on_click(move msg) }; say(mut v, "label", label, medium(BODY), ink) }
+        v.describe(if off { ui.DISABLED } else { 0u8 }, label)
+        v.rect("seam", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if plain { look.p.field_line } else { look.p.on_accent.with_alpha(0.35) }) }) })
+        v.row("more", ui.Box { w: .Fixed(26.0), h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: style.hover_bg, pressed_bg: style.pressed_bg }) }) { mut v => symbol(mut v, "down", "chevron-down", 9.5, ink) }
+        opens(mut v, "Options", menu)
+    }
+}
+
+pub fn select(look: Look, mut v: ui.View<Msg>, key: str, label: str, value: str, menu: MenuKind, w: ui.Sizing = .Fill) {
+    let p = look.p
+    v.row(key, ui.Box { w, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: inset(10.0, 0.0, 8.0, 0.0), style: v.style(ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.hover), pressed_bg: .Some(p.hover), border: .Some(p.field_line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+        if w is .Hug { say(mut v, "value", value, regular(BODY), p.text) } else { fit(mut v, "value", value, regular(BODY), p.text) }
+        symbol(mut v, "down", "chevron-down", 9.5, p.muted)
+    }
+    opens(mut v, "$label: $value", menu)
+}
+
+pub fn tag(look: Look, mut v: ui.View<Msg>, key: str, text: str, ink: Option<ui.Color> = .None) {
+    let ink = ink ?? look.p.muted
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(17.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), border: .Some(ink.with_alpha(0.55)), border_w: 1.0, corners: .Capsule }) }) { mut v => say(mut v, "text", text, medium(10.5), ink) }
+}
+
+pub fn count(look: Look, mut v: ui.View<Msg>, key: str, n: u64, on: bool = false) {
+    v.row(key, ui.Box { w: .Hug, min_w: 18.0, h: .Fixed(17.0), align: .Center, justify: .Center, pad: ui.Insets.xy(5.5, 0.0), style: v.style(ui.Style { bg: .Some((if on { look.p.on_accent } else { look.p.text }).with_alpha(if on { 0.25 } else { 0.14 })), corners: .Capsule }) }) { mut v => say(mut v, "n", "$n", semibold(10.5), if on { look.p.on_accent } else { look.p.text }) }
+}
+
+pub fn avatar(mut look: Look, mut v: ui.View<Msg>, key: str, person: Person, size: f32) {
+    let shot: Option<Shot> = if person.id.is_empty() { .None } else { look.shot("/api/avatars/${person.id}") }
+    let style = ui.Style { bg: .Some(look.p.selected), radius: size / 2.0, clip_children: true }
+    match shot {
+        .Some(s) => v.image_styled(key, ui.Size { w: size, h: size }, s.at(size), v.style(style))
+        .None => v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(style) }) { mut v => say(mut v, "initials", initials(person.name), semibold(std.f32.round(size * 0.4)), look.p.muted) }
+    }
+    v.decorative()
+}
+
+pub fn switch_row(look: Look, mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let p = look.p
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        fit(mut v, "label", label, regular(BODY), p.text)
+        let slide = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.SETTLE)
+        v.row("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), align: .Center, pad: inset(2.0 + slide * 14.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { p.accent } else { p.field_line }), corners: .Capsule }) }) { mut v => v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), radius: 8.0 }) }) }
+    }
+    v.describe(if on { ui.CHECKED } else { 0u8 }, label)
+}
+
+pub fn segments(look: Look, mut v: ui.View<Msg>, key: str, labels: [str], picked: u64, choose: |u64| -> Msg) {
+    let p = look.p
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), pad: ui.Insets.all(2.0), gap: 2.0, style: v.style(ui.Style { bg: .Some(p.press), radius: 7.0 }) }) { mut v =>
+        for i in 0..labels.len() {
+            let on = i == picked
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { p.bg } else { clear() }), hover_bg: .Some(if on { p.bg } else { p.hover }), pressed_bg: .Some(p.bg), radius: 5.0 }) }) { mut v =>
+                v.on_click(choose(i))
+                say(mut v, "label", labels[i], if on { medium(12.0) } else { regular(12.0) }, if on { p.text } else { p.muted })
+            }
+            v.describe(if on { ui.SELECTED } else { 0u8 }, labels[i])
+        }
+    }
+}
+
+pub fn field_style(look: Look, symbol: bool = false) -> ui.Style {
+    let p = look.p
+    ui.Style { font: regular(BODY), color: .Some(p.text), caret_ink: .Some(p.text), bg: .Some(p.bg), hover_bg: .Some(p.bg), pressed_bg: .Some(p.bg), border: .Some(p.field_line), hover_border: .Some(p.faint), pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0, pad: inset(if symbol { 30.0 } else { 9.0 }, 0.0, 8.0, 0.0) }
+}
+
+pub fn input(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, hint: str, w: ui.Sizing = .Fill, enter: Msg = .Submit) {
+    look.spots.insert("field:$name", v.scope_id().child(name))
+    v.field(name, hint, s.text(name), ui.FieldSpec { w, h: .Fixed(28.0), style: v.style(field_style(look)) }) { move text => .Type { name: name.clone(), text: move text } }
+    v.on_input { move e => match e.kind { .Key { key: .Enter, .. } => .Send(enter.clone()), _ => .Pass } }
+}
+
+pub fn search(look: Look, mut v: ui.View<Msg>, s: State, name: str) {
+    v.stack("search-$name", ui.Box { w: .Fill, h: .Fixed(28.0) }) { mut v =>
+        v.field("field", "Filter", s.text(name), ui.FieldSpec { h: .Fixed(28.0), style: v.style(field_style(look, true)) }) { move text => .Type { name: name.clone(), text: move text } }
+        v.on_input { move e => match e.kind { .Focus => .Send(.Filtering { on: true }), .Blur => .Send(.Filtering { on: false }), _ => .Pass } }
+        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: inset(8.0, 0.0, 0.0, 0.0) }) { mut v => symbol(mut v, "glass", "search", 12.0, look.p.muted) }
+    }
+}
+
+pub fn label(look: Look, mut v: ui.View<Msg>, key: str, text: str) { say(mut v, key, text, medium(12.0), look.p.muted) }
+
+pub fn empty(look: Look, mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(20.0, 40.0) }) { mut v => say(mut v, "text", text, regular(BODY), look.p.muted) }
+}
+
+pub fn bones(look: Look, mut v: ui.View<Msg>, key: str, rows: u64) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        for i in 0..rows { v.rect("bone$i", ui.Box { w: .Fixed(120.0 + ((i * 47) % 90).to_f32()), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(look.p.press), radius: 5.0 }) }) }
+    }
+}
+
+pub fn failure(look: Look, mut v: ui.View<Msg>, key: str, why: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 32.0) }) { mut v =>
+        v.text_box("why", why, .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), color: .Some(look.p.muted) }))
+        button(look, mut v, "again", "Try again", .Plain, .Refresh)
+    }
+}

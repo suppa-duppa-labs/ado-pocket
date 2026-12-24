@@ -1,0 +1,136 @@
+namespace pocket
+
+priv fn item(label: str, move msg: Msg) -> Item { .Do { label: label.clone(), msg: move msg } }
+priv fn mark(label: str, checked: bool, move msg: Msg) -> Item { .Do { label: label.clone(), msg: move msg, checked: .Some(checked) } }
+priv fn change(id: u64, method: str, path: str, body: str = "", toast: str = "") -> Msg { .Call { call: Call { method: method.clone(), path: "/api/prs/$id$path", body: body.clone(), toast: toast.clone() } } }
+
+pub const VOTES: [(i64, str); 4] = [(10, "Approve"), (5, "Approve with suggestions"), (-5, "Wait for author"), (-10, "Reject")]
+pub const STRATEGIES: [Strategy; 4] = [.noFastForward, .squash, .rebase, .rebaseMerge]
+
+pub fn stage_name(run: RunDetail, stage: Stage) -> str { if stage.name.is_empty() { run.pipeline.name.clone() } else { stage.name.clone() } }
+
+pub fn stage_quiet(state: RunState) -> bool { state is .passed | .canceled | .skipped }
+
+pub fn stage_opens(r: RunView, id: str) -> bool {
+    let .Some(d) = r.detail.value else { return false }
+    let step = r.step ?? ""
+    for st in d.stages {
+        let mine = false
+        for j in st.jobs { for x in j.steps { if x.id == step { mine = true } } }
+        if st.ref == id { return mine || !stage_quiet(st.state) || d.stages.len() == 1 }
+        for j in st.jobs { if j.id == id { for x in j.steps { if x.id == step { return true } }; return !stage_quiet(j.state) } }
+    }
+    false
+}
+
+pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
+    let items: Vec<Item> = []
+    let stays: MenuOf = .Once
+    match kind {
+        .Repos => {
+            stays = .Repos
+            items.push(mark("All repositories", s.prefs.repos.is_empty(), .AllRepos))
+            items.push(.Line)
+            for r in s.repos { items.push(mark(r.short, s.prefs.repos.contains(r.id), .Repo { id: r.id.clone() })) }
+        }
+        .Pr => pr_menu(s, mut items)
+        .Vote => {
+            let .Some(p) = s.pr else { return Menu { at, items: [] } }
+            let .Some(d) = p.detail.value else { return Menu { at, items: [] } }
+            if !d.isDraft { for v in VOTES { items.push(mark(v.1, p.vote == .Some(v.0), .Vote { vote: .Some(v.0) })) } }
+            items.push(mark("Comment", p.vote is .None, .Vote { vote: .None }))
+            if !d.isDraft && my_vote(d.reviewers, s.me().id) != 0 { items.push(.Line); items.push(mark("Reset vote", p.vote == .Some(0), .Vote { vote: .Some(0) })) }
+        }
+        .Compare => {
+            let .Some(p) = s.pr else { return Menu { at, items: [] } }
+            let .Some(d) = p.detail.value else { return Menu { at, items: [] } }
+            items.push(mark("All changes", p.compare == Compare {}, .Compare { to: Compare {} }))
+            let last = if d.updates.is_empty() { 0 } else { d.updates[d.updates.len() - 1].id }
+            if d.lastVotedUpdate is .Some(v) { if v < last { items.push(mark("Since my last review", p.compare.since == .Some(v), .Compare { to: Compare { since: .Some(v) } })) } }
+            if d.updates.len() > 1 {
+                items.push(.Line)
+                for i in 1..d.updates.len() { let u = d.updates[d.updates.len() - 1 - i]; items.push(mark("Since update ${u.id}, ${s.clock.age(u.at)}", p.compare.since == .Some(u.id) && d.lastVotedUpdate != .Some(u.id), .Compare { to: Compare { since: .Some(u.id) } })) }
+            }
+        }
+        .DiffOptions => {
+            items.push(mark("Side by side", s.prefs.split, .Change { prefs: Prefs { split: !s.prefs.split, ..s.prefs.clone() } }))
+            items.push(mark("Wrap lines", s.prefs.wrap, .Change { prefs: Prefs { wrap: !s.prefs.wrap, ..s.prefs.clone() } }))
+            items.push(mark("Hide whitespace", s.prefs.ignoreSpace, .Change { prefs: Prefs { ignoreSpace: !s.prefs.ignoreSpace, ..s.prefs.clone() } }))
+        }
+        .Reviewer { person } => if s.pr is .Some(p) {
+            items.push(item(if person.required { "Make optional" } else { "Make required" }, change(p.id, "PATCH", "/reviewers/${person.id}", "{\"required\":${!person.required}}")))
+            items.push(.Do { label: "Remove", msg: change(p.id, "DELETE", "/reviewers/${person.id}"), danger: true })
+        }
+        .Status { thread } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { for t in d.threads { if t.id == thread { for x in STATUSES { items.push(mark(thread_label(x), t.status == x, change(p.id, "PATCH", "/threads/$thread", object([("status", quoted(thread_id(x)))])))) } } } } }
+        .Comment { thread, comment } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { for t in d.threads { if t.id == thread { for c in t.comments { if c.id == comment {
+            items.push(item("Edit", .Write { area: "edit:${p.id}:$thread:$comment", first: with_names(c.content, d.mentions) }))
+            items.push(.Do { label: "Delete", danger: true, msg: .Open { sheet: .Delete { what: "Delete comment?", call: Call { method: "DELETE", path: "/api/prs/${p.id}/threads/$thread/comments/$comment" } } } })
+        } } } } } }
+        .Draft { id } => if s.pr is .Some(p) { for x in p.drafts { if x.id == id {
+            let names = match p.detail.value { .Some(d) => with_names(x.content, d.mentions), .None => x.content.clone() }
+            items.push(item("Edit", .Write { area: "draft:${p.id}:$id", first: names }))
+            items.push(.Do { label: "Delete", danger: true, msg: change(p.id, "DELETE", "/drafts/$id") })
+        } } }
+        .Run => run_menu(s, mut items)
+        .Strategy => if !s.sheets.is_empty() { if s.sheets[s.sheets.len() - 1] is .Merge { pr, strategy, delete_source, transition } {
+            for x in STRATEGIES { items.push(mark(strategy_label(x), x == strategy, .Swap { sheet: .Merge { pr, strategy: x, delete_source, transition } })) }
+        } }
+        .FormRepo => {
+            let now = if s.sheets.is_empty() { "" } else { match s.sheets[s.sheets.len() - 1] { .NewPr { repo, .. } => repo.clone(), _ => "" } }
+            for r in s.repos { items.push(mark(r.short, r.id == now, .UseRepo { id: r.id.clone() })) }
+        }
+        .Pick { name, now, from } => { for x in from { items.push(mark(x, x == now, .Type { name: name.clone(), text: x.clone() })) } }
+        .Pipelines => {
+            let now: u64 = if s.sheets.is_empty() { 0 } else { match s.sheets[s.sheets.len() - 1] { .NewRun { pipeline, .. } => pipeline, _ => 0 } }
+            for p in s.runnable() { items.push(mark(p.name, p.id == now, .UsePipeline { id: p.id })) }
+        }
+    }
+    Menu { at, items: move items, stays }
+}
+
+pub fn State.runnable(s: State) -> Vec<Pipeline> { [p.clone() for p in s.pipelines if p.canRun && s.in_repos(p.repoId)] }
+
+priv fn copied(url: str) -> Msg { .Do { order: .Copy { text: url.clone() } } }
+
+priv fn propose(d: PrDetail, path: str, onto: str, word: str) -> Msg { .Call { call: Call { method: "POST", path: "/api/prs/${d.id}$path", body: object([("onto", quoted(onto))]), then: .Propose { repo: d.repo.id.clone(), title: "$word \"${d.title}\"" } } } }
+
+priv fn pr_menu(s: State, mut items: Vec<Item>) {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let (id, open) = (d.id, d.status is .active)
+    if d.canEdit { items.push(item("Edit", .Open { sheet: .EditPr { pr: id } })) }
+    if open && d.canMerge { items.push(.Do { label: "Merge", msg: open_merge(d), off: d.isDraft }) }
+    if open && d.canEdit {
+        items.push(item(if d.isDraft { "Publish" } else { "Convert to draft" }, change(id, "PATCH", "", "{\"isDraft\":${!d.isDraft}}", if d.isDraft { "Published" } else { "Converted to draft" })))
+        items.push(item("Check for conflicts again", change(id, "POST", "/restart-merge", "", "Checking")))
+    }
+    if d.status is .completed && d.canMerge {
+        items.push(item("Revert", propose(d, "/revert", d.target, "Revert")))
+        items.push(item("Cherry-pick", propose(d, "/cherry-pick", d.repo.defaultBranch, "Cherry-pick")))
+    }
+    if !items.is_empty() { items.push(.Line) }
+    items.push(item("Copy link", copied(d.url)))
+    items.push(item("Open in Azure DevOps", .Do { order: .Browse { url: d.url.clone() } }))
+    if d.canEdit && !(d.status is .completed) {
+        items.push(.Line)
+        if open { items.push(.Do { label: "Abandon", danger: true, msg: change(id, "PATCH", "", "{\"status\":\"abandoned\"}", "Abandoned") }) }
+        else { items.push(item("Reactivate", change(id, "PATCH", "", "{\"status\":\"active\"}", "Reactivated"))) }
+    }
+}
+
+pub fn open_merge(d: PrDetail) -> Msg { .Open { sheet: .Merge { pr: d.id, strategy: d.completion.strategy, delete_source: d.completion.deleteSource, transition: d.completion.transitionWorkItems } } }
+
+pub fn rerun_sheet(run: RunDetail, stage: Stage) -> Msg { .Open { sheet: .Rerun { run: run.id, stage: stage.ref.clone(), name: stage_name(run, stage), partly: stage.state is .failed | .canceled } } }
+
+priv fn run_menu(s: State, mut items: Vec<Item>) {
+    let .Some(r) = s.run else { return }
+    let .Some(d) = r.detail.value else { return }
+    if d.canRun {
+        if d.ref is .Some(ref) { items.push(item("Run again", .Open { sheet: .NewRun { pipeline: d.pipeline.id, ref: ref.name.clone(), values: d.parameters.clone() } })) }
+        for st in d.stages { if !is_active(st.state) && !(st.state is .skipped) { items.push(item("Rerun ${stage_name(d, st)}", rerun_sheet(d, st))) } }
+        if !items.is_empty() { items.push(.Line) }
+    }
+    items.push(item("Copy link", copied(d.url)))
+    items.push(item("Open in Azure DevOps", .Do { order: .Browse { url: d.url.clone() } }))
+    if d.canCancel && is_active(d.state) { items.push(.Line); items.push(.Do { label: "Cancel run", danger: true, msg: .Open { sheet: .CancelRun { run: d.id } } }) }
+}

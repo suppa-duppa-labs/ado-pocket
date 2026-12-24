@@ -1,0 +1,191 @@
+namespace pocket
+
+priv const ANA: str = "{\"id\":\"ana\",\"name\":\"Ana Torres\"}"
+priv const SAM: str = "{\"id\":\"sam\",\"name\":\"Sam Reid\"}"
+priv const APP: str = "{\"id\":\"app\",\"name\":\"app\",\"short\":\"app\",\"defaultBranch\":\"main\"}"
+
+priv fn detail(id: u64, rest: str) -> str {
+    "{\"id\":$id,\"repo\":$APP,\"title\":\"Values\",\"author\":$ANA,\"status\":\"active\",\"isDraft\":false,\"source\":\"feature\",\"target\":\"main\",\"createdAt\":\"2026-12-01T10:00:00Z\",\"reviewers\":[],\"group\":\"review\",\"conflicts\":false,\"autoComplete\":false,\"headSha\":\"abc\",\"baseSha\":\"def\",\"description\":\"\",\"updates\":[],\"commits\":[],\"threads\":[{\"id\":7,\"status\":\"active\",\"comments\":[{\"id\":1,\"author\":$ANA,\"content\":\"Why?\",\"createdAt\":\"2026-12-01T10:00:00Z\",\"edited\":false,\"likes\":[],\"mine\":false}]}],\"timeline\":[],\"workItems\":[],\"labels\":[],\"conflictFiles\":[],\"completion\":{\"strategy\":\"noFastForward\",\"deleteSource\":true,\"transitionWorkItems\":false,\"message\":\"Merged\"},\"mentions\":{},\"url\":\"https://example.com/pr/$id\",$rest}"
+}
+
+priv const APPROVED: str = "\"checks\":[]"
+priv const NEEDS_APPROVAL: str = "\"checks\":[{\"id\":\"c\",\"name\":\"1 approval\",\"state\":\"waiting\",\"blocking\":true}]"
+
+priv fn signed_in() -> State {
+    let s = State { net: Net.new() }
+    s.session = .Some(Session { signedIn: true, me: .Some(Person { id: "sam", name: "Sam Reid" }) })
+    s.enter()
+    s.net.out = []
+    s.orders = []
+    s
+}
+
+priv fn comes(mut s: State, ask: Ask, status: i32, body: str) { answer(mut s, ask, status, std.bytes.of_str(body)) }
+
+priv fn showing(id: u64, rest: str) -> State {
+    let s = signed_in()
+    handle(mut s, .OpenPr { id })
+    comes(mut s, .Pr { id }, 200, detail(id, rest))
+    assert s.pr is .Some(p) && p.detail.value is .Some(_)
+    s.net.out = []
+    s
+}
+
+priv fn sent_body(s: State, path: str) -> Option<str> {
+    for r in s.net.out { if r.path == path { match r.payload { .Json { text } => return .Some(text.clone()), _ => return .Some("") } } }
+    .None
+}
+
+priv fn asked(s: State, path: str) -> bool { sent_body(s, path) is .Some(_) }
+
+priv fn write_in(mut s: State, area: str, text: str) {
+    handle(mut s, .Area { name: area.clone(), edit: .Pasted { text: text.clone() } })
+}
+
+test "signing in keeps the token, and a refused code says why" {
+    let s = State { net: Net.new() }
+    comes(mut s, .Token, 403, "{\"error\":\"Sign in again to connect this app\"}")
+    assert s.phase is .SignedOut
+    assert s.why == "Sign in again to connect this app"
+    comes(mut s, .Token, 200, "{\"token\":\"t0k\"}")
+    assert s.phase is .In
+    assert s.token == "t0k"
+    assert asked(s, "/api/prs?status=active")
+}
+
+test "a session that ended signs out but keeps what was written" {
+    let s = showing(5, APPROVED)
+    write_in(mut s, "general:5", "Half a thought")
+    comes(mut s, .Pr { id: 5 }, 401, "{}")
+    assert s.phase is .SignedOut
+    assert s.why == "You were signed out"
+    assert s.area("general:5") == "Half a thought"
+}
+
+test "an answer for a pull request no longer on screen does not replace the one that is" {
+    let s = showing(5, APPROVED)
+    handle(mut s, .OpenPr { id: 6 })
+    comes(mut s, .Pr { id: 5 }, 200, detail(5, APPROVED))
+    assert s.shows_pr(6)
+    let .Some(p) = s.pr else { assert false; return }
+    assert p.detail.value is .None
+}
+
+test "merging needs every blocking check unless the server allows a bypass" {
+    let path = "/api/prs/5/complete"
+    let sheet = Sheet.Merge { pr: 5, strategy: .noFastForward, delete_source: true, transition: false }
+
+    let clear = showing(5, "$APPROVED,\"canMerge\":true")
+    clear.sheets.push(sheet.clone())
+    merge(mut clear, false)
+    assert (sent_body(clear, path) ?? "").contains("\"bypass\":false")
+
+    let blocked = showing(5, "$NEEDS_APPROVAL,\"canMerge\":true")
+    blocked.sheets.push(sheet.clone())
+    merge(mut blocked, true)
+    assert !asked(blocked, path)
+
+    let admin = showing(5, "$NEEDS_APPROVAL,\"canMerge\":true,\"canBypass\":true")
+    admin.sheets.push(sheet.clone())
+    merge(mut admin, false)
+    assert !asked(admin, path)
+    merge(mut admin, true)
+    assert (sent_body(admin, path) ?? "").contains("\"bypass\":true")
+
+    let reader = showing(5, APPROVED)
+    reader.sheets.push(sheet.clone())
+    merge(mut reader, true)
+    assert !asked(reader, path)
+}
+
+test "a mention is sent as the person's id" {
+    let s = showing(5, APPROVED)
+    write_in(mut s, "general:5", "Thanks @Ana")
+    mention(mut s, "general:5", Person { id: "ana", name: "Ana Torres" })
+    assert s.area("general:5") == "Thanks @Ana Torres "
+    send(mut s, "general:5", .Now)
+    assert (sent_body(s, "/api/prs/5/threads") ?? "").contains("Thanks @<ANA>")
+}
+
+test "a comment stays until the server has taken it" {
+    let s = showing(5, APPROVED)
+    write_in(mut s, "general:5", "Looks right")
+    handle(mut s, .Area { name: "general:5", edit: .Focus(true) })
+    send(mut s, "general:5", .Now)
+    send(mut s, "general:5", .Now)
+    assert s.net.out.len() == 1
+    let call = Call { method: "POST", path: "/api/prs/5/threads", then: .Sent { area: "general:5" } }
+    comes(mut s, .Done { call: call.clone() }, 500, "{\"error\":\"Azure DevOps is busy\"}")
+    assert s.area("general:5") == "Looks right"
+    assert s.toasts[0].text == "Azure DevOps is busy" && s.toasts[0].bad
+    comes(mut s, .Done { call }, 200, "{}")
+    assert s.area("general:5") == ""
+    let .Some(a) = s.areas.lookup_str("general:5") else { assert false; return }
+    assert a.focused
+}
+
+test "resolving a thread shows at once" {
+    let s = showing(5, APPROVED)
+    handle(mut s, .Call { call: Call { method: "PATCH", path: "/api/prs/5/threads/7", body: "{\"status\":\"fixed\"}" } })
+    let .Some(p) = s.pr else { assert false; return }
+    let .Some(d) = p.detail.value else { assert false; return }
+    assert d.threads[0].status is .fixed
+}
+
+test "asking again for the same thing drops the earlier question" {
+    let n = Net.new()
+    n.ask(.Repos, "GET", "/api/repos")
+    n.ask(.Repos, "GET", "/api/repos")
+    assert n.drop.len() == 1
+    assert n.settle(n.out[0].id) is .None
+    assert n.settle(n.out[1].id) is .Some(_)
+}
+
+test "versions compare by number" {
+    assert version_number("v1.10.0") > version_number("1.9.9")
+    assert version_number("1.0.0") == version_number("v1.0.0")
+    assert version_number("2.0") > version_number("1.99.99")
+}
+
+priv fn offers(tag: str, file: str) -> bool {
+    let s = State { net: Net.new() }
+    s.version = "1.0.0"
+    comes(mut s, .Feed, 200, "{\"tag_name\":\"$tag\",\"assets\":[{\"name\":\"$file\",\"browser_download_url\":\"https://example.com/$file\"}]}")
+    s.upgrade is .Ready { .. }
+}
+
+test "an update is offered only when it is newer and made for the Mac" {
+    assert offers("v1.1.0", "ADO-Pocket-1.1.0-mac.zip")
+    assert !offers("v1.0.0", "ADO-Pocket-1.0.0-mac.zip")
+    assert !offers("v1.1.0", "source.zip")
+}
+
+test "a long column draws only what is on screen and stops at its ends" {
+    let r = Reel.new()
+    r.fill([20.0 for _ in 0..100])
+    r.follow(Wheel { y: 50.0 }, 100.0)
+    assert r.y == 50.0 && r.at(0.0) == 2
+    r.follow(Wheel { y: 9000.0 }, 100.0)
+    assert r.y == 1900.0
+    r.follow(Wheel { y: 8990.0 }, 100.0)
+    assert r.y == 1890.0
+}
+
+test "only a secure address, or this computer, can be a server" {
+    assert server_address("pocket.example.com") == .Some("https://pocket.example.com")
+    assert server_address("https://pocket.example.com/") == .Some("https://pocket.example.com")
+    assert server_address("http://pocket.example.com") is .None
+    assert server_address("") is .None
+}
+
+test "a changed picture opens with both its versions, one in a comment on its own" {
+    let s = showing(5, APPROVED)
+    comes(mut s, .Files { pr: 5, compare: Compare {} }, 200, "{\"base\":\"def\",\"head\":\"abc\",\"files\":[{\"path\":\"a.png\",\"status\":\"modified\",\"oldSha\":\"o1\",\"newSha\":\"n1\",\"additions\":0,\"deletions\":0,\"binary\":true,\"viewed\":false}]}")
+    edit(mut s.pr, { mut p => p.file = .Some("a.png") })
+    open_gallery(mut s, "/api/repos/app/blob/n1?name=a.png")
+    assert s.gallery.compare && s.gallery.on == [0, 1]
+    assert [x.name.clone() for x in s.gallery.all] == ["Before", "After"]
+    edit(mut s.pr, { mut p => p.file = .None })
+    open_gallery(mut s, "https://example.com/elsewhere.png")
+    assert !s.gallery.compare && s.gallery.on == [0]
+}

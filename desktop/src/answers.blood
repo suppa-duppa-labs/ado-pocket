@@ -1,0 +1,292 @@
+namespace pocket
+
+fn with_pr(mut s: State, id: u64, body: |mut PrView| -> ()) {
+    if s.shows_pr(id) { edit(mut s.pr, body); return }
+    for p in mut s.kept { if p.id == id { body(mut p); return } }
+}
+
+pub fn State.shows_pr(s: State, id: u64) -> bool { match s.pr { .Some(p) => p.id == id, .None => false } }
+
+pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
+    if status == 401 && !(ask is .Token | .Feed) { if s.phase is .In { s.leave("You were signed out") }; return }
+    match ask {
+        .Token => match read<NewToken>(status, body) {
+            .Some(t) => { s.token = t.token.clone(); s.proof = .None; s.orders.push(.KeepToken { token: t.token.clone() }); s.enter() }
+            .None => { s.phase = .SignedOut; s.proof = .None; s.why = problem(status, body) }
+        }
+        .Session => if read<Session>(status, body) is .Some(x) {
+            if !x.signedIn { s.leave("You were signed out"); return }
+            if x.azure == "ok" { s.azure = .None }
+            s.session = .Some(x.clone())
+        } else { s.why = problem(status, body) }
+        .Repos => if read<Vec<Repo>>(status, body) is .Some(x) { s.repos = x.clone() }
+        .Pipelines => if read<Vec<Pipeline>>(status, body) is .Some(x) { s.pipelines = x.clone() }
+        .Prs { status: which, skip } => prs_came(mut s, which, skip, status, body)
+        .Pr { id } => pr_came(mut s, id, status, body)
+        .PrRuns { id } => if read<Vec<RunSummary>>(status, body) is .Some(x) { with_pr(mut s, id, { mut p => p.runs = x.clone() }) }
+        .Drafts { pr } => if read<Vec<Draft>>(status, body) is .Some(x) { with_pr(mut s, pr, { mut p => { p.drafts = x.clone(); p.marks += 1 } }) }
+        .Files { pr, compare } => files_came(mut s, pr, compare, status, body)
+        .Diff { pr, key } => {
+            let come = unloaded<FileDiff>()
+            let _ = settle(mut come, status, body)
+            with_pr(mut s, pr, { mut p =>
+                if p.diffs.len() > 40 { p.diffs = std.Map.new<str, OpenDiff>() }
+                p.diffs.insert(key.clone(), OpenDiff { diff: come.clone() })
+                p.marks += 1
+            })
+        }
+        .Expand { pr, key, from, shift } => match read<Vec<Vec<Token>>>(status, body) {
+            .Some(lines) => with_pr(mut s, pr, { mut p =>
+                p.diffs.modify(key, { mut d =>
+                    for i in 0..lines.len() { let n = from + i; d.extra.insert(n, DiffLine { t: " ", o: .Some((n.to_i64() + shift).to_u64()), n: .Some(n), s: lines[i].clone() }) }
+                })
+                p.marks += 1
+            })
+            .None => s.say(problem(status, body), true)
+        }
+        .Snippet { key } => if read<Vec<Vec<Token>>>(status, body) is .Some(x) { s.snippets.insert(key.clone(), x.clone()) }
+        .People { query } => if read<Vec<Person>>(status, body) is .Some(x) { s.people.insert(query.clone(), x.clone()) }
+        .Branches { repo } => if read<Vec<str>>(status, body) is .Some(x) { s.branches.insert(repo.clone(), x.clone()); choose_ref(mut s) }
+        .Tags { repo } => if read<Vec<str>>(status, body) is .Some(x) { s.tags.insert(repo.clone(), x.clone()); choose_ref(mut s) }
+        .Runs { view, more } => runs_came(mut s, view, more, status, body)
+        .Environments => { let _ = settle(mut s.environments, status, body) }
+        .Parameters { key } => { let come = unloaded<Vec<Parameter>>(); let _ = settle(mut come, status, body); s.parameters.insert(key.clone(), move come) }
+        .Run { id } => {
+            edit(mut s.run, { mut r => if r.id == id { let _ = settle(mut r.detail, status, body) } })
+            s.load_log()
+        }
+        .Log { run, log } => edit(mut s.run, { mut r =>
+            if r.id != run { return }
+            let come = r.logs.lookup(log) ?? unloaded<StepLog>()
+            let _ = settle(mut come, status, body)
+            r.logs.insert(log, move come)
+        })
+        .Upload { area } => {
+            s.uploading.retain({ u => u != area })
+            match read<NewFile>(status, body) {
+                .Some(f) => insert_block(mut s, area, "![](${f.url})")
+                .None => s.say(problem(status, body), true)
+            }
+        }
+        .Feed => feed_came(mut s, status, body)
+        .Azure => match read<AzurePrompt>(status, body) { .Some(p) => s.azure = .Some(p.clone()), .None => s.say(problem(status, body), true) }
+        .Picture { .. } | .Silent => {}
+        .Done { call } => done(mut s, call, status, body)
+    }
+}
+
+priv fn prs_came(mut s: State, which: PrStatus, skip: u64, status: i32, body: [u8]) {
+    let come = unloaded<PrPage>()
+    if !settle(mut come, status, body) {
+        match which { .active => s.active.why = come.why, .completed => s.completed.why = come.why, .abandoned => s.abandoned.why = come.why }
+        return
+    }
+    let .Some(page) = come.value else { return }
+    let slot = match which { .active => s.active.clone(), .completed => s.completed.clone(), .abandoned => s.abandoned.clone() }
+    let next = page.clone()
+    if skip > 0 { if slot.value is .Some(had) {
+        next.prs = had.prs.clone()
+        for pr in page.prs { if next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()) } }
+    } }
+    slot = Loaded<PrPage> { value: .Some(move next), rev: slot.rev + 1 }
+    match which { .active => s.active = move slot, .completed => s.completed = move slot, .abandoned => s.abandoned = move slot }
+}
+
+priv fn runs_came(mut s: State, view: RunsView, more: bool, status: i32, body: [u8]) {
+    let come = unloaded<RunPage>()
+    let ok = settle(mut come, status, body)
+    let slot = if view is .all { s.all_runs.clone() } else { s.deployments.clone() }
+    if !ok { slot.why = come.why }
+    else if come.value is .Some(page) {
+        let next = page.clone()
+        if slot.value is .Some(had) {
+            if more { next.runs = had.runs.clone(); for r in page.runs { if next.runs.find_index({ x => x.id == r.id }) is .None { next.runs.push(r.clone()) } } }
+            else {
+                let last = page.runs.len()
+                let oldest = if last > 0 { page.runs[last - 1].queuedAt.clone() } else { "" }
+                let older = false
+                for r in had.runs { if next.runs.find_index({ x => x.id == r.id }) is .None && r.queuedAt < oldest { next.runs.push(r.clone()); older = true } }
+                if older { next.more = had.more }
+            }
+        }
+        slot = Loaded<RunPage> { value: .Some(move next), rev: slot.rev + 1 }
+    }
+    if view is .all { s.all_runs = move slot } else { s.deployments = move slot }
+}
+
+priv fn pr_came(mut s: State, id: u64, status: i32, body: [u8]) {
+    let come = unloaded<PrDetail>()
+    let ok = settle(mut come, status, body)
+    let stale = false
+    with_pr(mut s, id, { mut p =>
+        if !ok { p.detail.why = come.why.clone(); return }
+        let was = match p.detail.value { .Some(d) => "${d.baseSha}${d.headSha}", .None => "" }
+        let now = match come.value { .Some(d) => "${d.baseSha}${d.headSha}", .None => "" }
+        stale = was != now || p.files.value is .None
+        p.detail = Loaded<PrDetail> { value: come.value.clone(), rev: p.detail.rev + 1 }
+        p.marks += 1
+        if !p.voted { p.vote = first_vote(p, "") }
+    })
+    if !ok || !s.shows_pr(id) { return }
+    let me = s.me().id
+    edit(mut s.pr, { mut p => if !p.voted { p.vote = first_vote(p, me) } })
+    if stale { s.load_files() } else { s.load_snippets() }
+    follow_focus(mut s)
+}
+
+fn first_vote(p: PrView, me: str) -> Option<i64> {
+    let .Some(d) = p.detail.value else { return .None }
+    if d.group is .mine || d.isDraft || my_vote(d.reviewers, me) == 10 { .None } else { .Some(10) }
+}
+
+priv fn files_came(mut s: State, pr: u64, compare: Compare, status: i32, body: [u8]) {
+    let ok = false
+    with_pr(mut s, pr, { mut p =>
+        if p.compare != compare { return }
+        ok = settle(mut p.files, status, body)
+        if !ok { return }
+        if p.file is .Some(_) && p.file_at() is .None { p.file = match p.files.value { .Some(set) => if set.files.is_empty() { .None } else { .Some(set.files[0].path.clone()) }, .None => .None } }
+        p.marks += 1
+    })
+    if !ok || !s.shows_pr(pr) { return }
+    load_shown(mut s)
+    s.load_snippets()
+}
+
+pub fn insert_block(mut s: State, area: str, text: str) {
+    let had = s.areas.lookup_str(area) ?? TextArea {}
+    let (from, to) = (had.selection.start(), had.selection.end())
+    let before = if from == 0 || had.text[0..from].ends_with("\n") { "" } else { "\n" }
+    let after = if to < had.text.len() && had.text.byte(to) == '\n' { "" } else { "\n" }
+    let _ = had.apply(.Pasted { text: "$before$text$after" })
+    s.areas.insert(area.clone(), had)
+    s.mark()
+}
+
+@derive(std.Json)
+priv struct Asset { name: str, browser_download_url: str }
+@derive(std.Json)
+priv struct Release { tag_name: str, assets: Vec<Asset> }
+
+pub fn version_number(tag: str) -> u64 {
+    let n: u64 = 0
+    let parts = [p.clone() for p in tag.replace("v", "").split("-")]
+    let numbers = [std.text.parse_u64(p) ?? 0 for p in parts[0].split(".")]
+    for i in 0..3 { n = n * 100_000 + std.num.min(numbers.get(i) ?? 0, 99_999) }
+    n
+}
+
+priv fn feed_came(mut s: State, status: i32, body: [u8]) {
+    let asked = std.mem.replace(mut s.curious, false)
+    let .Some(r) = read<Release>(status, body) else { if asked { s.say("No update could be found", true) }; return }
+    let version = r.tag_name.replace("v", "")
+    if version_number(version) <= version_number(s.version) { if asked { s.say("ADO Pocket is up to date") }; return }
+    if version == s.prefs.skipped && !asked { return }
+    if s.upgrade is .Installing { .. } | .Installed { .. } { return }
+    for a in r.assets { if a.name.ends_with("-mac.zip") { s.upgrade = .Ready { version, url: a.browser_download_url.clone() }; return } }
+}
+
+pub fn push(mut s: State, body: [u8]) {
+    let .Some(e) = read<ServerEvent>(200, body) else { return }
+    if !(s.phase is .In) { return }
+    match e.r#type.clone() {
+        "list" => { s.load_prs(.active); if !(s.status is .active) { s.load_prs(s.status) } }
+        "pr" => if s.shows_pr(e.id) { s.load_pr(e.id) }
+        "runs" => {
+            s.load_runs(.deployments)
+            if !(s.prefs.runsView is .deployments) { s.load_runs(s.prefs.runsView) }
+            if s.pr is .Some(p) { let id = p.id; s.net.ask(.PrRuns { id }, "GET", "/api/prs/$id/runs") }
+        }
+        "run" => { let open = match s.run { .Some(r) => r.id == e.id, .None => false }; if open { s.load_run(e.id) } }
+        "azure" => s.load_everything()
+        "alert" => if s.prefs.notify && !(s.focused && s.shows(e.path)) { s.orders.push(.Notify { title: e.title.clone(), body: e.body.clone(), path: e.path.clone() }) }
+        _ => {}
+    }
+}
+
+priv fn State.shows(s: State, path: str) -> bool {
+    let parts = [p.clone() for p in path.split("/")]
+    if parts.len() < 3 { return false }
+    let end = parts[2].find("?") ?? parts[2].len()
+    let id = std.text.parse_u64(parts[2][0..end]) ?? 0
+    if parts[1] == "pr" { s.section is .prs && s.shows_pr(id) } else { s.section is .pipelines && match s.run { .Some(r) => r.id == id, .None => false } }
+}
+
+priv fn pr_of(path: str) -> u64 {
+    let parts = [p.clone() for p in path.split("/")]
+    if parts.len() > 3 && parts[2] == "prs" { std.text.parse_u64(parts[3]) ?? 0 } else { 0 }
+}
+
+pub fn foresee(mut s: State, call: Call) {
+    let id = pr_of(call.path)
+    if id == 0 { return }
+    let parts = [p.clone() for p in call.path.split("/")]
+    if parts.len() < 6 || parts[4] != "threads" { return }
+    let thread = std.text.parse_u64(parts[5]) ?? 0
+    let me = s.me()
+    let status: Option<ThreadStatus> = .None
+    if parts.len() == 6 { for x in STATUSES { if call.body.contains("\"${thread_id(x)}\"") { status = .Some(x) } } }
+    let liked = parts.len() == 9 && parts[8] == "like"
+    let comment = if liked { std.text.parse_u64(parts[7]) ?? 0 } else { 0 }
+    with_pr(mut s, id, { mut p =>
+        if status is .Some(_) { let _ = p.folds.remove(thread) }
+        edit(mut p.detail.value, { mut d => foresee_thread(mut d, thread, status, comment, call.body.contains("true"), me) })
+        p.marks += 1
+    })
+}
+
+priv fn foresee_thread(mut d: PrDetail, thread: u64, status: Option<ThreadStatus>, comment: u64, liked: bool, me: Person) {
+    for t in mut d.threads {
+        if t.id != thread { continue }
+        if status is .Some(x) { t.status = x }
+        for c in mut t.comments {
+            if c.id != comment { continue }
+            c.likes.retain({ x => x.id != me.id })
+            if liked { c.likes.push(me.clone()) }
+        }
+    }
+}
+
+pub const STATUSES: [ThreadStatus; 6] = [.active, .pending, .fixed, .wontFix, .closed, .byDesign]
+
+priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
+    let key = "${call.method} ${call.path}"
+    s.busy.retain({ b => b != key })
+    let pr = pr_of(call.path)
+    if status != 200 {
+        s.say(problem(status, body), true)
+        if pr > 0 && s.shows_pr(pr) { s.load_pr(pr) }
+        return
+    }
+    if !call.toast.is_empty() { s.say(call.toast) }
+    match call.then {
+        .Stay => {}
+        .CloseSheet => { let _ = s.sheets.try_pop() }
+        .Sent { area } => sent(mut s, area)
+        .Resolve { area, pr: id, thread } => { sent(mut s, area); s.call(Call { method: "PATCH", path: "/api/prs/$id/threads/$thread", body: "{\"status\":\"fixed\"}" }) }
+        .OpenPr => if read<NewId>(status, body) is .Some(n) { s.sheets = []; let _ = s.areas.remove("description"); s.load_prs(.active); open_pr(mut s, n.id) }
+        .OpenRun => if read<NewId>(status, body) is .Some(n) { s.sheets = []; s.load_runs(s.prefs.runsView); open_run(mut s, n.id) }
+        .Propose { repo, title } => if read<NewBranch>(status, body) is .Some(b) {
+            let sheet = Sheet.NewPr { repo: repo.clone(), draft: false }
+            prepare(mut s, sheet)
+            s.texts.insert("new-source", b.branch.clone())
+            s.texts.insert("new-title", title.clone())
+            s.sheets.push(move sheet)
+        }
+        .SignedOut => s.leave("")
+    }
+    if pr > 0 && !call.path.ends_with("/viewed") {
+        if s.shows_pr(pr) { s.load_pr(pr) }
+        if !call.path.contains("/drafts/") && !call.path.contains("/threads/") { s.load_prs(.active) }
+    }
+    if call.path.starts_with("/api/runs/") { if s.run is .Some(r) { s.load_run(r.id) }; s.load_runs(s.prefs.runsView) }
+}
+
+priv fn sent(mut s: State, area: str) {
+    if area.starts_with("review:") || area.starts_with("general:") {
+        s.areas.modify(area, { mut a => a = TextArea { focused: a.focused, rev: a.rev + 1 } })
+        if area.starts_with("review:") { edit(mut s.pr, { mut p => p.voted = false }) }
+        return
+    }
+    s.unwrite(area)
+}

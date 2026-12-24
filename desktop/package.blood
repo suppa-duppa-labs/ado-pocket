@@ -1,0 +1,22 @@
+Package {
+    name: "pocket"
+    src: "src"
+    entry: "pocket.main"
+    toolchain: "0.0.22"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    ffi: Ffi {
+        symbols: ["pocket_*"]
+        macos: Link {
+            c_sources: ["native/mac.m"]
+            c_flags: ["-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+            frameworks: ["AppKit", "Foundation", "ImageIO", "CoreGraphics", "CoreText", "Security"]
+        }
+        linux: Link { c_sources: ["native/other.c"], c_flags: ["-std=gnu23", "-Wall", "-Wextra"] }
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

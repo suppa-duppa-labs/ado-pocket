@@ -1,0 +1,342 @@
+namespace pocket
+
+priv const SIDE: f32 = 260.0
+
+pub fn check_icon(mut v: ui.View<Msg>, key: str, state: CheckState, ink: Inks) {
+    match state {
+        .passed => symbol(mut v, key, "check-circle-fill", 14.0, ink.good),
+        .failed => symbol(mut v, key, "x-circle-fill", 14.0, ink.bad),
+        .running => symbol(mut v, key, "dot-fill", 14.0, ink.warn),
+        .waiting => symbol(mut v, key, "circle", 14.0, ink.faint),
+    }
+}
+
+priv fn compare_label(s: State, p: PrView, d: PrDetail) -> str {
+    if !p.compare.commit.is_empty() {
+        for c in d.commits { if c.sha == p.compare.commit { return c.subject.clone() } }
+        return p.compare.commit[0..std.num.min(p.compare.commit.len(), 7)].clone()
+    }
+    let .Some(id) = p.compare.since else { return "All changes" }
+    if d.lastVotedUpdate == .Some(id) { return "Since my last review" }
+    "Since update $id"
+}
+
+pub fn draw_files(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else {
+        if p.detail.why.is_empty() { bones(look, mut v, "bones", 10) } else { failure(look, mut v, "why", p.detail.why) }
+        return
+    }
+    let files: u64 = match p.files.value { .Some(set) => set.files.len(), .None => 0 }
+    tabs(look, mut v, "side-tabs", ("Changes", files, .Side { to: .changes }), ("Commits", d.commits.len(), .Side { to: .commits }), p.tab is .commits)
+    conversation_row(look, mut v, p, d)
+    if p.tab is .commits { v.scroll("commits${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for c in d.commits { commit_row(mut look, mut v, s, p, c, wide) } } } else { file_rows(mut look, mut v, s, p, d, wide) }
+    footer(mut look, mut v, s, p, d, wide)
+}
+
+priv fn conversation_row(look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail) {
+    let on = p.file is .None
+    let ink = look.inks(on)
+    v.row("conversation", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.Conversation)
+        symbol(mut v, "icon", "comment-discussion", 15.0, ink.muted)
+        fit(mut v, "label", "Conversation", regular(BODY), ink.text)
+        let open: u64 = 0
+        for t in d.threads { if t.status is .active | .pending { open += 1 } }
+        if open > 0 { count(look, mut v, "n", open, on) }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, "Conversation")
+    rule(look, mut v, "conversation-line")
+}
+
+priv fn file_rows(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let q = look.p
+    let .Some(set) = p.files.value else {
+        v.col("files-none", ui.Box { w: .Fill, h: .Fill }) { mut v => if p.files.why.is_empty() { bones(look, mut v, "bones", 8) } else { failure(look, mut v, "why", p.files.why) } }
+        return
+    }
+    let seen: u64 = 0
+    for f in set.files { if f.viewed { seen += 1 } }
+    let all = !set.files.is_empty() && seen == set.files.len()
+    v.row("files-head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
+        checkbox(look, mut v, "all", "All files viewed", if all { .On } else if seen > 0 { .Mixed } else { .Off }, false, .Viewed { paths: [f.path.clone() for f in set.files], on: !all })
+        let label = compare_label(s, p, d)
+        let said = plural(set.files.len(), "changed file")
+        say(mut v, "n", said, regular(BODY), q.text)
+        v.spacer("mid", .Fill, .Fixed(1.0))
+        if d.updates.len() > 1 || !p.compare.commit.is_empty() {
+            let room = wide - 90.0 - look.widths.of(said, regular(BODY))
+            v.row("compare", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(q.hover), pressed_bg: .Some(q.press), radius: 6.0 }) }) { mut v =>
+                say(mut v, "label", look.widths.cut(label, regular(BODY), room), regular(BODY), q.link)
+                symbol(mut v, "down", "chevron-down", 12.0, q.link)
+            }
+            opens(mut v, "Compare", .Compare)
+        }
+    }
+    rule(look, mut v, "files-head-line")
+    v.scroll("files${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for i in 0..set.files.len() { file_row(mut look, mut v, p, d, set.files[i], i, wide) } }
+}
+
+priv fn file_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f: ChangedFile, i: u64, wide: f32) needs { Mac } {
+    let on = p.file == .Some(f.path.clone())
+    let ink = look.inks(on)
+    let notes: u64 = 0
+    for t in d.threads { if t.anchor is .Some(a) { if a.path == f.path || a.path == (f.oldPath ?? "") { notes += 1 } } }
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(29.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 10.0, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.OpenFile { path: f.path.clone() })
+        let (dir, name) = split_path(f.path)
+        checkbox(look, mut v, "seen", "$name viewed", if f.viewed { .On } else { .Off }, on, .Viewed { paths: [f.path.clone()], on: !f.viewed })
+        let room = wide - 72.0 - (if notes > 0 { 36.0 } else { 0.0 })
+        let shown = look.widths.cut(name, regular(BODY), room)
+        v.row("path", ui.Box { w: .Fill, h: .Hug, align: .Center, style: v.style(ui.Style { opacity: if f.viewed && !on { 0.6 } else { 1.0 } }) }) { mut v =>
+            if !dir.is_empty() { say(mut v, "dir", cut_left(mut look, dir, regular(BODY), room - look.widths.of(shown, regular(BODY))), regular(BODY), ink.muted) }
+            say(mut v, "name", shown, regular(BODY), ink.text)
+        }
+        if notes > 0 { v.row("notes", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v => symbol(mut v, "icon", "comment", 13.0, ink.muted); say(mut v, "n", "$notes", regular(SMALL), ink.muted) } }
+        file_icon(mut v, "status", f.status, ink)
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, f.path)
+}
+
+priv fn commit_row(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, c: Commit, wide: f32) needs { Mac } {
+    let on = p.compare.commit == c.sha
+    let ink = look.inks(on)
+    v.col("commit${c.sha}", ui.Box { w: .Fill, h: .Hug, gap: 3.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(.Compare { to: if on { Compare {} } else { Compare { commit: c.sha.clone() } } })
+        v.text_box("subject", c.subject, .Fixed(wide - 24.0), .Hug, v.style(ui.Style { font: regular(BODY), color: .Some(ink.text) }))
+        v.row("meta", ui.Box { w: .Fill, h: .Fixed(16.0), gap: 7.0, align: .Center }) { mut v => words(mut v, [c.author.clone(), s.clock.age(c.at)], ink.muted); say(mut v, "sha", c.sha[0..std.num.min(c.sha.len(), 7)], mono(11.0), ink.muted) }
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, c.subject)
+    rule(look, mut v, "line${c.sha}")
+}
+
+priv fn vote_word(vote: Option<i64>) -> str {
+    let .Some(x) = vote else { return "Comment" }
+    for v in VOTES { if v.0 == x { return v.1.clone() } }
+    "Reset vote"
+}
+
+priv fn footer(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let mine = d.group is .mine
+    let open = d.status is .active
+    let reviews = d.canEdit && (!mine || !p.drafts.is_empty())
+    let publishes = open && d.isDraft && mine && d.canEdit
+    let merges = open && !d.isDraft && d.canMerge
+    if !reviews && !publishes && !merges { return }
+    rule(look, mut v, "footer-line")
+    v.col("footer", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(look.p.toolbar) }) }) { mut v =>
+        if reviews { review_box(mut look, mut v, s, p, d, wide - 20.0) }
+        let sending = s.sending("/api/prs/${d.id}")
+        if publishes { button(look, mut v, "publish", "Publish", .Primary, .Call { call: Call { method: "PATCH", path: "/api/prs/${d.id}", body: "{\"isDraft\":false}", toast: "Published" } }, .Fill, sending) }
+        if merges { button(look, mut v, "merge", if d.autoComplete { "Auto-complete on" } else { look.widths.cut("Merge into ${d.target}", medium(BODY), wide - 50.0) }, if mine && p.drafts.is_empty() { .Primary } else { .Plain }, open_merge(d), .Fill) }
+    }
+}
+
+priv fn review_box(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let q = look.p
+    let area = "review:${d.id}"
+    let a = s.areas.lookup_str(area) ?? TextArea {}
+    let people = s.suggested(area)
+    v.col("review", ui.Box { w: .Fixed(wide), h: .Hug, style: v.style(ui.Style { bg: .Some(q.bg), border: .Some(if a.focused { q.accent } else { q.field_line }), border_w: 1.0, radius: 8.0, clip_children: true }) }) { mut v =>
+        for i in 0..people.len() {
+            v.row_at("person", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(row_style(look, i == 0)) }) { mut v =>
+                v.on_click(.Mention { area: area.clone(), person: people[i].clone() })
+                avatar(mut look, mut v, "who", people[i], 18.0)
+                fit(mut v, "name", people[i].name, regular(BODY), if i == 0 { q.on_accent } else { q.text })
+            }
+        }
+        let _ = draw_area(mut look, mut v, "text", area, "Comment", a, wide - 2.0, 2)
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(42.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+            let busy = !s.uploading.is_empty() || s.sending("/api/prs/${d.id}/review")
+            icon_button(look, mut v, "image", "image", "Add image", .Do { order: .PickImage { area: area.clone() } }, 28.0, false, busy)
+            v.spacer("mid", .Fill, .Fixed(1.0))
+            let n = p.drafts.len()
+            let label = "${vote_word(p.vote)}${if n > 0 { " + ${plural(n, "comment")}" } else { "" }}"
+            let off = busy || (p.vote is .None && a.text.trim().is_empty() && n == 0)
+            let choose = !d.isDraft || my_vote(d.reviewers, s.me().id) != 0
+            if choose { split_button(look, mut v, "send", label, .Primary, .Send { area: area.clone(), how: .Now }, .Vote, off) } else { button(look, mut v, "send", label, .Primary, .Send { area: area.clone(), how: .Now }, .Hug, off) }
+        }
+    }
+}
+
+pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else {
+        if p.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", p.detail.why) }
+        return
+    }
+    if p.file_at() is .Some(at) { if p.files.value is .Some(set) { draw_diff(mut look, mut v, s, p, d, set, at, wide); return } }
+    let two = wide >= 900.0
+    let main = if two { std.num.min(wide - 56.0 - SIDE - 36.0, 860.0) } else { std.num.min(wide - 48.0, 760.0) }
+    v.scroll("conversation${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("page", ui.Box { w: .Fill, h: .Hug, gap: 36.0, pad: inset(if two { 28.0 } else { 24.0 }, 20.0, 20.0, 48.0) }) { mut v =>
+            v.col("main", ui.Box { w: .Fixed(main), h: .Hug }) { mut v =>
+                head(mut look, mut v, s, d, main)
+                if !two { v.spacer("details-gap", .Fill, .Fixed(8.0)); details(mut look, mut v, s, p, d, main) }
+                v.spacer("timeline-gap", .Fill, .Fixed(18.0))
+                timeline(mut look, mut v, s, p, d, main)
+            }
+            if two { v.col("side", ui.Box { w: .Fixed(SIDE), h: .Hug }) { mut v => details(mut look, mut v, s, p, d, SIDE) } }
+        }
+    }
+}
+
+pub fn chip(look: Look, mut v: ui.View<Msg>, key: str, text: str) { v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(look.p.button), radius: 5.0 }) }) { mut v => say(mut v, "text", text, mono(11.5), look.p.text) } }
+
+pub fn notice(look: Look, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> (), icon: str = "alert") {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { border: .Some(look.p.warn.with_alpha(0.6)), border_w: 1.0, radius: 8.0 }) }) { mut v =>
+        symbol(mut v, "icon", icon, 15.0, look.p.warn)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v => body(mut v) }
+    }
+}
+
+priv fn head(mut look: Look, mut v: ui.View<Msg>, s: State, d: PrDetail, wide: f32) needs { Mac } {
+    let q = look.p
+    v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.text_box("text", d.title, .Fixed(wide - 40.0), .Hug, v.style(ui.Style { font: semibold(20.0), color: .Some(q.text) }))
+        v.spacer("mid", .Fill, .Fixed(1.0))
+        menu_button(look, mut v, "more", "kebab-horizontal", "Pull request", .Pr)
+    }
+    v.row("byline", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center, pad: inset(0.0, 6.0, 0.0, 0.0) }) { mut v =>
+        pr_icon(mut v, "icon", d.status, d.isDraft, 15.0, look.inks())
+        say(mut v, "state", match d.status { .active => if d.isDraft { "Draft" } else { "Open" }, .completed => "Completed", .abandoned => "Abandoned" }, medium(BODY), q.text)
+        avatar(mut look, mut v, "who", d.author, 18.0)
+        say(mut v, "name", d.author.name, regular(BODY), q.text)
+        say(mut v, "age", s.clock.age(d.createdAt), regular(BODY), q.muted)
+    }
+    v.row("branches", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        let into = look.widths.cut(d.target, mono(11.5), wide * 0.35)
+        chip(look, mut v, "source", look.widths.cut(d.source, mono(11.5), wide - look.widths.of(into, mono(11.5)) - 60.0))
+        symbol(mut v, "to", "arrow-right", 13.0, q.muted)
+        chip(look, mut v, "target", into)
+    }
+    v.spacer("under", .Fill, .Fixed(12.0))
+    if d.conflicts {
+        notice(look, mut v, "conflicts", { mut v =>
+            wrap(mut v, "what", "Conflicts in ${plural(d.conflictFiles.len(), "file")}", semibold(BODY), q.text)
+            for i in 0..d.conflictFiles.len() { v.text_box("file$i", d.conflictFiles[i], .Fill, .Hug, v.style(ui.Style { font: mono(11.5), color: .Some(q.muted) })) }
+        })
+        v.spacer("conflicts-gap", .Fill, .Fixed(14.0))
+    } else if d.mergeError is .Some(why) {
+        notice(look, mut v, "merge-error", { mut v => wrap(mut v, "what", why, regular(BODY), q.text) })
+        v.spacer("error-gap", .Fill, .Fixed(14.0))
+    }
+    if !d.description.is_empty() { let _ = draw_text(mut look, mut v, "description", with_names(d.description, d.mentions, true), wide) }
+}
+
+pub fn section_head(look: Look, mut v: ui.View<Msg>, title: str, wide: f32, add: Option<Msg>) {
+    v.spacer("$title-gap", .Fill, .Fixed(14.0))
+    rule(look, mut v, "$title-line")
+    v.row("$title-head", ui.Box { w: .Fixed(wide), h: .Fixed(36.0), align: .Center }) { mut v =>
+        fit(mut v, "title", title, semibold(12.0), look.p.muted)
+        if add is .Some(msg) { icon_button(look, mut v, "add", "plus", "Add to $title", msg.clone(), 24.0) }
+    }
+}
+
+pub fn link_style(look: Look) -> ui.Style { ui.Style { bg: .Some(clear()), hover_bg: .Some(look.p.hover), pressed_bg: .Some(look.p.press), radius: 6.0 } }
+
+priv fn details(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let q = look.p
+    let open = d.status is .active
+    let row = ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }
+    if open && !d.checks.is_empty() {
+        section_head(look, mut v, "Checks", wide, .None)
+        v.col("Checks-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for c in d.checks {
+            v.row("check${c.id}", row) { mut v =>
+                check_icon(mut v, "icon", c.state, look.inks())
+                v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(link_style(look)) }) { mut v =>
+                    if c.run is .Some(run) { v.on_click(.OpenRun { id: run }) } else if c.url is .Some(url) { v.on_click(.Do { order: .Browse { url: url.clone() } }) }
+                    fit(mut v, "text", c.name, regular(BODY), if c.run is .None && c.url is .None { q.text } else { q.link })
+                }
+                if c.canRequeue && !(c.state is .running) { icon_button(look, mut v, "again", "sync", "Run ${c.name} again", .Call { call: Call { method: "POST", path: "/api/prs/${d.id}/checks/${c.id}/requeue" } }, 24.0) }
+            }
+        } }
+    }
+    if !p.runs.is_empty() {
+        section_head(look, mut v, "Pipelines", wide, .None)
+        v.col("Pipelines-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in p.runs {
+            v.row("run${r.id}", row) { mut v =>
+                run_icon(mut v, "icon", r.state, 14.0, look.inks())
+                v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(link_style(look)) }) { mut v =>
+                    v.on_click(.OpenRun { id: r.id })
+                    fit(mut v, "text", r.pipeline.name, regular(BODY), q.link)
+                }
+                stage_icons(mut v, r.stages, look.inks())
+            }
+        } }
+    }
+    section_head(look, mut v, "Reviewers", wide, if open && d.canEdit { .Some(.Open { sheet: .People { of: .Reviewer { pr: d.id } } }) } else { .None })
+    v.col("Reviewers-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in d.reviewers {
+        v.row("person${r.id}", ui.Box { h: .Fixed(32.0), ..row }) { mut v =>
+            avatar(mut look, mut v, "who", Person { id: r.id.clone(), name: r.name.clone() }, 20.0)
+            fit(mut v, "name", r.name, regular(BODY), q.text)
+            if r.required { tag(look, mut v, "required", "Required") }
+            vote_icon(mut v, "vote", r.vote, look.inks())
+            if open && d.canEdit { menu_button(look, mut v, "more", "kebab-horizontal", r.name, .Reviewer { person: r.clone() }, 24.0) }
+        }
+    } }
+    section_head(look, mut v, "Work items", wide, if d.canEdit { .Some(.Open { sheet: .LinkItem { pr: d.id } }) } else { .None })
+    v.col("Work items-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for w in d.workItems {
+        v.row("item${w.id}", row) { mut v =>
+            v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(link_style(look)) }) { mut v =>
+                v.on_click(.Do { order: .Browse { url: w.url.clone() } })
+                fit(mut v, "text", "#${w.id} ${w.title}", regular(BODY), q.link)
+            }
+            if d.canEdit { icon_button(look, mut v, "drop", "x", "Unlink ${w.id}", .Call { call: Call { method: "DELETE", path: "/api/prs/${d.id}/work-items/${w.id}" } }, 24.0) }
+        }
+    } }
+    let lines: Vec<Vec<str>> = []
+    let x = wide
+    for name in d.labels {
+        let w = look.widths.of(name, medium(11.5)) + 42.0
+        if lines.is_empty() || x + w > wide { lines.push([]); x = 0.0 }
+        let last = lines.len() - 1
+        lines[last].push(name.clone())
+        x += w + 6.0
+    }
+    section_head(look, mut v, "Tags", wide, if d.canEdit { .Some(.Open { sheet: .AddTag { pr: d.id } }) } else { .None })
+    v.col("Tags-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => label_rows(look, mut v, d, lines) }
+}
+
+priv fn label_rows(look: Look, mut v: ui.View<Msg>, d: PrDetail, lines: [Vec<str>]) {
+    for i in 0..lines.len() { v.row_at("labels", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v => for name in lines[i] { label_chip(look, mut v, d, name) } } }
+}
+
+priv fn label_chip(look: Look, mut v: ui.View<Msg>, d: PrDetail, name: str) {
+    let q = look.p
+    v.row("label-$name", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 2.0, align: .Center, pad: inset(9.0, 0.0, if d.canEdit { 3.0 } else { 9.0 }, 0.0), style: v.style(ui.Style { bg: .Some(q.button), corners: .Capsule }) }) { mut v =>
+        say(mut v, "text", name, medium(11.5), q.text)
+        if d.canEdit { icon_button(look, mut v, "drop", "x", "Remove $name", .Call { call: Call { method: "DELETE", path: "/api/prs/${d.id}/labels/${encode(name)}" } }, 18.0) }
+    }
+}
+
+priv fn event_icon(k: EventKind) -> str { match k { .vote => "eye", .push => "repo-push", .reviewers => "people", .status => "git-merge", .other => "eye" } }
+
+pub fn threads_in_order(d: PrDetail) -> Vec<u64> {
+    let all: Vec<u64> = [i for i in 0..d.threads.len() if !d.threads[i].comments.is_empty()]
+    all.sort_by({ a, b => d.threads[a].comments[0].createdAt.cmp(d.threads[b].comments[0].createdAt) })
+    all
+}
+
+priv fn timeline(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let all: Vec<(str, bool, u64)> = []
+    for i in threads_in_order(d) { all.push((d.threads[i].comments[0].createdAt.clone(), true, i)) }
+    for i in 0..d.timeline.len() { all.push((d.timeline[i].at.clone(), false, i)) }
+    all.sort_by({ a, b => a.0.cmp(b.0) })
+    v.col("timeline", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        for x in all {
+            if x.1 { draw_thread(mut look, mut v, s, p, d, d.threads[x.2], wide, !(d.threads[x.2].anchor is .None)); continue }
+            let e = d.timeline[x.2]
+            v.row("event${e.id}", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 7.0, align: .Center, pad: inset(4.0, 0.0, 0.0, 0.0) }) { mut v =>
+                symbol(mut v, "icon", event_icon(e.kind), 14.0, look.p.muted)
+                let who = match e.actor { .Some(a) => a.name.clone(), .None => "" }
+                let age = s.clock.age(e.at)
+                if !who.is_empty() { say(mut v, "who", who, semibold(12.5), look.p.text) }
+                say(mut v, "text", look.widths.cut(e.text, regular(12.5), wide - 60.0 - look.widths.of(who, semibold(12.5)) - look.widths.of(age, regular(12.0))), regular(12.5), look.p.muted)
+                say(mut v, "age", age, regular(12.0), look.p.faint)
+            }
+        }
+        for x in p.drafts { if x.anchor is .None { draw_draft(mut look, mut v, s, d, x, wide) } }
+        if d.canEdit { draw_composer(mut look, mut v, "new", s, "general:${d.id}", "Comment", wide, Ways { main: "Comment", other: "Add to review", other_how: .Review, cancel: false }) }
+    }
+}

@@ -1,9 +1,10 @@
 # ADO Pocket
 
 Review Azure DevOps pull requests and follow pipelines from an app on your phone and computer.
-It looks and works like GitHub Desktop, installs from the browser, and runs on a computer of your own.
+It looks and works like GitHub Desktop, and runs on a computer of your own.
+There is a native app for the Mac, and the web version installs from the browser on a phone or any computer.
 
-![Reviewing a pull request on a Mac](docs/mac.png)
+![Reviewing a pull request in the Mac app](docs/mac.png)
 
 <p align="center">
   <img src="docs/phone-prs.png" width="24%" alt="Pull requests split into to review, mine and other">
@@ -13,11 +14,14 @@ It looks and works like GitHub Desktop, installs from the browser, and runs on a
 </p>
 
 - Pull requests in three groups: to review, mine and other.
-- Diffs with comments, replies, votes, viewed files and full-screen images.
-- Merge, auto-complete, abandon, revert, cherry-pick, and skip a policy where Azure DevOps lets you.
+- Diffs with comments, replies, votes and viewed files.
+- Full-screen images, one at a time or several next to each other with one zoom for all of them.
+- Merge, auto-complete, abandon, revert, cherry-pick, and skip a policy.
+  Only what Azure DevOps lets you do is offered.
 - Pipelines with their stages, logs and environments, and approve, reject, rerun, cancel or start a run.
 - Notifications only for what needs you, and one switch to turn them off.
 - Passkey sign-in, with Face ID or Touch ID.
+- Six themes, each light and dark.
 
 ## What you need
 
@@ -76,6 +80,18 @@ loginctl enable-linger
 
 To update, run `git pull && bun install && bun run build` and restart it.
 
+## Use the Mac app
+
+It needs an Apple Silicon Mac with macOS 15 or newer, and connects to the server you set up above.
+
+1. Download `ADO-Pocket-VERSION-mac.zip` from [Releases](https://github.com/suppa-duppa-labs/ado-pocket/releases), unzip it and move `ADO Pocket` to Applications.
+2. Open it.
+   It is not notarized by Apple, so the first time macOS refuses: choose Open Anyway in System Settings, Privacy & Security.
+3. Enter the address of your server and sign in with the browser, using your passkey.
+
+It says so when there is a newer version, and installs it when you choose to.
+Closing the window leaves it running for notifications; quit it with ⌘Q.
+
 ## Settings
 
 | Name          | What it is                                                      | Default                     |
@@ -111,6 +127,24 @@ The browser tests need `bun run build` and `bunx playwright install chromium web
 Set `WEBKIT_PATH` when Playwright's own WebKit cannot start on the machine.
 
 Do not set `apple-mobile-web-app-status-bar-style` to `black-translucent`: iOS then leaves an empty strip below the app ([WebKit 313800](https://webkit.org/b/313800)).
+
+### The Mac app
+
+It lives in `desktop` and is written in [Blood](https://github.com/anomalyco/blood), which is young: `package.blood` names the version it builds with.
+What Blood does not cover yet, such as Apple's network stack, is in `desktop/native/mac.m`.
+Building needs a Mac with the Command Line Tools and that version of Blood.
+
+| Command in `desktop`                         | What it does                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `blood check --all-errors`                   | Types                                                            |
+| `blood test`                                 | Tests                                                            |
+| `bun scripts/palettes.ts`                    | Makes `src/palettes.blood` from `shared/themes.ts`               |
+| `uv run scripts/icons.py`                    | Makes `assets/icons.ttf` and `src/icons.blood` from the Octicons |
+| `blood build pocket.stage.main -o out/stage` | Builds the app without a window, to run from a script            |
+| `scripts/package.sh 1.2.3`                   | Builds `ADO Pocket.app` and the archive for a release            |
+
+To release, make a signing key once with `scripts/signing-key.sh KEY.p12 PASSWORD-FILE` and keep it safe: an installed app only accepts updates signed with the same key.
+Then set `SIGNING_KEY` and `SIGNING_PASSWORD_FILE`, run `scripts/package.sh` with the new version, and attach the archive to a GitHub release tagged with that version.
 
 ## License
 

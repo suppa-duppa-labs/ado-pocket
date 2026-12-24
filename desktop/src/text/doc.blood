@@ -1,0 +1,237 @@
+namespace pocket
+
+priv const LINE: f32 = 19.0
+priv const CODE_LINE: f32 = 17.0
+priv const CELL: f32 = 9.0
+priv const STEP: f32 = 20.0
+priv const TALLEST_PICTURE: f32 = 460.0
+priv const MOST_DOCS: u64 = 400
+
+priv enum Drawn {
+    Set { set: Setting, line: f32 }
+    Code { set: Setting }
+    Picture { url: str, w: f32, h: f32, here: bool }
+    Rule
+    Table { columns: Vec<f32>, rows: Vec<f32>, cells: Vec<Doc> }
+}
+priv struct Placed { gap: f32, left: f32, h: f32, quote: u64, marker: str, what: Drawn }
+
+pub struct Doc {
+    priv placed: Vec<Placed> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    priv waiting: Vec<str> = []
+}
+
+priv fn heading_size(level: u64) -> f32 { match level { 1 => 20.0, 2 => 17.0, 3 => 15.0, _ => 13.0 } }
+
+priv fn runs_of(look: Look, bits: [Bit], size: f32, bold: bool, ink: ui.Color) -> Vec<Run> {
+    [Run {
+        text: b.text.clone()
+        font: if b.code { mono(size - 1.0) } else if b.strong || bold { semibold(size) } else { regular(size) }
+        ink: if b.link.is_empty() { ink } else { look.p.link }
+        fill: if b.code { .Some(look.p.press) } else { .None }
+        link: if b.link.is_empty() { .None } else { .Some(b.link.clone()) }
+        struck: b.struck
+    } for b in bits if b.picture.is_empty()]
+}
+
+priv fn lay_blocks(mut look: Look, blocks: [Block], width: f32, bold: bool) -> Doc needs { Mac } {
+    let out = Doc { w: width }
+    for i in 0..blocks.len() {
+        let b = blocks[i]
+        let left = b.quote.to_f32() * 14.0 + b.depth.to_f32() * STEP
+        let room = std.num.max(width - left, 40.0)
+        let ink = if b.quote > 0 { look.p.muted } else { look.p.text }
+        let gap: f32 = if i == 0 { 0.0 } else if b.tight && blocks[i - 1].depth > 0 { 4.0 } else { 10.0 }
+        let (h, what): (f32, Drawn) = match b.part {
+            .Text { bits } => {
+                let set = set_runs(mut look.widths, runs_of(look, bits, BODY, bold, ink), room)
+                (set.lines.to_f32() * LINE, .Set { set: move set, line: LINE })
+            }
+            .Heading { level, bits } => {
+                let size = heading_size(level)
+                let line = std.f32.ceil(size * 1.35)
+                gap = if i == 0 { 0.0 } else { 16.0 }
+                let set = set_runs(mut look.widths, runs_of(look, bits, size, true, ink), room)
+                (set.lines.to_f32() * line, .Set { set: move set, line })
+            }
+            .Code { text } => {
+                let set = set_runs(mut look.widths, [Run { text: text.replace("\t", "    "), font: mono(CODE), ink: look.p.text }], room - 24.0)
+                (set.lines.to_f32() * CODE_LINE + 20.0, .Code { set: move set })
+            }
+            .Picture { url, .. } => {
+                let path = picture_path(url)
+                match look.shot(path) {
+                    .Some(s) => {
+                        let scale = std.num.min(1.0, std.num.min(room / s.w, TALLEST_PICTURE / s.h))
+                        (std.f32.round(s.h * scale), .Picture { url: move path, w: std.f32.round(s.w * scale), h: std.f32.round(s.h * scale), here: true })
+                    }
+                    .None => { out.waiting.push(path.clone()); (120.0, .Picture { url: move path, w: std.num.min(room, 240.0), h: 120.0, here: false }) }
+                }
+            }
+            .Rule => (1.0, .Rule)
+            .Table { rows } => lay_table(mut look, rows, room, mut out.waiting)
+        }
+        out.h += gap + h
+        out.placed.push(Placed { gap, left, h, quote: b.quote, marker: b.marker.clone(), what: move what })
+    }
+    out
+}
+
+priv fn natural(mut look: Look, cell: [Block], bold: bool) -> (f32, f32) needs { Mac } {
+    let (wide, least): (f32, f32) = (0.0, 0.0)
+    for b in cell {
+        match b.part {
+            .Text { bits } => {
+                let set = set_runs(mut look.widths, runs_of(look, bits, BODY, bold, look.p.text), 1_000_000.0)
+                wide = std.num.max(wide, set.widest)
+                for bit in bits { for word in bit.text.split(" ") { least = std.num.max(least, std.num.min(look.widths.of(word, if bold || bit.strong { semibold(BODY) } else { regular(BODY) }), 120.0)) } }
+            }
+            .Picture { url, .. } => {
+                wide = std.num.max(wide, match look.shot(picture_path(url)) { .Some(s) => s.w, .None => 240.0 })
+                least = std.num.max(least, 80.0)
+            }
+            _ => {}
+        }
+    }
+    (wide, least)
+}
+
+priv fn lay_table(mut look: Look, rows: [Vec<Vec<Block>>], room: f32, mut waiting: Vec<str>) -> (f32, Drawn) needs { Mac } {
+    let pad = 2.0 * CELL + 1.0
+    let count = if rows.is_empty() { 0 } else { rows[0].len() }
+    let wide: Vec<f32> = [pad for _ in 0..count]
+    let least: Vec<f32> = [pad for _ in 0..count]
+    for r in 0..rows.len() {
+        for c in 0..count {
+            let (w, l) = natural(mut look, rows[r][c], r == 0)
+            wide[c] = std.num.max(wide[c], w + pad + 1.0)
+            least[c] = std.num.max(least[c], l + pad)
+        }
+    }
+    let (all, few): (f32, f32) = (0.0, 0.0)
+    for c in 0..count { all += wide[c]; few += least[c] }
+    let columns: Vec<f32> = [std.f32.floor(if all <= room { wide[c] } else if few >= room { least[c] * room / few } else { least[c] + (wide[c] - least[c]) * (room - few) / (all - few) }) for c in 0..count]
+    let heights: Vec<f32> = []
+    let cells: Vec<Doc> = []
+    let total: f32 = 1.0
+    for r in 0..rows.len() {
+        let tall: f32 = LINE
+        for c in 0..count {
+            let cell = lay_blocks(mut look, rows[r][c], columns[c] - pad, r == 0)
+            tall = std.num.max(tall, cell.h)
+            for u in cell.waiting { waiting.push(u.clone()) }
+            cells.push(move cell)
+        }
+        heights.push(tall + 13.0)
+        total += tall + 13.0
+    }
+    (total, .Table { columns: move columns, rows: move heights, cells: move cells })
+}
+
+pub fn Look.shot(mut look: Look, path: str) -> Option<Shot> {
+    match look.shots.lookup_str(path) {
+        .Some(s) => if s.failed { .None } else { .Some(s) }
+        .None => { if !look.wanted.contains(path) { look.wanted.push(path.clone()) }; .None }
+    }
+}
+
+priv fn doc_key(text: str, width: f32) -> u64 { std.hash.fnv1a_from(std.hash.mix64(width.to_bits().to_u64()), text) }
+
+/// Takes the text's layout out of the cache, making it if need be; `Look.keep` puts it back.
+priv fn Look.doc(mut look: Look, text: str, width: f32) -> Doc needs { Mac } {
+    let old = look.docs.remove(doc_key(text, width))
+    if old is .Some(d) {
+        let changed = false
+        for u in d.waiting { if look.shots.contains_str(u) { changed = true } }
+        if !changed { return d.clone() }
+    }
+    lay_blocks(mut look, read_markdown(text, ""), width, false)
+}
+
+priv fn Look.keep(mut look: Look, text: str, width: f32, move doc: Doc) {
+    if look.docs.len() >= MOST_DOCS { look.docs = [] }
+    look.docs.insert(doc_key(text, width), move doc)
+}
+
+pub fn text_height(mut look: Look, text: str, width: f32) -> f32 needs { Mac } {
+    if look.docs.get_view(doc_key(text, width)) is .Some(d) { if d.waiting.is_empty() { return d.h } }
+    let doc = look.doc(text, width)
+    let h = doc.h
+    look.keep(text, width, move doc)
+    h
+}
+
+pub fn draw_text(mut look: Look, mut v: ui.View<Msg>, key: str, text: str, width: f32) -> f32 needs { Mac } {
+    let doc = look.doc(text, width)
+    draw_doc(look, mut v, key, doc)
+    let h = doc.h
+    look.keep(text, width, move doc)
+    h
+}
+
+pub fn follow(to: str) -> Msg {
+    if to.starts_with("/pr/") { return .OpenPath { path: to.clone() } }
+    let at = to.lower().find("/pullrequest/") ?? to.len()
+    if at < to.len() {
+        let id = std.text.parse_u64(to[at + 13..]) ?? 0
+        if id > 0 { return .OpenPr { id } }
+    }
+    if to.starts_with("http://") || to.starts_with("https://") || to.starts_with("mailto:") { .Do { order: .Browse { url: to.clone() } } } else { .Nothing }
+}
+
+priv fn draw_doc(look: Look, mut v: ui.View<Msg>, key: str, doc: Doc) {
+    v.col(key, ui.Box { w: .Fixed(doc.w), h: .Fixed(doc.h) }) { mut v =>
+        for i in 0..doc.placed.len() {
+            let p = doc.placed[i]
+            if p.gap > 0.0 { v.spacer("gap$i", .Fill, .Fixed(p.gap)) }
+            v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed(p.h) }) { mut v =>
+                for q in 0..p.quote { v.row("quote$q", ui.Box { w: .Fill, h: .Fill, pad: inset(q.to_f32() * 14.0, 0.0, 0.0, 0.0) }) { mut v => v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.field_line) }) }) } }
+                if !p.marker.is_empty() { draw_marker(look, mut v, p.marker, p.left) }
+                v.row("at", ui.Box { w: .Fill, h: .Fill, pad: inset(p.left, 0.0, 0.0, 0.0) }) { mut v => draw_block(look, mut v, p) }
+            }
+        }
+    }
+}
+
+priv fn draw_marker(look: Look, mut v: ui.View<Msg>, marker: str, left: f32) {
+    v.row("marker", ui.Box { w: .Fixed(left), h: .Fixed(LINE), justify: .End, align: .Center, pad: inset(0.0, 0.0, 6.0, 0.0) }) { mut v =>
+        if marker == "[ ]" || marker == "[x]" { tick(look, mut v, "box", if marker == "[x]" { .On } else { .Off }, false) }
+        else { v.text("dot", marker, v.style(ui.Style { font: regular(BODY), color: .Some(look.p.muted) })) }
+    }
+}
+
+priv fn draw_block(look: Look, mut v: ui.View<Msg>, p: Placed) {
+    match p.what {
+        .Set { set, line } => set.draw(mut v, "text", line, .Start, 0, set.lines, { to => .Some(follow(to)) })
+        .Code { set } => v.col("code", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+            set.draw(mut v, "lines", CODE_LINE, .Start, 0, set.lines, { _ => .None })
+        }
+        .Picture { url, w, h, here } => {
+            let frame = v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.field_line), border_w: 1.0, radius: 6.0 })
+            if here { if look.shots.get_view_str(url) is .Some(s) { v.image_styled("picture", ui.Size { w, h }, s.at(w), frame) } }
+            else { v.row("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: frame }) { mut v => if look.shots.contains_str(url) { symbol(mut v, "missing", "image", 18.0, look.p.faint) } } }
+            if here { v.on_click(.Open { sheet: .Picture { url: url.clone() } }) }
+        }
+        .Rule => v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look.p.field_line) }) })
+        .Table { columns, rows, cells } => {
+            let line = look.p.field_line
+            let wide: f32 = 1.0
+            for c in columns { wide += c }
+            v.col("table", ui.Box { w: .Fixed(wide), h: .Fill, style: v.style(ui.Style { border: .Some(line), border_w: 1.0, radius: 6.0, clip_children: true }) }) { mut v =>
+                for r in 0..rows.len() {
+                    v.row_ix(r, ui.Box { w: .Fill, h: .Fixed(rows[r]) }) { mut v =>
+                        for c in 0..columns.len() {
+                            v.row_ix(c, ui.Box { w: .Fixed(columns[c]), h: .Fill }) { mut v =>
+                                v.col("in", ui.Box { w: .Fill, h: .Fill, pad: inset(CELL, 6.0, 0.0, 0.0) }) { mut v => draw_doc(look, mut v, "cell", cells[r * columns.len() + c]) }
+                                if c + 1 < columns.len() { v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(line) }) }) }
+                            }
+                        }
+                    }
+                    if r + 1 < rows.len() { v.rect("under$r", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(line) }) }) }
+                }
+            }
+        }
+    }
+}

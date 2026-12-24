@@ -1,0 +1,282 @@
+namespace pocket
+
+@derive(Copy)
+pub struct Zoom { pub scale: f32 = 1.0, pub x: f32 = 0.0, pub y: f32 = 0.0, pub held: bool = false, pub from_x: f32 = 0.0, pub from_y: f32 = 0.0 }
+
+/// A picture that can be opened; those in one table row share `row`, which is 0 outside tables.
+pub struct Shown { pub url: str, pub name: str = "", pub row: u64 = 0 }
+
+pub struct Gallery {
+    pub all: Vec<Shown> = []
+    pub on: Vec<u64> = []
+    pub compare: bool = false
+    pub zoom: Zoom = Zoom {}
+}
+
+priv const CLOSEST: f32 = 8.0
+priv const BETWEEN: f32 = 12.0
+priv const LABEL: f32 = 28.0
+priv const THUMB_W: f32 = 72.0
+priv const THUMB_H: f32 = 52.0
+priv const RING: f32 = 4.0
+priv const SMALLEST_SHARE: f32 = 2.0
+
+priv fn plain_words(blocks: [Block]) -> str {
+    let out = ""
+    for b in blocks { if b.part is .Text { bits } { for x in bits { out.push(x.text) } } }
+    out.trim().clone()
+}
+
+pub fn pictures_in(blocks: [Block], column: str, row: u64, mut out: Vec<Shown>) {
+    for b in blocks {
+        match b.part {
+            .Picture { url, name } => out.push(Shown { url: picture_path(url), name: if column.is_empty() { name.clone() } else { column.clone() }, row })
+            .Table { rows } => for r in 0..rows.len() {
+                let mark = out.len() + 1
+                for c in 0..rows[r].len() { pictures_in(rows[r][c], if r == 0 { "" } else { plain_words(rows[0][c]) }, mark, mut out) }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn versions_of(d: PrDetail, f: ChangedFile) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    if f.oldSha is .Some(sha) { out.push(Shown { url: blob_path(d, sha, f.oldPath ?? f.path.clone()), name: if f.newSha is .None { "Deleted" } else { "Before" }, row: 1 }) }
+    if f.newSha is .Some(sha) { out.push(Shown { url: blob_path(d, sha, f.path), name: if f.oldSha is .None { "Added" } else { "After" }, row: 1 }) }
+    out
+}
+
+priv fn blob_path(d: PrDetail, sha: str, path: str) -> str { "/api/repos/${d.repo.id}/blob/$sha?name=${encode(path)}" }
+
+pub fn open_gallery(mut s: State, url: str) {
+    let all: Vec<Shown> = []
+    let file = false
+    if s.pr is .Some(p) { if p.detail.value is .Some(d) {
+        if p.file is .Some(path) {
+            if p.files.value is .Some(set) { for f in set.files { if f.path == path { all = versions_of(d, f); file = true } } }
+        } else {
+            pictures_in(read_markdown(d.description, ""), "", 0, mut all)
+            for i in threads_in_order(d) { for c in d.threads[i].comments { pictures_in(read_markdown(c.content, ""), "", 0, mut all) } }
+        }
+    } }
+    let at = all.find_index({ x => x.url == url })
+    if at is .None { all = [Shown { url: url.clone() }] }
+    let compare = file && all.len() > 1
+    s.gallery = Gallery { on: if compare { [i for i in 0..all.len()] } else { [at ?? 0] }, compare, all: move all }
+}
+
+priv fn beside(all: [Shown], at: u64) -> Vec<u64> {
+    let same: Vec<u64> = [i for i in 0..all.len() if all[at].row > 0 && all[i].row == all[at].row]
+    if same.len() > 1 { same } else if at + 1 < all.len() { [at, at + 1] } else if at > 0 { [at - 1, at] } else { [at] }
+}
+
+pub fn Gallery.switch(mut g: Gallery) {
+    if g.all.len() < 2 { return }
+    g.on = if g.compare { [g.on[0]] } else { beside(g.all, g.on[0]) }
+    g.compare = !g.compare
+    g.zoom = Zoom {}
+}
+
+pub fn Gallery.pick(mut g: Gallery, at: u64) {
+    if !g.compare { g.on = [at] }
+    else if !g.on.contains(at) { g.on.push(at); g.on.sort_by({ a, b => a.cmp(b) }) }
+    else if g.on.len() > 1 { g.on.retain({ x => x != at }) }
+    g.zoom = Zoom {}
+}
+
+pub fn Gallery.turn(mut g: Gallery, on: bool) {
+    if g.compare || g.on.is_empty() { return }
+    let at = g.on[0]
+    if on && at + 1 < g.all.len() { g.pick(at + 1) } else if !on && at > 0 { g.pick(at - 1) }
+}
+
+@derive(Copy)
+priv struct Grid { columns: u64, w: f32, h: f32, scale: f32 }
+
+priv fn Grid.size(g: Grid, of: ui.Size) -> ui.Size {
+    let own = std.num.min(1.0, std.num.min(g.w / of.w, g.h / of.h))
+    let scale = if own / g.scale > SMALLEST_SHARE { own } else { g.scale }
+    ui.Size { w: of.w * scale, h: of.h * scale }
+}
+
+/// Lays pictures next to each other as large as the room allows, at one scale so what is the same
+/// size in two of them looks the same size.
+priv fn arrange(sizes: [ui.Size], w: f32, h: f32, label: f32) -> Grid {
+    let best = Grid { columns: 1, w, h, scale: 1.0 }
+    let most: f32 = 0.0
+    for k in 0..sizes.len() {
+        let columns = sizes.len() - k
+        let rows = (sizes.len() + columns - 1) / columns
+        let g = Grid {
+            columns
+            w: std.num.max((w - BETWEEN * (columns - 1).to_f32()) / columns.to_f32(), 1.0)
+            h: std.num.max((h - BETWEEN * (rows - 1).to_f32()) / rows.to_f32() - label, 1.0)
+            scale: 1.0
+        }
+        for x in sizes { g.scale = std.num.min(g.scale, std.num.min(g.w / x.w, g.h / x.h)) }
+        let area: f32 = 0.0
+        for x in sizes { let z = g.size(x); area += z.w * z.h }
+        if area > most * 1.01 { most = area; best = g }
+    }
+    best
+}
+
+priv fn white(part: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, part) }
+priv fn black(part: f32) -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, part) }
+
+priv fn hung(mut v: ui.View<Msg>, id: ui.ImageId, w: f32, h: f32, left: f32, top: f32, size: ui.Size) {
+    v.col("hung", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .End, justify: .End }) { mut v =>
+        v.col("shift", ui.Box { w: .Fixed(w - left), h: .Fixed(h - top) }) { mut v => v.image_styled("image", size, id, v.style(ui.Style { bg: .Some(white(0.04)) })) }
+    }
+}
+
+pub fn draw_gallery(mut look: Look, mut v: ui.View<Msg>, s: State) {
+    let g = s.gallery.clone()
+    let (w, h) = (v.width(), v.height())
+    let strip: f32 = if g.all.len() > 1 { THUMB_H + 2.0 * RING + 18.0 } else { 16.0 }
+    let sizes: Vec<ui.Size> = [match look.shot(g.all[i].url) { .Some(x) => ui.Size { w: x.w, h: x.h }, .None => ui.Size { w: 1200.0, h: 800.0 } } for i in g.on]
+    let label = if g.on.find_index({ i => !g.all[i].name.is_empty() }) is .Some(_) { LABEL } else { 0.0 }
+    let grid = arrange(sizes, w - 2.0 * BETWEEN, h - BAR - strip, label)
+    let tallest: f32 = 0.0
+    for x in sizes { tallest = std.num.max(tallest, grid.size(x).h) }
+    v.stack("gallery", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(black(1.0)), clip_children: true }) }) { mut v =>
+        v.rect("under", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear()) }) })
+        v.on_click(if g.compare { .Nothing } else { .Close })
+        v.col("frame", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            gallery_bar(mut v, g)
+            v.col("grid", ui.Box { w: .Fill, h: .Fixed(h - BAR - strip), gap: BETWEEN, align: .Center, justify: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                let rows = (g.on.len() + grid.columns - 1) / grid.columns
+                for r in 0..rows { v.row_ix(r, ui.Box { w: .Hug, h: .Hug, gap: BETWEEN }) { mut v =>
+                    for i in r * grid.columns..std.num.min((r + 1) * grid.columns, g.on.len()) { gallery_cell(look, mut v, g, g.all[g.on[i]], grid.size(sizes[i]), grid, tallest, label) }
+                } }
+            }
+            if g.all.len() > 1 { gallery_strip(mut look, mut v, g, w) }
+        }
+    }
+}
+
+priv fn gallery_bar(mut v: ui.View<Msg>, g: Gallery) {
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed(BAR), gap: 10.0, justify: .End, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        if g.all.len() > 1 {
+            let (rest, over, down) = if g.compare { (white(1.0), white(0.9), white(0.8)) } else { (white(0.16), white(0.26), white(0.32)) }
+            v.row("compare", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: v.style(ui.Style { bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(down), corners: .Capsule }) }) { mut v =>
+                v.on_click(.Together)
+                say(mut v, "word", "Compare", semibold(12.5), if g.compare { black(1.0) } else { white(1.0) })
+            }
+            v.describe(if g.compare { ui.CHECKED } else { 0u8 }, "Compare")
+        }
+        v.row("close", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(white(0.16)), hover_bg: .Some(white(0.26)), pressed_bg: .Some(white(0.32)), corners: .Capsule }) }) { mut v =>
+            v.on_click(.Close)
+            symbol(mut v, "x", "x", 16.0, white(1.0))
+        }
+        v.describe(0u8, "Close")
+    }
+}
+
+priv fn gallery_cell(look: Look, mut v: ui.View<Msg>, g: Gallery, x: Shown, size: ui.Size, grid: Grid, tallest: f32, label: f32) {
+    let z = g.zoom
+    let above = (grid.h - tallest) / 2.0
+    v.stack("cell-${x.url}", ui.Box { w: .Fixed(grid.w), h: .Fixed(grid.h + label), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("under-label", ui.Box { w: .Fill, h: .Fill, pad: inset(0.0, label, 0.0, 0.0) }) { mut v =>
+            v.stack("window", ui.Box { w: .Fixed(grid.w), h: .Fixed(grid.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let drawn = ui.Size { w: size.w * z.scale, h: size.h * z.scale }
+                if look.shots.get_view_str(x.url) is .Some(shot) {
+                    if shot.failed { v.row("missing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => symbol(mut v, "icon", "image", 24.0, white(0.5)) } }
+                    else { hung(mut v, shot.at(drawn.w), grid.w, grid.h, (grid.w - drawn.w) / 2.0 + z.x, grid.h / 2.0 + (above - grid.h / 2.0) * z.scale + z.y, drawn) }
+                }
+                v.rect("pane", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear()) }) })
+                v.on_input { move e =>
+                    let (cx, cy) = (e.x - grid.w / 2.0, e.y - grid.h / 2.0)
+                    match e.kind {
+                        .Wheel { dy, .. } => .Send(.Zoom { to: z.about(cx, cy, z.scale * std.f32.exp(0.0 - dy / 240.0)).within(grid.w, grid.h) })
+                        .Down { button: .Left, clicks } => if clicks == 2 { .Send(.Zoom { to: if z.scale > 1.01 { Zoom {} } else { z.about(cx, cy, std.num.clamp(1.0 / grid.scale, 2.0, CLOSEST)).within(grid.w, grid.h) } }) } else { .Send(.Zoom { to: Zoom { held: true, from_x: cx - z.x, from_y: cy - z.y, ..z } }) }
+                        .Move => if z.held && z.scale > 1.0 { .Send(.Zoom { to: Zoom { x: cx - z.from_x, y: cy - z.from_y, ..z }.within(grid.w, grid.h) }) } else { .Pass }
+                        .Up { .. } | .Cancel => {
+                            let beside_it = std.f32.abs(cx) > size.w / 2.0 || e.y < above || e.y > above + size.h
+                            if beside_it && z.scale <= 1.0 && !g.compare { .Send(.Close) } else { .Send(.Zoom { to: Zoom { held: false, ..z } }) }
+                        }
+                        _ => .Pass
+                    }
+                }
+                v.describe(0u8, if x.name.is_empty() { "Picture" } else { x.name.clone() })
+            }
+        }
+        if !x.name.is_empty() { v.col("label", ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, if z.scale > 1.0 { 0.0 } else { std.num.max(above, 0.0) }, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            v.text_box("name", x.name, .Fill, .Fixed(LABEL), v.style(ui.Style { font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center), color: .Some(white(1.0)), blocks_input: false }))
+        } }
+    }
+}
+
+priv fn gallery_strip(mut look: Look, mut v: ui.View<Msg>, g: Gallery, w: f32) {
+    let n = g.all.len().to_f32()
+    let wide = std.num.clamp((w - 24.0) / n - 2.0 * RING - 4.0, 12.0, THUMB_W)
+    v.row("strip", ui.Box { w: .Fill, h: .Fill, gap: 4.0, justify: .Center, align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        for i in 0..g.all.len() {
+            let on = g.on.contains(i)
+            v.row_ix(i, ui.Box { w: .Fixed(wide + 2.0 * RING), h: .Fixed(THUMB_H + 2.0 * RING), pad: ui.Insets.all(RING), style: v.style(ui.Style { border: .Some(if on { white(1.0) } else { clear() }), border_w: 2.0, radius: 10.0 }) }) { mut v =>
+                v.on_click(.Look { at: i })
+                v.stack("thumb", ui.Box { w: .Fixed(wide), h: .Fixed(THUMB_H), style: v.style(ui.Style { bg: .Some(white(0.1)), radius: 6.0, clip_children: true }) }) { mut v =>
+                    if look.shot(g.all[i].url) is .Some(x) {
+                        let scale = std.num.max(wide / x.w, THUMB_H / x.h)
+                        let size = ui.Size { w: x.w * scale, h: x.h * scale }
+                        hung(mut v, x.at(size.w), wide, THUMB_H, (wide - size.w) / 2.0, (THUMB_H - size.h) / 2.0, size)
+                    }
+                    if !on { v.rect("dim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(black(0.5)), hover_bg: .Some(black(0.2)), inherit_hover: true, blocks_input: false }) }) }
+                }
+            }
+            v.describe(if on { ui.CHECKED } else { 0u8 }, if g.all[i].name.is_empty() { "Picture ${i + 1}" } else { g.all[i].name.clone() })
+        }
+    }
+}
+
+fn Zoom.about(z: Zoom, x: f32, y: f32, scale: f32) -> Zoom {
+    let to = std.num.clamp(scale, 1.0, CLOSEST)
+    if to <= 1.001 { return Zoom {} }
+    let by = to / z.scale
+    Zoom { scale: to, x: x - (x - z.x) * by, y: y - (y - z.y) * by, ..z }
+}
+
+fn Zoom.within(z: Zoom, w: f32, h: f32) -> Zoom {
+    let (far, low) = (w * (z.scale - 1.0) / 2.0, h * (z.scale - 1.0) / 2.0)
+    Zoom { x: std.num.clamp(z.x, 0.0 - far, far), y: std.num.clamp(z.y, 0.0 - low, low), ..z }
+}
+
+test "zooming keeps the point under the pointer still" {
+    let z = Zoom {}.about(100.0, -40.0, 2.0)
+    assert z.x == -100.0 && z.y == 40.0
+    let back = z.about(100.0, -40.0, 1.0)
+    assert back.x == 0.0 && back.scale == 1.0
+    assert Zoom { scale: 2.0, x: 900.0 }.within(200.0, 100.0).x == 100.0
+}
+
+test "wide pictures go under each other in a narrow room and side by side in a wide one" {
+    let pair = [ui.Size { w: 1280.0, h: 800.0 }, ui.Size { w: 1280.0, h: 800.0 }]
+    assert arrange(pair, 390.0, 700.0, 0.0).columns == 1
+    assert arrange(pair, 1800.0, 700.0, 0.0).columns == 2
+}
+
+test "compared pictures share one scale, except one that would be tiny" {
+    let g = arrange([ui.Size { w: 1280.0, h: 800.0 }, ui.Size { w: 1280.0, h: 1000.0 }], 1400.0, 700.0, 0.0)
+    assert g.size(ui.Size { w: 1280.0, h: 800.0 }).w == g.size(ui.Size { w: 1280.0, h: 1000.0 }).w
+    let wide = arrange([ui.Size { w: 4000.0, h: 3000.0 }, ui.Size { w: 300.0, h: 200.0 }], 1212.0, 700.0, 0.0)
+    assert wide.size(ui.Size { w: 300.0, h: 200.0 }).w == 300.0
+}
+
+test "a table's pictures are named by column and compared by row" {
+    let all: Vec<Shown> = []
+    pictures_in(read_markdown("![Plan](p.png)\n\n| Before | After |\n|---|---|\n| ![](a.png) | ![](b.png) |\n| ![](c.png) | ![](d.png) |", ""), "", 0, mut all)
+    assert [x.name.clone() for x in all] == ["Plan", "Before", "After", "Before", "After"]
+    let g = Gallery { all: move all, on: [4] }
+    g.switch()
+    assert g.on == [3, 4]
+    g.pick(0)
+    assert g.on == [0, 3, 4]
+    g.pick(3)
+    g.pick(4)
+    g.pick(0)
+    assert g.on == [0]
+    g.switch()
+    g.turn(true)
+    assert g.on == [1] && !g.compare
+}

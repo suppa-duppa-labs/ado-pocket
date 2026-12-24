@@ -1,0 +1,124 @@
+namespace pocket
+
+pub extern service Mac {
+    fn start() -> i32 = "pocket_start"
+    fn send(id: u64, method: [u8], url: [u8], cookie: [u8], origin: [u8], kind: [u8], body: [u8]) = "pocket_send"
+    fn cancel(id: u64) = "pocket_cancel"
+    fn next(mut id: u64, mut kind: u32, mut status: i32, mut len: u64) -> i32 = "pocket_next"
+    fn take(mut out: [u8]) = "pocket_take"
+    fn stream(url: [u8], cookie: [u8]) = "pocket_stream"
+    fn listen(state: [u8], done: [u8]) -> i32 = "pocket_listen"
+    fn listen_stop() = "pocket_listen_stop"
+    fn random(mut out: [u8]) -> i32 = "pocket_random"
+    fn dark() -> i32 = "pocket_dark"
+    fn image(bytes: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "pocket_image"
+    fn pixels(mut out: [u8]) = "pocket_pixels"
+    fn drag_areas(left: f32, left_width: f32, right: f32, right_width: f32, height: f32) = "pocket_drag_areas"
+    fn file(name: [u8], mut out: [u8]) -> i32 = "pocket_file"
+    fn version(mut out: [u8]) -> i32 = "pocket_version"
+    fn update(url: [u8], version: [u8]) = "pocket_update"
+    fn measure(text: [u8], size: f32, face: u32) -> f32 = "pocket_measure"
+    fn relaunch() = "pocket_relaunch"
+    fn show() = "pocket_show"
+    fn stay() = "pocket_stay"
+}
+
+pub enum Arrival {
+    Answer { id: u64, status: i32, body: Vec<u8> }
+    Push { body: Vec<u8> }
+    Live { on: bool }
+    Code { code: str }
+    Look
+    Updated { ok: bool, why: str }
+}
+
+pub fn next_arrival() -> Option<Arrival> needs { Mac } {
+    let (id, kind, status, len): (u64, u32, i32, u64) = (0, 0, 0, 0)
+    if Mac.next(mut id, mut kind, mut status, mut len) == 0 { return .None }
+    let body: Vec<u8> = std.Vec.filled(len, 0u8)
+    Mac.take(mut body)
+    .Some(match kind {
+        1 => .Answer { id, status, body: move body }
+        2 => .Push { body: move body }
+        3 => .Live { on: status == 1 }
+        4 => .Code { code: std.text.from_utf8_lossy(body) }
+        6 => .Updated { ok: status == 1, why: std.text.from_utf8_lossy(body) }
+        _ => .Look
+    })
+}
+
+pub struct Pixels { pub rgba: Vec<u8>, pub w: u64, pub h: u64, pub density: f32 = 1.0 }
+
+pub fn halved(p: Pixels) -> Pixels {
+    let (w, h) = (std.num.max(p.w / 2, 1), std.num.max(p.h / 2, 1))
+    let out: Vec<u8> = std.Vec.filled(w * h * 4, 0u8)
+    let (right, down): (u64, u64) = (if p.w > 1 { 4 } else { 0 }, if p.h > 1 { p.w * 4 } else { 0 })
+    for y in 0..h {
+        for x in 0..w {
+            let from = (y * 2 * p.w + x * 2) * 4
+            let to = (y * w + x) * 4
+            for k in 0..4 { out[to + k] = ((p.rgba[from + k].to_u32() + p.rgba[from + right + k].to_u32() + p.rgba[from + down + k].to_u32() + p.rgba[from + down + right + k].to_u32() + 2u32) / 4u32).to_u8() }
+        }
+    }
+    Pixels { rgba: move out, w, h, density: p.density }
+}
+
+test "halving a picture averages its pixels" {
+    let p = Pixels { rgba: [0u8, 0u8, 0u8, 255u8, 200u8, 0u8, 0u8, 255u8, 0u8, 0u8, 40u8, 255u8, 200u8, 0u8, 0u8, 255u8], w: 2, h: 2 }
+    let half = halved(p)
+    assert half.w == 1 && half.h == 1
+    assert half.rgba[0] == 100u8 && half.rgba[2] == 10u8 && half.rgba[3] == 255u8
+}
+
+pub fn decode_image(bytes: [u8], most: u32) -> Option<Pixels> needs { Mac } {
+    let (w, h): (u32, u32) = (0, 0)
+    let density = Mac.image(bytes, most, mut w, mut h)
+    if density == 0 { return .None }
+    let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+    Mac.pixels(mut rgba)
+    .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64(), density: density.to_f32() })
+}
+
+pub fn app_version() -> str needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(64, 0u8)
+    let n = Mac.version(mut out)
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
+}
+
+pub fn app_file(name: str) -> str needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(2048, 0u8)
+    let n = Mac.file(name, mut out)
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
+}
+
+/// The proof of a sign-in: `verifier` stays here, its hash goes through the browser.
+pub struct Proof { pub verifier: str, pub challenge: str, pub state: str }
+
+pub fn new_proof() -> Option<Proof> needs { Mac } {
+    let (secret, state): (Vec<u8>, Vec<u8>) = (std.Vec.filled(32, 0u8), std.Vec.filled(16, 0u8))
+    if Mac.random(mut secret) == 0 || Mac.random(mut state) == 0 { return .None }
+    let verifier = web64(secret)
+    let digest = std.crypto.sha256(std.bytes.of_str(verifier))
+    .Some(Proof { verifier: verifier.clone(), challenge: web64(digest), state: web64(state) })
+}
+
+pub fn web64(bytes: [u8]) -> str {
+    let out = ""
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    let i: u64 = 0
+    while i < bytes.len() {
+        let n = bytes[i].to_u64() << 16
+        if i + 1 < bytes.len() { n |= bytes[i + 1].to_u64() << 8 }
+        if i + 2 < bytes.len() { n |= bytes[i + 2].to_u64() }
+        let digits = if i + 2 < bytes.len() { 4 } else { bytes.len() - i + 1 }
+        for d in 0..digits { let at = (n >> (18 - 6 * d)) & 63; out.push(table[at..at + 1]) }
+        i += 3
+    }
+    out
+}
+
+test "base64url matches known values" {
+    assert web64(b"") == "" && web64(b"f") == "Zg" && web64(b"fo") == "Zm8" && web64(b"foo") == "Zm9v"
+    assert web64(b"\xfb\xff\xfe") == "-__-"
+    assert web64(std.crypto.sha256(std.bytes.of_str("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}

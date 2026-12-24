@@ -1,0 +1,317 @@
+namespace pocket
+
+priv const FORM: f32 = 480.0
+priv const SMALL_FORM: f32 = 400.0
+priv const LARGE_FORM: f32 = 620.0
+priv const EDGE: f32 = 18.0
+
+pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
+    if s.sheets.is_empty() { return }
+    let i = s.sheets.len() - 1
+    let sheet = s.sheets[i].clone()
+    if sheet is .Picture { .. } { v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_gallery(mut look, mut v, s) }; return }
+    let q = look.p
+    let (title, wide) = s.heading(sheet)
+    let foot = !(sheet is .Settings | .People { .. })
+    v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let dim = ui.Color.srgb(0u8, 0u8, 0u8, 0.5)
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(dim), hover_bg: .Some(dim), pressed_bg: .Some(dim) }) })
+        v.on_click(.Close)
+        v.describe(0u8, "Close")
+        let most = v.height() - 60.0
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            v.col("sheet", ui.Box { w: .Fixed(wide), h: .Hug, max_h: most, style: v.style(ui.Style { bg: .Some(q.bg), border: .Some(q.field_line), border_w: 1.0, radius: 12.0, clip_children: true, shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.45 }) }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, pad: inset(EDGE, 0.0, 10.0, 0.0) }) { mut v =>
+                    fit(mut v, "title", title, semibold(14.0), q.text)
+                    icon_button(look, mut v, "close", "x", "Close", .Close)
+                }
+                rule(look, mut v, "head-line")
+                v.scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: most - (if foot { 99.0 } else { 46.0 }) }) { mut v => v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets.all(EDGE) }) { mut v => sheet_body(mut look, mut v, s, sheet, wide - 2.0 - 2.0 * EDGE) } }
+                if foot {
+                    rule(look, mut v, "foot-line")
+                    v.row("foot", ui.Box { w: .Fill, h: .Fixed(52.0), gap: 8.0, align: .Center, justify: .End, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v => sheet_foot(look, mut v, s, sheet) }
+                }
+            }
+        }
+    }
+}
+
+priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
+    match sheet {
+        .Settings => ("Settings", FORM)
+        .Merge { .. } => ("Merge into ${match s.open_pr() { .Some(d) => d.target.clone(), .None => "" }}", FORM)
+        .EditPr { .. } => ("Edit pull request", LARGE_FORM)
+        .NewPr { .. } => ("New pull request", LARGE_FORM)
+        .People { .. } => ("Add reviewer", SMALL_FORM)
+        .LinkItem { .. } => ("Link work item", SMALL_FORM)
+        .AddTag { .. } => ("Add tag", SMALL_FORM)
+        .NewRun { .. } => ("Run pipeline", FORM)
+        .Rerun { name, .. } => ("Rerun $name?", SMALL_FORM)
+        .CancelRun { .. } => ("Cancel this run?", SMALL_FORM)
+        .Approve { name, yes, .. } => (if yes { "Approve $name?" } else { "Reject $name?" }, SMALL_FORM)
+        .Delete { what, .. } => (what.clone(), SMALL_FORM)
+        .Picture { .. } => ("", FORM)
+    }
+}
+
+priv fn State.open_pr(s: State) -> Option<PrDetail> { match s.pr { .Some(p) => p.detail.value.clone(), .None => .None } }
+priv fn State.open_run(s: State) -> Option<RunDetail> { match s.run { .Some(r) => r.detail.value.clone(), .None => .None } }
+
+priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, room: f32) needs { Mac } {
+    match sheet {
+        .Settings => settings(look, mut v, s, room)
+        .Merge { strategy, delete_source, transition, .. } => merge_form(mut look, mut v, s, strategy, delete_source, transition, room)
+        .EditPr { .. } => {
+            let .Some(d) = s.open_pr() else { return }
+            field(mut look, mut v, s, "edit-title", "Title")
+            long_field(mut look, mut v, s, "description", "Description", room, 12)
+            if d.status is .active { branch_field(mut look, mut v, s, "edit-target", "Target branch", s.branches.lookup_str(d.repo.id) ?? []) }
+        }
+        .NewPr { repo, draft } => new_pr_form(mut look, mut v, s, repo, draft, room)
+        .People { of } => people_form(mut look, mut v, s, of)
+        .LinkItem { .. } => field(mut look, mut v, s, "item", "Number")
+        .AddTag { .. } => field(mut look, mut v, s, "tag", "Tag")
+        .NewRun { pipeline, values, .. } => run_form(mut look, mut v, s, pipeline, values)
+        .Rerun { .. } | .CancelRun { .. } => what_run(look, mut v, s)
+        .Approve { .. } => { what_run(look, mut v, s); long_field(mut look, mut v, s, "approve", "Comment", room, 3) }
+        .Delete { .. } => wrap(mut v, "sure", "This can't be undone.", regular(BODY), look.p.muted)
+        .Picture { .. } => {}
+    }
+}
+
+priv fn sheet_foot(look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet) {
+    let off = !s.busy.is_empty()
+    match sheet {
+        .Merge { .. } => {
+            let .Some(d) = s.open_pr() else { return }
+            let bypass = !unmet(d).is_empty()
+            if bypass { button(look, mut v, "later", if d.autoComplete { "Cancel auto-complete" } else { "Merge when ready" }, .Plain, .MergeLater, .Hug, off) }
+            if !bypass || d.canBypass { button(look, mut v, "merge", if bypass { "Bypass and merge" } else { "Merge" }, if bypass { .Danger } else { .Primary }, .Merge { bypass }, .Hug, off || d.conflicts) }
+        }
+        .Rerun { run, stage, name, partly } => {
+            button(look, mut v, "all", "All jobs", if partly { .Plain } else { .Primary }, rerun(run, stage, name, true), .Hug, off)
+            if partly { button(look, mut v, "failed", "Failed jobs", .Primary, rerun(run, stage, name, false), .Hug, off) }
+        }
+        _ => {
+            let (act, kind): (str, Kind) = match sheet {
+                .EditPr { .. } => ("Save", .Primary)
+                .NewPr { .. } => ("Create", .Primary)
+                .LinkItem { .. } => ("Link work item", .Primary)
+                .AddTag { .. } => ("Add tag", .Primary)
+                .NewRun { .. } => (match s.run_ref() { .Some(x) => "Run on ${shorten(x.1.name, 40)}", .None => "Run" }, .Primary)
+                .CancelRun { .. } => ("Cancel run", .Danger)
+                .Approve { yes, .. } => if yes { ("Approve", .Primary) } else { ("Reject", .Danger) }
+                .Delete { .. } => ("Delete", .Danger)
+                _ => ("Done", .Primary)
+            }
+            button(look, mut v, "go", act, kind, .Submit, .Hug, off || !s.ready())
+        }
+    }
+}
+
+priv fn rerun(run: u64, stage: str, name: str, all: bool) -> Msg { .Call { call: Call { method: "POST", path: "/api/runs/$run/stages/${encode(stage)}/retry", body: "{\"allJobs\":$all}", then: .CloseSheet, toast: "Rerunning $name" } } }
+
+priv fn boxed(look: Look, mut v: ui.View<Msg>) -> ui.Box { ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 2.0), style: v.style(ui.Style { border: .Some(look.p.field_line), border_w: 1.0, radius: 8.0 }) } }
+priv fn titled() -> ui.Box { ui.Box { w: .Fill, h: .Hug, gap: 6.0 } }
+
+priv fn branch_field(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, title: str, from: [str], shown: u64 = 5) {
+    v.col("branch-$name", titled()) { mut v =>
+        label(look, mut v, "label", title)
+        input(mut look, mut v, s, name, "")
+        let typed = s.text(name)
+        for b in from { if b == typed { return } }
+        let found: Vec<str> = []
+        for b in from { if found.len() == shown { break }; if holds(b, typed) { found.push(b.clone()) } }
+        if found.is_empty() { return }
+        v.col("found", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 8.0 }) }) { mut v =>
+            for i in 0..found.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(option_style(look)) }) { mut v =>
+                    v.on_click(.Type { name: name.clone(), text: found[i].clone() })
+                    fit(mut v, "name", found[i], regular(BODY), look.p.text)
+                }
+            }
+        }
+    }
+}
+
+priv fn option_style(look: Look) -> ui.Style { ui.Style { bg: .Some(clear()), hover_bg: .Some(look.p.hover), pressed_bg: .Some(look.p.press), radius: 6.0 } }
+
+priv fn long_field(mut look: Look, mut v: ui.View<Msg>, s: State, area: str, title: str, wide: f32, least: u64) needs { Mac } {
+    let a = s.areas.lookup_str(area) ?? TextArea {}
+    v.col("long-$area", titled()) { mut v =>
+        label(look, mut v, "label", title)
+        v.col("box", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(1.0), style: v.style(ui.Style { bg: .Some(look.p.bg), border: .Some(if a.focused { look.p.accent } else { look.p.field_line }), border_w: 1.0, radius: 6.0 }) }) { mut v => let _ = draw_area(mut look, mut v, "text", area, "", a, wide - 2.0, least) }
+    }
+}
+
+priv fn field(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, title: str) {
+    v.col("field-$name", titled()) { mut v =>
+        label(look, mut v, "label", title)
+        input(mut look, mut v, s, name, "")
+    }
+}
+
+priv fn what_run(look: Look, mut v: ui.View<Msg>, s: State) {
+    let .Some(d) = s.open_run() else { return }
+    let ref = match d.ref { .Some(x) => x.name.clone(), .None => d.sha[0..std.num.min(d.sha.len(), 8)].clone() }
+    v.col("what", boxed(look, mut v)) { mut v =>
+        v.row("pipeline", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v => fit(mut v, "name", d.pipeline.name, regular(BODY), look.p.text); say(mut v, "ref", shorten(ref, 28), mono(CODE), look.p.muted) }
+        if d.title != ref { rule(look, mut v, "line"); v.row("title", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center }) { mut v => fit(mut v, "text", d.title, regular(BODY), look.p.text) } }
+    }
+}
+
+priv fn new_pr_form(mut look: Look, mut v: ui.View<Msg>, s: State, repo: str, draft: bool, room: f32) needs { Mac } {
+    let branches = s.branches.lookup_str(repo) ?? []
+    let name = ""
+    for r in s.repos { if r.id == repo { name = r.short.clone() } }
+    v.col("repo", titled()) { mut v => label(look, mut v, "label", "Repository"); select(look, mut v, "pick", "Repository", name, .FormRepo) }
+    v.row("branches", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => branch_field(mut look, mut v, s, "new-source", "From", branches); branch_field(mut look, mut v, s, "new-target", "Into", branches) }
+    field(mut look, mut v, s, "new-title", "Title")
+    long_field(mut look, mut v, s, "description", "Description", room, 7)
+    v.col("rest", boxed(look, mut v)) { mut v =>
+        for x in s.invited {
+            v.row("who-${x.id}", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 9.0, align: .Center }) { mut v =>
+                avatar(mut look, mut v, "face", x, 20.0)
+                fit(mut v, "name", x.name, regular(BODY), look.p.text)
+                icon_button(look, mut v, "drop", "x", "Remove ${x.name}", .DropReviewer { id: x.id.clone() }, 24.0)
+            }
+            rule(look, mut v, "line-${x.id}")
+        }
+        v.row("add", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center }) { mut v => v.on_click(.Open { sheet: .People { of: .NewPr } }); say(mut v, "text", "Add reviewer", regular(BODY), look.p.link) }
+        v.describe(0u8, "Add reviewer")
+        rule(look, mut v, "draft-line")
+        switch_row(look, mut v, "draft", "Draft", draft, .Swap { sheet: .NewPr { repo: repo.clone(), draft: !draft } })
+    }
+}
+
+priv fn people_form(mut look: Look, mut v: ui.View<Msg>, s: State, of: PeopleFor) needs { Mac } {
+    let found = s.offered(of)
+    field(mut look, mut v, s, "people", "Name")
+    if found.is_empty() { return }
+    v.col("found", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..found.len() {
+        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(option_style(look)) }) { mut v =>
+            v.on_click(.AddReviewer { person: found[i].clone() })
+            avatar(mut look, mut v, "face", found[i], 22.0)
+            fit(mut v, "name", found[i].name, regular(BODY), look.p.text)
+        }
+    } }
+}
+
+priv fn merge_form(mut look: Look, mut v: ui.View<Msg>, s: State, strategy: Strategy, delete_source: bool, transition: bool, room: f32) needs { Mac } {
+    let .Some(d) = s.open_pr() else { return }
+    let blocked = unmet(d)
+    let p = look.p
+    if d.conflicts {
+        notice(look, mut v, "conflicts", { mut v =>
+            wrap(mut v, "what", "Conflicts with ${d.target}", semibold(BODY), p.text)
+            for i in 0..d.conflictFiles.len() { v.text_box("file$i", d.conflictFiles[i], .Fill, .Hug, v.style(ui.Style { font: mono(11.5), color: .Some(p.muted) })) }
+        })
+    }
+    if !blocked.is_empty() { v.col("blocked", boxed(look, mut v)) { mut v => for i in 0..blocked.len() {
+        if i > 0 { rule(look, mut v, "line$i") }
+        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(36.0), gap: 9.0, align: .Center }) { mut v => check_icon(mut v, "icon", blocked[i].state, look.inks()); fit(mut v, "name", blocked[i].name, regular(BODY), p.text) }
+    } } }
+    v.col("options", boxed(look, mut v)) { mut v =>
+        v.row("method", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 12.0, align: .Center }) { mut v => fit(mut v, "label", "Method", regular(BODY), p.text); select(look, mut v, "pick", "Method", strategy_label(strategy), .Strategy, .Hug) }
+        rule(look, mut v, "line-a")
+        switch_row(look, mut v, "delete", "Delete ${d.source}", delete_source, .Swap { sheet: .Merge { pr: d.id, strategy, delete_source: !delete_source, transition } })
+        if !d.workItems.is_empty() {
+            rule(look, mut v, "line-b")
+            switch_row(look, mut v, "items", "Complete linked work items", transition, .Swap { sheet: .Merge { pr: d.id, strategy, delete_source, transition: !transition } })
+        }
+    }
+    long_field(mut look, mut v, s, "merge-message", "Commit message", room, 4)
+    if !blocked.is_empty() && d.canBypass { field(mut look, mut v, s, "merge-why", "Reason for bypassing") }
+}
+
+priv fn run_form(mut look: Look, mut v: ui.View<Msg>, s: State, pipeline: u64, values: Map<str, str>) needs { Mac } {
+    let (name, repo) = ("", "")
+    for x in s.pipelines { if x.id == pipeline { name = x.name.clone(); repo = x.repoId.clone() } }
+    let refs = s.branches.lookup_str(repo) ?? []
+    for t in s.tags.lookup_str(repo) ?? [] { refs.push(t.clone()) }
+    v.col("pipeline", titled()) { mut v => label(look, mut v, "label", "Pipeline"); select(look, mut v, "pick", "Pipeline", name, .Pipelines) }
+    branch_field(mut look, mut v, s, "run-ref", "Branch or tag", refs, 6)
+    let .Some(on) = s.run_ref() else { return }
+    let fields = s.parameters.lookup_str("${on.0.id}:${on.1.tag}:${on.1.name}") ?? unloaded<Vec<Parameter>>()
+    match fields.value {
+        .Some(all) => for q in all { parameter(look, mut v, s, q, values) }
+        .None => if fields.why.is_empty() { bones(look, mut v, "bones", 3) } else { failure(look, mut v, "why", fields.why) }
+    }
+}
+
+priv fn parameter(look: Look, mut v: ui.View<Msg>, s: State, q: Parameter, values: Map<str, str>) {
+    let key = "run:${q.name}"
+    let now = entered(q, values, s.texts.lookup_str(key))
+    if q.kind is .boolean {
+        v.col("switch-${q.name}", boxed(look, mut v)) { mut v => switch_row(look, mut v, "on", q.label, now == "true", .Type { name: key.clone(), text: if now == "true" { "false" } else { "true" } }) }
+        return
+    }
+    v.col("text-${q.name}", titled()) { mut v =>
+        label(look, mut v, "label", q.label)
+        if q.kind is .choice { select(look, mut v, "pick", q.label, now, .Pick { name: key.clone(), now: now.clone(), from: q.choices.clone() }) } else { v.field("value", "", now, ui.FieldSpec { h: .Fixed(28.0), style: v.style(field_style(look)) }) { move text => .Type { name: key.clone(), text: move text } } }
+    }
+}
+
+priv fn settings(look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
+    let p = look.p
+    let was = s.prefs.clone()
+    let all = themes()
+    v.col("alerts", boxed(look, mut v)) { mut v => switch_row(look, mut v, "notify", "Notifications", was.notify, .Change { prefs: Prefs { notify: !was.notify, ..was.clone() } }) }
+    v.col("look", boxed(look, mut v)) { mut v =>
+        v.row("appearance", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
+            fit(mut v, "label", "Appearance", regular(BODY), p.text)
+            v.row("choice", ui.Box { w: .Fixed(230.0), h: .Hug }) { mut v =>
+                let at: u64 = match was.appearance { .system => 0, .light => 1, .dark => 2 }
+                segments(look, mut v, "pick", ["System", "Light", "Dark"], at, { i => .Change { prefs: Prefs { appearance: match i { 0 => .system, 1 => .light, _ => .dark }, ..was.clone() } } })
+            }
+        }
+        rule(look, mut v, "line")
+        let wide = (room - 24.0 - 24.0) / 3.0
+        v.col("themes", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+            for r in 0..(all.len() + 2) / 3 { v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => for i in r * 3..std.num.min(r * 3 + 3, all.len()) { theme_card(look, mut v, s, all[i], wide) } } }
+        }
+    }
+    v.col("diffs", boxed(look, mut v)) { mut v =>
+        switch_row(look, mut v, "wrap", "Wrap lines", was.wrap, .Change { prefs: Prefs { wrap: !was.wrap, ..was.clone() } })
+        rule(look, mut v, "line-a")
+        switch_row(look, mut v, "space", "Hide whitespace", was.ignoreSpace, .Change { prefs: Prefs { ignoreSpace: !was.ignoreSpace, ..was.clone() } })
+        rule(look, mut v, "line-b")
+        switch_row(look, mut v, "split", "Side by side", was.split, .Change { prefs: Prefs { split: !was.split, ..was.clone() } })
+    }
+    v.col("app", boxed(look, mut v)) { mut v =>
+        v.row("version", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
+            fit(mut v, "label", "Version ${s.version}", regular(BODY), p.text)
+            button(look, mut v, "look", "Check for updates", .Plain, .CheckUpdate, .Hug, s.curious)
+        }
+        if s.phase is .In {
+            rule(look, mut v, "line-a")
+            v.row("server", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
+                fit(mut v, "label", s.prefs.server.replace("https://", ""), regular(BODY), p.text)
+                button(look, mut v, "out", "Sign out", .Plain, .Call { call: Call { method: "POST", path: "/api/sign-out", then: .SignedOut } })
+            }
+        }
+    }
+}
+
+priv fn theme_card(look: Look, mut v: ui.View<Msg>, s: State, t: Theme, wide: f32) {
+    let c = palette_of(t.id, s.dark())
+    let on = s.prefs.theme == t.id
+    v.col("theme-${t.id}", ui.Box { w: .Fixed(wide), h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        v.on_click(.Change { prefs: Prefs { theme: t.id.clone(), ..s.prefs.clone() } })
+        v.row("ring", ui.Box { w: .Fixed(wide), h: .Fixed(60.0), pad: ui.Insets.all(3.0), style: v.style(ui.Style { border: .Some(if on { look.p.accent } else { clear() }), border_w: 2.0, radius: 11.0 }) }) { mut v =>
+            v.row("sample", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { border: .Some(look.p.field_line), border_w: 1.0, radius: 7.0, clip_children: true }) }) { mut v =>
+                let side = std.f32.floor(wide * 0.32)
+                bars(mut v, "side", side, c.alt, [(c.accent, 1.0), (c.faint, 0.7)])
+                bars(mut v, "main", wide - 8.0 - side, c.bg, [(c.t_k, 0.45), (c.add_word, 1.0), (c.del_word, 0.75)])
+            }
+        }
+        say(mut v, "name", t.name, if on { semibold(12.0) } else { regular(12.0) }, if on { look.p.text } else { look.p.muted })
+    }
+    v.describe(if on { ui.CHECKED } else { 0u8 }, t.name)
+}
+
+priv fn bars(mut v: ui.View<Msg>, key: str, wide: f32, under: ui.Color, lines: [(ui.Color, f32)]) {
+    v.col(key, ui.Box { w: .Fixed(wide), h: .Fill, gap: 5.0, justify: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(under) }) }) { mut v =>
+        for i in 0..lines.len() { v.rect("bar$i", ui.Box { w: .Fixed((wide - 14.0) * lines[i].1), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(lines[i].0), radius: 2.0 }) }) }
+    }
+}

@@ -1,0 +1,268 @@
+// Adapted from Blood Type (MIT); see ../../NOTICE.
+/// A field of several lines. Long lines wrap to its width (`area_rows.blood`), and the caret, the
+/// arrow keys and the pointer go by the rows drawn. The row with the caret is a native field, so
+/// typing, input methods and the caret itself are the system's; the text, the selection and undo are
+/// kept here, for all the rows together.
+namespace pocket
+
+pub struct TextArea {
+    pub text: str = ""
+    pub selection: ui.FieldSelection = ui.FieldSelection {}
+    /// Where a long line wraps, one place in the text is both the end of a row and the start of the
+    /// next. Whether the caret shows at the end of the upper one.
+    pub tail: bool = false
+    pub goal: Option<f32> = .None
+    pub held: bool = false
+    pub focused: bool = false
+    /// Counts every change, so an edit made on rows since redrawn is dropped.
+    priv rev: u64 = 0
+    priv undo: Vec<Version> = []
+    priv redo: Vec<Version> = []
+    priv streak: Streak = .Apart
+}
+
+priv struct Version { text: str, selection: ui.FieldSelection }
+
+@derive(Copy, Eq)
+priv enum Streak { Apart, Typing, Deleting }
+
+priv const MOST_UNDO: u64 = 100
+
+pub enum AreaEdit {
+    Field { from: u64, shown: ui.FieldSelection, change: ui.FieldChange }
+    Place { at: AreaPlace }
+    LetGo
+    Focus { on: bool }
+    Delete { from: u64, to: u64 }
+    Break
+    Copy
+    Cut
+    /// ⌘V: the native field would make one line of what the clipboard holds.
+    Paste
+    Pasted { text: str }
+    Undo
+    Redo
+}
+
+@derive(Copy)
+pub struct AreaPlace {
+    pub anchor: u64
+    pub caret: u64
+    pub tail: bool = false
+    pub goal: Option<f32> = .None
+    pub held: bool = false
+}
+
+pub struct AreaDone { pub changed: bool = false, pub copied: Option<str> = .None, pub pastes: bool = false }
+
+pub fn TextArea.of(text: str) -> TextArea {
+    let whole = text.replace("\r\n", "\n")
+    let end = whole.len()
+    TextArea { text: whole, selection: ui.FieldSelection { anchor: end, caret: end } }
+}
+
+fn TextArea.selected(a: TextArea) -> str { a.text[a.selection.start()..a.selection.end()].clone() }
+
+pub fn TextArea.apply(mut a: TextArea, edit: AreaEdit) -> AreaDone {
+    a.rev += 1
+    match edit {
+        .Field { from, shown, change } => return a.typed(from, shown, change)
+        .Place(at) => {
+            a.selection = ui.FieldSelection { anchor: a.snapped(at.anchor), caret: a.snapped(at.caret) }
+            a.tail = at.tail
+            a.goal = at.goal
+            a.held = at.held
+            a.streak = .Apart
+        }
+        .LetGo => a.held = false
+        .Focus(on) => { a.focused = on; a.streak = .Apart }
+        .Delete { from, to } => return a.replace(from, to, "", .Deleting)
+        .Break => return a.replace(a.selection.start(), a.selection.end(), "\n", .Apart)
+        .Copy => if !a.selection.empty() { return AreaDone { copied: .Some(a.selected()) } }
+        .Cut => if !a.selection.empty() {
+            let copied = a.selected()
+            let done = a.replace(a.selection.start(), a.selection.end(), "", .Apart)
+            done.copied = .Some(copied)
+            return done
+        }
+        .Paste => return AreaDone { pastes: true }
+        .Pasted(text) => return a.replace(a.selection.start(), a.selection.end(), text.replace("\r\n", "\n").replace("\r", "\n"), .Apart)
+        .Undo => return a.travel(true)
+        .Redo => return a.travel(false)
+    }
+    AreaDone {}
+}
+
+priv fn TextArea.snapped(a: TextArea, at: u64) -> u64 { ui.doc.boundary(a.text, std.num.min(at, a.text.len()), .Before) }
+
+/// What the native field did to its row, done to the whole. It knows of the selection only what lies
+/// in its row, so unless it means another range (an accent chosen for the letter just typed), what is
+/// selected here is what goes.
+priv fn TextArea.typed(mut a: TextArea, row: u64, shown: ui.FieldSelection, change: ui.FieldChange) -> AreaDone {
+    let same = change.selection.anchor == shown.anchor && change.selection.caret == shown.caret
+    let (from, to) = if same { (a.selection.start(), a.selection.end()) } else { (a.snapped(row + change.selection.start()), a.snapped(row + change.selection.end())) }
+    match change.operation {
+        .Select => {
+            if !same { a.selection = ui.FieldSelection { anchor: a.snapped(row + change.selection.anchor), caret: a.snapped(row + change.selection.caret) }; a.goal = .None }
+            AreaDone {}
+        }
+        .Type | .Commit => a.replace(from, to, change.text, .Typing)
+        .Paste => a.replace(from, to, change.text.replace("\r\n", "\n").replace("\r", "\n"), .Apart)
+        .Backspace => a.replace(if from == to { a.stepped(from, false) } else { from }, to, "", .Deleting)
+        .ForwardDelete => a.replace(from, if from == to { a.stepped(to, true) } else { to }, "", .Deleting)
+        .Cut => a.replace(from, to, "", .Apart)
+        .Undo => a.travel(true)
+        .Redo => a.travel(false)
+    }
+}
+
+fn TextArea.stepped(a: TextArea, at: u64, right: bool, unit: ui.CaretUnit = .Grapheme) -> u64 {
+    ui.edit_step(std.bytes.of_str(a.text), 0, a.text.len(), at, right, unit)
+}
+
+priv fn TextArea.replace(mut a: TextArea, from: u64, to: u64, with: str, streak: Streak) -> AreaDone {
+    let (lo, hi) = (a.snapped(from), a.snapped(to))
+    if hi < lo || (hi == lo && with.is_empty()) { return AreaDone {} }
+    if streak is .Apart || a.streak != streak || hi - lo > 8 { a.remember() }
+    a.redo = []
+    a.streak = streak
+    a.text = "${a.text[0..lo]}${with}${a.text[hi..a.text.len()]}"
+    a.selection = ui.FieldSelection { anchor: lo + with.len(), caret: lo + with.len() }
+    a.tail = false
+    a.goal = .None
+    AreaDone { changed: true }
+}
+
+priv fn TextArea.remember(mut a: TextArea) {
+    if a.undo.len() >= MOST_UNDO { let _ = a.undo.try_remove(0) }
+    a.undo.push(Version { text: a.text.clone(), selection: a.selection })
+}
+
+priv fn TextArea.travel(mut a: TextArea, back: bool) -> AreaDone {
+    let to = try { if back { a.undo.pop()? } else { a.redo.pop()? } } catch { std.NotFound { .. } => return AreaDone {} }
+    let now = Version { text: a.text.clone(), selection: a.selection }
+    if back { a.redo.push(move now) } else { a.undo.push(move now) }
+    a.selection = to.selection
+    a.text = to.text.clone()
+    a.streak = .Apart
+    a.tail = false
+    a.goal = .None
+    AreaDone { changed: true }
+}
+
+pub const AREA_LINE: f32 = 18.0
+priv const AREA_PAD_X: f32 = 10.0
+priv const AREA_PAD_Y: f32 = 8.0
+
+pub fn area_caret(area: ui.Id) -> ui.Id { area.child("caret-place").child("caret") }
+
+pub fn area_height(rows: u64, least: u64) -> f32 { std.num.max(rows, least).to_f32() * AREA_LINE + 2.0 * AREA_PAD_Y }
+
+pub fn area_tall(mut look: Look, a: TextArea, wide: f32, least: u64) -> f32 needs { Mac } {
+    let font = look.body()
+    area_height(area_rows(a.text, wide - 2.0 * AREA_PAD_X, { text => look.widths.of(text, font) }).all.len(), least)
+}
+
+pub fn draw_area(mut look: Look, mut v: ui.View<Msg>, key: str, name: str, hint: str, a: TextArea, wide: f32, least: u64) -> f32 needs { Mac } {
+    let font = look.body()
+    let rows = area_rows(a.text, wide - 2.0 * AREA_PAD_X, { text => look.widths.of(text, font) })
+    let at = rows.row_of(a.selection.caret, a.tail)
+    let (from, to) = (rows.all[at].from, rows.all[at].to)
+    let shown = ui.FieldSelection { anchor: std.num.clamp(a.selection.anchor, from, to) - from, caret: a.selection.caret - from }
+    let plain = ui.Style {
+        font
+        color: .Some(look.p.text)
+        caret_ink: .Some(look.p.text)
+        pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, specified: true }
+        bg: .Some(ui.Color.clear())
+        blocks_input: false
+    }
+    let tall = area_height(rows.all.len(), least)
+    look.spots.insert(name.clone(), area_caret(v.scope_id().child(key)))
+    let marked = a.focused && !a.selection.empty()
+    let mark = look.p.accent.with_alpha(0.35)
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(tall) }) { mut v =>
+        v.col("rows", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(AREA_PAD_X, AREA_PAD_Y) }) { mut v =>
+            for i in 0..rows.all.len() {
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed(AREA_LINE) }) { mut v =>
+                    if i == at { return }
+                    let row = rows.all[i]
+                    let (lo, hi) = (std.num.max(row.from, a.selection.start()), std.num.min(row.to, a.selection.end()))
+                    if marked && lo <= hi && a.selection.start() <= row.to && a.selection.end() > row.from {
+                        let x = row.x_of(lo)
+                        let past = if a.selection.end() > row.to && !row.wraps { 5.0 } else { 0.0 }
+                        v.row("mark-place", ui.Box { w: .Fill, h: .Fixed(AREA_LINE), pad: inset(x, 0.0, 0.0, 0.0) }) { mut v => v.rect("mark", ui.Box { w: .Fixed(row.x_of(hi) - x + past), h: .Fixed(AREA_LINE), style: v.style(ui.Style { bg: .Some(mark), blocks_input: false }) }) }
+                    }
+                    v.text_box("text", a.text[row.from..row.to], .Fill, .Fixed(AREA_LINE), v.style(plain))
+                }
+            }
+        }
+        v.col("caret-place", ui.Box { w: .Fill, h: .Hug, pad: inset(AREA_PAD_X, AREA_PAD_Y + at.to_f32() * AREA_LINE, 2.0, 0.0) }) { mut v =>
+            let field = ui.TextField { value: a.text[from..to].clone(), rev: a.rev, selection: shown }
+            v.text_field("caret", if a.text.is_empty() { hint } else { "" }, field, ui.FieldSpec { h: .Fixed(AREA_LINE), style: v.style(if a.text.is_empty() { ui.Style { color: .Some(look.p.faint), ..plain } } else { plain }) }) { move change => .Area { name: name.clone(), edit: .Field { from, shown, change } } }
+            v.on_input { move e => match e.kind {
+                .Key { key, .. } => match area_key(a, rows, key, e.mods) { .Some(edit) => .Send(.Area { name: name.clone(), edit }), .None => .Pass }
+                .Focus => .Send(.Area { name: name.clone(), edit: .Focus(true) })
+                .Blur => .Send(.Area { name: name.clone(), edit: .Focus(false) })
+                _ => .Pass
+            } }
+        }
+        // Over everything, so the pointer goes by the rows. A press takes the keyboard from the field;
+        // whoever does the edit gives it back.
+        v.rect("pane", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, clicks } => {
+                let hit = rows.hit(e.x - AREA_PAD_X, e.y - AREA_PAD_Y)
+                let place = match clicks {
+                    1 => AreaPlace { anchor: if e.mods.shift { a.selection.anchor } else { hit.0 }, caret: hit.0, tail: hit.1, held: true }
+                    2 => { let (lo, hi) = ui.edit_run(std.bytes.of_str(a.text), 0, a.text.len(), rows.under(e.x - AREA_PAD_X, e.y - AREA_PAD_Y)); AreaPlace { anchor: lo, caret: hi, tail: true } }
+                    _ => { let (lo, hi) = hard_line(a.text, hit.0); AreaPlace { anchor: lo, caret: hi, tail: true } }
+                }
+                .Send(.Area { name: name.clone(), edit: .Place(place) })
+            }
+            .Move => if a.held {
+                let hit = rows.hit(e.x - AREA_PAD_X, e.y - AREA_PAD_Y)
+                if hit.0 == a.selection.caret && hit.1 == a.tail { .Take } else { .Send(.Area { name: name.clone(), edit: .Place(AreaPlace { anchor: a.selection.anchor, caret: hit.0, tail: hit.1, held: true }) }) }
+            } else { .Pass }
+            .Up { .. } | .Cancel => if a.held { .Send(.Area { name: name.clone(), edit: .LetGo }) } else { .Pass }
+            _ => .Pass
+        } }
+    }
+    tall
+}
+
+fn area_key(a: TextArea, rows: AreaRows, key: ui.KeyIn, mods: ui.Mods) -> Option<AreaEdit> {
+    let caret = a.selection.caret
+    let at = rows.row_of(caret, a.tail)
+    if key is .Enter { return if mods.cmd || mods.ctrl || mods.opt { .None } else { .Some(.Break) } }
+    if key is .Up | .Down {
+        if mods.ctrl || (mods.cmd && !std.os.macos()) { return .None }
+        let x = a.goal ?? rows.all[at].x_of(caret)
+        let up = key is .Up
+        let place = if mods.cmd || (up && at == 0) || (!up && at + 1 == rows.all.len()) { AreaPlace { anchor: 0, caret: if up { 0 } else { a.text.len() } } }
+            else { let hit = rows.place(if up { at - 1 } else { at + 1 }, x); AreaPlace { anchor: 0, caret: hit.0, tail: hit.1, goal: .Some(x) } }
+        place.anchor = if mods.shift { a.selection.anchor } else { place.caret }
+        return .Some(.Place(place))
+    }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            let to = if unit is .Line { (if right { rows.all[at].to } else { rows.all[at].from }, right && rows.all[at].wraps) }
+                else if !extend && !a.selection.empty() && unit is .Grapheme { (if right { a.selection.end() } else { a.selection.start() }, false) }
+                else { (a.stepped(caret, right, unit), false) }
+            .Some(.Place(AreaPlace { anchor: if extend { a.selection.anchor } else { to.0 }, caret: to.0, tail: to.1 }))
+        }
+        .Delete { unit, right } => {
+            if !a.selection.empty() { return .Some(.Delete { from: a.selection.start(), to: a.selection.end() }) }
+            let edge = if unit is .Line { if right { rows.all[at].to } else { rows.all[at].from } } else { caret }
+            let to = if edge == caret { a.stepped(caret, right, if unit is .Line { .Grapheme } else { unit }) } else { edge }
+            .Some(.Delete { from: std.num.min(caret, to), to: std.num.max(caret, to) })
+        }
+        .SelectAll => .Some(.Place(AreaPlace { anchor: 0, caret: a.text.len() }))
+        .Copy => .Some(.Copy)
+        .Cut => .Some(.Cut)
+        .Undo => .Some(.Undo)
+        .Redo => .Some(.Redo)
+        .Paste => .Some(.Paste)
+        .Pass => .None
+    }
+}

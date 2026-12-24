@@ -1,0 +1,226 @@
+namespace pocket
+
+pub const CARD: f32 = 760.0
+priv const HEAD: f32 = 24.0
+priv const FOOT: f32 = 45.0
+priv const PERSON: f32 = 28.0
+
+pub struct Ways { pub main: str, pub how: How = .Now, pub other: str = "", pub other_how: How = .Now, pub cancel: bool = true, pub suggest: bool = false }
+
+priv fn composer_words(mut look: Look, s: State, area: str, wide: f32, least: u64) -> f32 needs { Mac } {
+    match s.areas.get_view_str(area) { .Some(a) => area_tall(mut look, a, wide - 2.0, least), .None => area_tall(mut look, TextArea {}, wide - 2.0, least) }
+}
+
+pub fn composer_height(mut look: Look, s: State, area: str, wide: f32, least: u64 = 3) -> f32 needs { Mac } { composer_words(mut look, s, area, wide, least) + s.suggested(area).len().to_f32() * PERSON + 46.0 }
+
+pub fn draw_composer(mut look: Look, mut v: ui.View<Msg>, key: str, s: State, area: str, hint: str, wide: f32, ways: Ways, least: u64 = 3, bare: bool = false) needs { Mac } {
+    let p = look.p
+    let none = TextArea {}
+    let a = s.areas.lookup_str(area) ?? move none
+    let people = s.suggested(area)
+    let style = if bare { ui.Style { bg: .Some(p.bg), border: .Some(p.line), border_w: 0.0 } } else { ui.Style { bg: .Some(p.bg), border: .Some(if a.focused { p.accent } else { p.field_line }), border_w: 1.0, radius: 8.0, clip_children: true } }
+    v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(composer_height(mut look, s, area, wide, least)), style: v.style(style) }) { mut v =>
+        let _ = draw_area(mut look, mut v, "text", area, hint, a, wide - 2.0, least)
+        for i in 0..people.len() {
+            v.row_at("person", i, ui.Box { w: .Fill, h: .Fixed(PERSON), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(row_style(look, i == 0)) }) { mut v =>
+                v.on_click(.Mention { area: area.clone(), person: people[i].clone() })
+                avatar(mut look, mut v, "who", people[i], 18.0)
+                fit(mut v, "name", people[i].name, regular(BODY), if i == 0 { p.on_accent } else { p.text })
+            }
+        }
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let busy = s.uploading.contains(area)
+            icon_button(look, mut v, "image", "image", "Add image", .Do { order: .PickImage { area: area.clone() } }, 28.0, false, busy)
+            if ways.suggest { icon_button(look, mut v, "suggest", "file-diff", "Suggest a change", .Insert { area: area.clone(), text: "```suggestion\n${s.picked_text()}\n```" }) }
+            v.spacer("mid", .Fill, .Fixed(1.0))
+            let off = a.text.trim().is_empty() || busy || !s.uploading.is_empty()
+            if ways.cancel { button(look, mut v, "stop", "Cancel", .Plain, .Unwrite { area: area.clone() }) }
+            if !ways.other.is_empty() { button(look, mut v, "other", ways.other, .Plain, .Send { area: area.clone(), how: ways.other_how }, .Hug, off) }
+            if !ways.main.is_empty() { button(look, mut v, "main", ways.main, .Primary, .Send { area: area.clone(), how: ways.how }, .Hug, off) }
+        }
+    }
+}
+
+pub fn token_ink(p: Palette, class: u8) -> ui.Color {
+    match class { 'k' => p.t_k, 's' => p.t_s, 'c' => p.t_c, 'f' => p.t_f, 'v' => p.t_v, 't' => p.t_t, 'm' => p.t_m, 'e' => p.t_e, _ => p.text }
+}
+
+pub fn untab(text: str, column: u64) -> str {
+    if !text.contains("\t") { return text.clone() }
+    let out = ""
+    let at = column
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '\t' { if text.byte(i) & 0xC0 != 0x80 { at += 1 }; continue }
+        out.push(text[from..i])
+        let n = 4 - at % 4
+        for _k in 0..n { out.push(" ") }
+        at += n
+        from = i + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+pub fn code_line(mut look: Look, mut v: ui.View<Msg>, key: str, tokens: [Token], room: f32) needs { Mac } {
+    v.row(key, ui.Box { w: .Fixed(room), h: .Fixed(20.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let x: f32 = 0.0
+        let column: u64 = 0
+        for i in 0..tokens.len() {
+            if x > room { break }
+            let text = untab(tokens[i].text, column)
+            column += text.len()
+            let w = look.widths.of(text, mono(CODE))
+            v.text_box("t$i", text, .Fixed(w), .Fixed(line_of(mono(CODE))), v.style(ui.Style { font: mono(CODE), color: .Some(token_ink(look.p, tokens[i].class)), skip_text_measure: true }))
+            x += w
+        }
+    }
+}
+
+pub fn thread_open(p: PrView, t: Thread) -> bool { p.folds.lookup(t.id) ?? (t.status is .active | .pending | .unknown) }
+
+priv fn body_width(wide: f32) -> f32 { wide - 2.0 - 24.0 - 34.0 }
+
+priv fn edit_area(d: PrDetail, t: Thread, c: Comment) -> str { "edit:${d.id}:${t.id}:${c.id}" }
+
+priv fn comment_height(mut look: Look, s: State, d: PrDetail, t: Thread, c: Comment, wide: f32) -> f32 needs { Mac } {
+    let w = body_width(wide)
+    let area = edit_area(d, t, c)
+    20.0 + HEAD + 2.0 + (if s.writes(area) { composer_height(mut look, s, area, w) + 4.0 } else { text_height(mut look, with_names(c.content, d.mentions, true), w) })
+}
+
+priv fn place_height(s: State, p: PrView, t: Thread) -> f32 {
+    if t.anchor is .None { return 0.0 }
+    let lines: u64 = match snippet_of(p, t) { .Some(want) => match s.snippets.get_view_str(want.0) { .Some(l) => l.len(), .None => 0 }, .None => 0 }
+    31.0 + (if lines > 0 { lines.to_f32() * 20.0 + 8.0 } else { 0.0 })
+}
+
+pub fn thread_height(mut look: Look, s: State, p: PrView, d: PrDetail, t: Thread, wide: f32, place: bool) -> f32 needs { Mac } {
+    if t.comments.is_empty() { return 0.0 }
+    if !thread_open(p, t) { return 34.0 }
+    let h: f32 = 2.0
+    if place { h += place_height(s, p, t) }
+    for c in t.comments { h += comment_height(mut look, s, d, t, c, wide) }
+    let area = "reply:${d.id}:${t.id}"
+    if s.writes(area) { h += composer_height(mut look, s, area, wide - 2.0) + 1.0 } else if d.canEdit { h += FOOT }
+    h
+}
+
+pub fn card_style(look: Look) -> ui.Style { ui.Style { bg: .Some(look.p.bg), border: .Some(look.p.field_line), border_w: 1.0, radius: 8.0, clip_children: true } }
+
+pub fn draw_thread(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, t: Thread, wide: f32, place: bool) needs { Mac } {
+    if t.comments.is_empty() { return }
+    let q = look.p
+    let key = "thread${t.id}"
+    let tall = thread_height(mut look, s, p, d, t, wide, place)
+    if !thread_open(p, t) {
+        v.row(key, ui.Box { w: .Fixed(wide), h: .Fixed(tall), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(q.hover), pressed_bg: .Some(q.press), ..card_style(look) }) }) { mut v =>
+            v.on_click(.FoldThread { id: t.id, open: true })
+            symbol(mut v, "done", "check", 14.0, q.good)
+            let first = t.comments[0]
+            let label = thread_label(t.status)
+            let line = "${first.author.name}: ${with_names(first.content, d.mentions).replace("\n", " ")}"
+            say(mut v, "text", look.widths.cut(line, regular(BODY), wide - 64.0 - look.widths.of(label, medium(10.5)) - 24.0), regular(BODY), q.muted)
+            v.spacer("mid", .Fill, .Fixed(1.0))
+            tag(look, mut v, "status", label)
+        }
+        return
+    }
+    v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(tall), pad: ui.Insets.all(1.0), style: v.style(card_style(look)) }) { mut v =>
+        if place { draw_place(mut look, mut v, s, p, d, t, wide - 2.0) }
+        for c in t.comments { draw_comment(mut look, mut v, s, d, t, c, wide) }
+        let area = "reply:${d.id}:${t.id}"
+        let open = t.status is .active | .pending
+        if s.writes(area) {
+            rule(look, mut v, "reply-line")
+            draw_composer(mut look, mut v, "reply", s, area, "Reply", wide - 2.0, Ways { main: "Reply", other: if open { "Reply and resolve" } else { "" }, other_how: .Resolve }, 3, true)
+        } else if d.canEdit {
+            rule(look, mut v, "foot-line")
+            v.row("foot", ui.Box { w: .Fill, h: .Fixed(FOOT - 1.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
+                v.row("reply", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(q.bg), hover_bg: .Some(q.bg), pressed_bg: .Some(q.bg), border: .Some(q.field_line), hover_border: .Some(q.faint), pressed_border: .Some(q.accent), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+                    v.on_click(.Write { area: area.clone(), first: "" })
+                    say(mut v, "hint", "Reply", regular(BODY), q.muted)
+                }
+                if open {
+                    split_button(look, mut v, "resolve", "Resolve", .Plain, .Call { call: Call { method: "PATCH", path: "/api/prs/${d.id}/threads/${t.id}", body: object([("status", "\"fixed\"")]) } }, .Status { thread: t.id })
+                } else { select(look, mut v, "status", "Status", thread_label(t.status), .Status { thread: t.id }, .Hug) }
+            }
+        }
+    }
+}
+
+priv fn draw_place(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, t: Thread, wide: f32) needs { Mac } {
+    let .Some(a) = t.anchor else { return }
+    let q = look.p
+    let tall = place_height(s, p, t)
+    let range = match a.side { .Some(_) => if a.start == a.end { ":${a.end}" } else { ":${a.start}-${a.end}" }, .None => "" }
+    v.col("place", ui.Box { w: .Fill, h: .Fixed(tall - 1.0), style: v.style(ui.Style { bg: .Some(q.alt), hover_bg: .Some(q.hover), pressed_bg: .Some(q.press) }) }) { mut v =>
+        v.on_click(.GoTo { path: a.path.clone(), side: a.side, at: a.end })
+        v.row("name", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            symbol(mut v, "icon", "file", 14.0, q.muted)
+            fit(mut v, "path", "${split_path(a.path).1}$range", medium(12.0), q.text)
+        }
+        if snippet_of(p, t) is .Some(want) { if s.snippets.get_view_str(want.0) is .Some(lines) {
+            let from = a.end + 1 - std.num.min(lines.len(), a.end)
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
+                    line_number(look, mut v, "n", "${from + i}", 46.0)
+                    code_line(mut look, mut v, "code", lines[i], wide - 60.0)
+                }
+            }
+        } }
+    }
+    v.describe(0u8, "${a.path}$range")
+    rule(look, mut v, "place-line")
+}
+
+pub fn line_number(look: Look, mut v: ui.View<Msg>, key: str, text: str, wide: f32) {
+    v.text_box(key, text, .Fixed(wide), .Fixed(16.0), v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(look.p.faint), pad: inset(0.0, 0.0, 10.0, 0.0), skip_text_measure: true }))
+}
+
+priv fn draw_comment(mut look: Look, mut v: ui.View<Msg>, s: State, d: PrDetail, t: Thread, c: Comment, wide: f32) needs { Mac } {
+    let q = look.p
+    let w = body_width(wide)
+    let me = s.me().id
+    v.row("comment${c.id}", ui.Box { w: .Fill, h: .Fixed(comment_height(mut look, s, d, t, c, wide)), gap: 10.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+        avatar(mut look, mut v, "who", c.author, 24.0)
+        v.col("main", ui.Box { w: .Fixed(w), h: .Fill, gap: 2.0 }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed(HEAD), gap: 7.0, align: .Center }) { mut v =>
+                say(mut v, "name", c.author.name, semibold(BODY), q.text)
+                say(mut v, "age", "${s.clock.age(c.createdAt)}${if c.edited { ", edited" } else { "" }}", regular(12.0), q.muted)
+                v.spacer("mid", .Fill, .Fixed(1.0))
+                let liked = c.likes.find_index({ x => x.id == me }) is .Some(_)
+                let ink = if liked { q.link } else { q.muted }
+                v.row("like", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(q.hover), pressed_bg: .Some(q.press), radius: 6.0 }) }) { mut v =>
+                    v.on_click(.Call { call: Call { method: "PUT", path: "/api/prs/${d.id}/threads/${t.id}/comments/${c.id}/like", body: "{\"liked\":${!liked}}" } })
+                    symbol(mut v, "thumb", "thumbsup", 13.0, ink)
+                    if !c.likes.is_empty() { say(mut v, "n", "${c.likes.len()}", regular(12.0), ink) }
+                }
+                v.describe(if liked { ui.CHECKED } else { 0u8 }, "Like")
+                if c.mine { menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Comment { thread: t.id, comment: c.id }, 24.0) }
+            }
+            let area = edit_area(d, t, c)
+            if s.writes(area) { draw_composer(mut look, mut v, "edit", s, area, "Comment", w, Ways { main: "Save" }) }
+            else { let _ = draw_text(mut look, mut v, "text", with_names(c.content, d.mentions, true), w) }
+        }
+    }
+}
+
+pub fn draft_height(mut look: Look, s: State, d: PrDetail, x: Draft, wide: f32) -> f32 needs { Mac } {
+    let area = "draft:${d.id}:${x.id}"
+    if s.writes(area) { composer_height(mut look, s, area, wide) } else { 24.0 + HEAD + 2.0 + text_height(mut look, with_names(x.content, d.mentions, true), wide - 26.0) }
+}
+
+pub fn draw_draft(mut look: Look, mut v: ui.View<Msg>, s: State, d: PrDetail, x: Draft, wide: f32) needs { Mac } {
+    let area = "draft:${d.id}:${x.id}"
+    let key = "draft${x.id}"
+    if s.writes(area) { draw_composer(mut look, mut v, key, s, area, "Comment", wide, Ways { main: "Save" }); return }
+    v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(draft_height(mut look, s, d, x, wide)), gap: 2.0, pad: inset(13.0, 11.0, 13.0, 11.0), style: v.style(ui.Style { border: .Some(look.p.warn.with_alpha(0.55)), ..card_style(look) }) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(HEAD), align: .Center }) { mut v =>
+            tag(look, mut v, "state", "Not posted", .Some(look.p.warn))
+            v.spacer("mid", .Fill, .Fixed(1.0))
+            menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Draft { id: x.id.clone() }, 24.0)
+        }
+        let _ = draw_text(mut look, mut v, "text", with_names(x.content, d.mentions, true), wide - 26.0)
+    }
+}

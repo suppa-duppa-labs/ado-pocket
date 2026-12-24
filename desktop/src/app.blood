@@ -1,0 +1,229 @@
+namespace pocket
+
+pub struct Rig {
+    pub fd: i32
+    /// The folder the settings live in; empty keeps nothing between runs.
+    pub home: str = ""
+    pub feed: str = FEED
+    pub badge: u64 = 0
+    pub staying: bool = false
+    pub live: bool = true
+    pub held: u64 = 0
+    pub opened: Vec<str> = []
+}
+
+priv const SERVICE: str = "ADO Pocket"
+priv const MOST_PIXELS: u64 = 60_000_000
+priv const IMAGES: Vec<str> = ["png", "jpg", "jpeg", "gif", "webp", "heic"]
+
+pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size.new(1320.0, 860.0), min: .Some(ui.app.Size.new(900.0, 540.0)), toolbar: .Unified }
+    sh.window_with(ui.app.MAIN, SERVICE, ui.app.WindowSpec { kind, theme: if s.dark() { .Dark } else { .Light } })
+    sh.on_change { info => .Window { focused: info.focused } }
+    if g.fd >= 0 { sh.fd(g.fd, .Nothing) }
+    sh.every("tick", std.time.seconds(if s.watches_run() { 4 } else { 30 }), .Tick)
+    if s.phase is .In { sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look }) }
+}
+
+pub fn post(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, move m: Msg) needs { ui.WindowHost } { let _ = r.send(mut s, ui.app.MAIN, move m, { mut s, move m, mut c => update(mut s, move m, mut c) }) }
+
+pub fn read_clock(mut s: State) needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    s.clock = Clock { now: wall.ns / 1_000_000, zone: std.sys.Clock.zone_offset(wall) ?? 0 }
+}
+
+pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) -> bool needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+    read_clock(mut s)
+    if !r.next(mut s, { s, mut sh => declare(s, g, mut sh) }, { _, s, mut v => draw(mut look, mut v, s) }, { mut s, move m, mut c => update(mut s, move m, mut c) }) { return false }
+    while next_arrival() is .Some(a) { arrived(mut r, mut s, mut look, mut g, a) }
+    carry_out(mut r, mut s, mut look, mut g)
+    if s.spare.is_empty() { s.spare = random_name() }
+    if g.live {
+        Mac.drag_areas(look.bar.left, look.bar.left_w, look.bar.right, look.bar.right_w, BAR)
+        if !g.staying { Mac.stay(); g.staying = true }
+        while (try { ui.desktop.poll_notification_click()? } catch { _ => .None }) is .Some(path) { post(mut r, mut s, .Clicked { path }) }
+        let n = if s.prefs.notify { s.waiting_review() + s.waiting_runs() } else { 0 }
+        if n != g.badge { g.badge = n; let _ = try ui.desktop.set_dock_badge(if n > 0 { .Some("$n") } else { .None }) }
+    }
+    save(mut s, g)
+    true
+}
+
+priv fn random_name() -> str needs { Mac } {
+    let b: Vec<u8> = std.Vec.filled(16, 0u8)
+    let _ = Mac.random(mut b)
+    let out = ""
+    let hex = "0123456789abcdef"
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        let (hi, lo) = ((b[i] >> 4u8).to_u64(), (b[i] & 15u8).to_u64())
+        out.push(hex[hi..hi + 1])
+        out.push(hex[lo..lo + 1])
+    }
+    out
+}
+
+priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, a: Arrival) needs { ui.WindowHost, Mac } {
+    match a {
+        .Answer { id, status, body } => {
+            let .Some(ask) = s.net.settle(id) else { return }
+            if ask is .Picture { url } { keep_picture(mut r, mut look, mut g, url, status, body); return }
+            post(mut r, mut s, .Answer { ask, status, body: body.clone() })
+        }
+        .Push { body } => post(mut r, mut s, .Push { body: body.clone() })
+        .Live { on } => post(mut r, mut s, .Live { on })
+        .Code { code } => post(mut r, mut s, .Code { code: code.clone() })
+        .Look => post(mut r, mut s, .SystemLook { dark: Mac.dark() == 1 })
+        .Updated { ok, why } => post(mut r, mut s, .Updated { ok, why: why.clone() })
+    }
+}
+
+priv fn keep_picture(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, mut g: Rig, url: str, status: i32, body: [u8]) needs { ui.WindowHost, Mac } {
+    let shot = Shot { failed: true }
+    let small = url.starts_with("/api/avatars/")
+    let pixels: Option<Pixels> = if status == 200 { decode_image(body, if small { 96u32 } else { 4096u32 }) } else { .None }
+    if pixels is .Some(p) {
+        if g.held + p.w * p.h > MOST_PIXELS { drop_pictures(mut r, mut look); g.held = 0 }
+        let _ = r.with_window(ui.app.MAIN, { mut w =>
+            shot = Shot { id: w.upload_image(p.rgba, p.w, p.h), w: p.w.to_f32() / p.density, h: p.h.to_f32() / p.density, pixels: p.w.to_f32() }
+            if small { shot.half = shot.id; shot.quarter = shot.id } else {
+                let half = halved(p)
+                shot.half = w.upload_image(half.rgba, half.w, half.h)
+                let quarter = halved(half)
+                shot.quarter = w.upload_image(quarter.rgba, quarter.w, quarter.h)
+            }
+        })
+        g.held += p.w * p.h
+    }
+    look.shots.insert(url.clone(), shot)
+    look.diff.stale = true
+    r.invalidate(ui.app.MAIN)
+}
+
+priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look) needs { ui.WindowHost } {
+    for s in look.shots.values_view() { if !s.failed { let _ = r.with_window(ui.app.MAIN, { mut w => w.release_image(s.id); if s.half != s.id { w.release_image(s.half); w.release_image(s.quarter) } }) } }
+    look.shots = std.Map.new<str, Shot>()
+    look.docs = std.Map.new<u64, Doc>()
+}
+
+fn cookie(s: State) -> str { if s.token.is_empty() { "" } else { "ado_pocket=${s.token}" } }
+
+priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+    for url in look.wanted { if !look.shots.contains_str(url) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
+    look.wanted = []
+    let later = std.mem.replace(mut s.later, [])
+    for w in later { if look.spots.lookup_str(w.0) is .Some(id) { post(mut r, mut s, .FocusAt { id }) } else if w.1 > 0 { s.later.push((w.0.clone(), w.1 - 1)) } }
+    if !s.later.is_empty() { r.wake_now(); r.invalidate(ui.app.MAIN) }
+    let orders = std.mem.replace(mut s.orders, [])
+    for o in orders { obey(mut r, mut s, mut look, mut g, o) }
+    for id in s.net.drop { Mac.cancel(id) }
+    s.net.drop = []
+    let out = std.mem.replace(mut s.net.out, [])
+    for q in out {
+        let none: [u8; 0] = []
+        let outside = !q.path.starts_with("/")
+        let url = if q.path == FEED { g.feed.clone() } else if outside { q.path.clone() } else { "${s.prefs.server}${q.path}" }
+        let (pass, origin) = if outside { ("", "") } else { (cookie(s), s.prefs.server.clone()) }
+        match q.payload {
+            .Empty => Mac.send(q.id, q.method, url, pass, origin, "", none)
+            .Json { text } => Mac.send(q.id, q.method, url, pass, origin, "application/json", text)
+            .Bytes { data } => Mac.send(q.id, q.method, url, pass, origin, "application/octet-stream", data)
+        }
+    }
+}
+
+priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, o: Order) needs { ui.WindowHost, Mac, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+    match o {
+        .Browse { url } => if g.live { let _ = try ui.desktop.open_url(url) } else { g.opened.push(url.clone()) }
+        .Copy { text } => { let _ = r.with_window(ui.app.MAIN, { mut w => let _ = w.clipboard_write(text) }) }
+        .PasteInto { area } => paste(mut r, mut s, area)
+        .PickImage { area } => {
+            let picked = try { ui.desktop.open_files(ui.desktop.OpenFileOptions { prompt: .Some("Add"), allowed_extensions: IMAGES })? } catch { _ => .None }
+            if picked is .Some(paths) { for p in paths { attach(mut r, mut s, area, p) } }
+        }
+        .Listen => {
+            let done = "${s.prefs.server}/connected"
+            if new_proof() is .Some(p) {
+                let port = Mac.listen(p.state, done)
+                if port > 0 {
+                    let url = "${s.prefs.server}/connect?port=$port&challenge=${p.challenge}&state=${p.state}"
+                    s.proof = .Some(p.clone())
+                    if g.live { let _ = try ui.desktop.open_url(url) } else { g.opened.push(url) }
+                    return
+                }
+            }
+            s.phase = .SignedOut
+            s.why = "This Mac would not let the browser answer the app"
+        }
+        .StopListening => Mac.listen_stop()
+        .Stream { on } => if on { Mac.stream("${s.prefs.server}/api/events?idle=1", cookie(s)) } else { Mac.stream("", "") }
+        .KeepToken { token } => if g.live { let _ = try ui.desktop.CredentialHost.set(SERVICE, s.prefs.server, std.bytes.of_str(token)) }
+        .ForgetToken => if g.live { let _ = try ui.desktop.CredentialHost.delete(SERVICE, s.prefs.server) }
+        .Install { url, version } => Mac.update(url, version)
+        .Relaunch => { save(mut s, g); Mac.relaunch(); r.request_quit() }
+        .Notify { title, body, path } => if g.live { let _ = try ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone(), identifier: .Some(path.clone()) }) }
+        .Focus { area } => if look.spots.lookup_str(area) is .Some(id) { post(mut r, mut s, .FocusAt { id }) } else { s.later.push((area.clone(), 3)) }
+        .Show => if g.live { Mac.show() }
+        .Look => s.net.ask(.Feed, "GET", FEED)
+    }
+}
+
+priv fn paste(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str) needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host } {
+    let text: Option<str> = .None
+    let _ = r.with_window(ui.app.MAIN, { mut w => text = w.clipboard_read() })
+    if area_parts(area).len() > 1 {
+        let files = try { ui.desktop.clipboard_read_files()? } catch { _ => [] }
+        let sent = false
+        for f in files { if is_image(f) { attach(mut r, mut s, area, f); sent = true } }
+        if sent { return }
+        if text is .None { if (try { ui.desktop.clipboard_read_png()? } catch { _ => .None }) is .Some(data) { post(mut r, mut s, .Image { area: area.clone(), name: "image.png", data }); return } }
+    }
+    if text is .Some(t) { post(mut r, mut s, .Pasted { area: area.clone(), text: t }) }
+}
+
+priv fn is_image(path: str) -> bool {
+    let low = path.lower()
+    for e in IMAGES { if low.ends_with(".$e") { return true } }
+    false
+}
+
+priv fn attach(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str, path: str) needs { ui.WindowHost, std.sys.Fs } {
+    let data = std.sys.Fs.read(path) ?? []
+    if data.is_empty() { post(mut r, mut s, .Say { text: "That picture could not be read", bad: true }); return }
+    post(mut r, mut s, .Image { area: area.clone(), name: split_path(path).1, data })
+}
+
+pub fn save(mut s: State, g: Rig) needs { std.sys.Fs } {
+    if g.home.is_empty() { return }
+    if s.prefs != s.saved {
+        s.saved = s.prefs.clone()
+        store(g, "settings.json", std.json.encode<Prefs>(s.prefs))
+    }
+    let unsent = s.unsent()
+    if unsent != s.stored {
+        store(g, "unsent.json", std.json.encode<Vec<Unsent>>(unsent))
+        s.stored = move unsent
+    }
+}
+
+priv fn store(g: Rig, name: str, text: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(g.home)
+    let _ = try std.sys.Fs.write("${g.home}/$name", [b for b in std.bytes.of_str(text)])
+}
+
+pub fn restore(mut s: State, home: str) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$home/unsent.json") ?? "[]"
+    let all: Vec<Unsent> = try { std.json.decode<Vec<Unsent>>(text)? } catch { std.json.Bad { .. } => [] }
+    for u in all { s.areas.insert(u.area.clone(), TextArea.of(u.text)) }
+    s.stored = move all
+}
+
+pub fn recall(home: str) -> Prefs needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$home/settings.json") ?? ""
+    try { std.json.decode<Prefs>(text)? } catch { std.json.Bad { .. } => Prefs {} }
+}
+
+pub fn token_of(server: str) -> str needs { ui.desktop.CredentialHost } {
+    if server.is_empty() { return "" }
+    try { std.text.from_utf8_lossy(ui.desktop.CredentialHost.get(SERVICE, server)?) } catch { _ => "" }
+}

@@ -1,0 +1,321 @@
+namespace pocket
+
+pub fn mention_query(a: TextArea) -> Option<str> {
+    if !a.selection.empty() { return .None }
+    let at = a.selection.caret
+    let from = at
+    while from > 0 {
+        let c = a.text.byte(from - 1)
+        if c == '\n' || at - from > 30 { return .None }
+        from -= 1
+        if c == '@' {
+            if from > 0 && a.text.byte(from - 1) > ' ' { return .None }
+            let query = a.text[from + 1..at].clone()
+            return if query.starts_with(" ") { .None } else { .Some(query) }
+        }
+    }
+    .None
+}
+
+pub fn State.suggested(s: State, area: str) -> Vec<Person> {
+    let .Some(a) = s.areas.get_view_str(area) else { return [] }
+    if !a.focused { return [] }
+    let .Some(query) = mention_query(a) else { return [] }
+    let known: Vec<Person> = []
+    if s.pr is .Some(p) { if p.detail.value is .Some(d) {
+        known.push(d.author.clone())
+        for r in d.reviewers { if !r.team { known.push(Person { id: r.id.clone(), name: r.name.clone() }) } }
+        for t in d.threads { for c in t.comments { known.push(c.author.clone()) } }
+    } }
+    if s.people.get_view_str(query.trim()) is .Some(found) { for i in 0..found.len() { known.push(found[i].clone()) } }
+    let out: Vec<Person> = []
+    let me = s.me().id
+    for p in known {
+        if out.len() == 6 { break }
+        if p.name == query && s.picked.find_index({ x => x.id == p.id }) is .Some(_) { return [] }
+        if p.id == me || !holds(p.name, query) || out.find_index({ x => x.id == p.id }) is .Some(_) { continue }
+        out.push(p.clone())
+    }
+    out
+}
+
+pub fn edited(mut s: State, name: str, edit: AreaEdit) {
+    if edit is .Break { let found = s.suggested(name); if !found.is_empty() { mention(mut s, name, found[0]); return } }
+    if !s.areas.contains_str(name) { s.areas.insert(name.clone(), TextArea {}) }
+    let done = AreaDone {}
+    let query: Option<str> = .None
+    s.areas.modify(name, { mut a => done = a.apply(edit); query = mention_query(a) })
+    if done.copied is .Some(text) { s.orders.push(.Copy { text: text.clone() }) }
+    if done.pastes { s.orders.push(.PasteInto { area: name.clone() }) }
+    if done.changed || edit is .Place { .. } { s.orders.push(.Focus { area: name.clone() }) }
+    if done.changed && query is .Some(q) { s.load_people(q) }
+    if edit is .Place { .. } | .Field { .. } | .Break | .Paste | .Pasted { .. } | .Undo | .Redo | .Delete { .. } | .Cut { s.mark() }
+}
+
+pub fn mention(mut s: State, area: str, person: Person) {
+    let .Some(a) = s.areas.lookup_str(area) else { return }
+    let .Some(query) = mention_query(a) else { return }
+    let to = a.selection.caret
+    let from = to - query.len()
+    a.selection = ui.FieldSelection { anchor: from, caret: to }
+    let _ = a.apply(.Pasted { text: "${person.name} " })
+    a.focused = true
+    s.areas.insert(area.clone(), a)
+    if s.picked.find_index({ x => x.id == person.id }) is .None { s.picked.push(person.clone()) }
+    s.orders.push(.Focus { area: area.clone() })
+    s.mark()
+}
+
+pub fn State.to_ids(s: State, text: str) -> str {
+    let out = text.clone()
+    let all = [p.clone() for p in s.picked]
+    if s.pr is .Some(p) { if p.detail.value is .Some(d) { d.mentions.for_each { id, name => all.push(Person { id: id.clone(), name: name.clone() }) } } }
+    all.sort_by({ a, b => b.name.len().cmp(a.name.len()) })
+    for p in all { if !p.name.is_empty() && out.contains("@${p.name}") { out = out.replace("@${p.name}", "@<${p.id.upper()}>") } }
+    out
+}
+
+pub fn anchor_json(a: Option<Anchor>) -> str { std.json.encode<Option<Anchor>>(a) }
+
+pub fn send(mut s: State, area: str, how: How) {
+    let parts = area_parts(area)
+    if parts.len() < 2 { submit(mut s); return }
+    let id = parts[1].clone()
+    let text = s.to_ids(s.area(area).trim())
+    let kind = parts[0].clone()
+    if kind == "review" { review(mut s, id, text, area); return }
+    if text.is_empty() || !s.uploading.is_empty() { return }
+    let content = ("content", quoted(text))
+    let base = "/api/prs/$id"
+    let then = Then.Sent { area: area.clone() }
+    match kind {
+        "reply" => {
+            let thread = std.text.parse_u64(parts[2]) ?? 0
+            if how is .Resolve { then = .Resolve { area: area.clone(), pr: std.text.parse_u64(id) ?? 0, thread } }
+            s.call(Call { method: "POST", path: "$base/threads/$thread/comments", body: object([content]), then: move then })
+        }
+        "edit" => s.call(Call { method: "PATCH", path: "$base/threads/${parts[2]}/comments/${parts[3]}", body: object([content]), then: move then })
+        "draft" => {
+            let anchor: Option<Anchor> = .None
+            if s.pr is .Some(p) { for d in p.drafts { if d.id == parts[2] { anchor = d.anchor.clone() } } }
+            s.call(Call { method: "PUT", path: "$base/drafts/${parts[2]}", body: object([("anchor", anchor_json(anchor)), content]), then: move then })
+        }
+        _ => {
+            let anchor: Option<Anchor> = .None
+            if kind == "new" { if s.pr is .Some(p) { if p.pick is .Some(k) { anchor = .Some(Anchor { path: k.path.clone(), side: .Some(k.side), start: k.start, end: k.end }) } } }
+            let body = object([("anchor", anchor_json(anchor)), content])
+            if how is .Review {
+                let name = std.mem.replace(mut s.spare, "")
+                if name.is_empty() { return }
+                s.call(Call { method: "PUT", path: "$base/drafts/$name", body, then: move then })
+            } else { s.call(Call { method: "POST", path: "$base/threads", body, then: move then }) }
+        }
+    }
+}
+
+pub fn review_toast(vote: Option<i64>) -> str {
+    match vote { .None => "Comments posted", .Some(10) => "Approved", .Some(5) => "Approved with suggestions", .Some(-5) => "Waiting for author", .Some(-10) => "Rejected", _ => "Vote reset" }
+}
+
+priv fn review(mut s: State, id: str, text: str, area: str) {
+    let .Some(p) = s.pr else { return }
+    if p.vote is .None && text.is_empty() && p.drafts.is_empty() { return }
+    let vote = match p.vote { .Some(v) => "$v", .None => "null" }
+    s.call(Call { method: "POST", path: "/api/prs/$id/review", body: object([("vote", vote), ("content", quoted(text))]), then: .Sent { area: area.clone() }, toast: review_toast(p.vote) })
+}
+
+pub fn prepare(mut s: State, sheet: Sheet) {
+    match sheet {
+        .Merge { .. } => { s.texts.insert("merge-why", ""); let _ = s.areas.remove("merge-message"); s.areas.insert("merge-message", TextArea.of(s.merge_message())) }
+        .EditPr { .. } => {
+            let .Some(p) = s.pr else { return }
+            let .Some(d) = p.detail.value else { return }
+            let (title, target, text, repo) = (d.title.clone(), d.target.clone(), with_names(d.description, d.mentions), d.repo.id.clone())
+            s.texts.insert("edit-title", title)
+            s.texts.insert("edit-target", target)
+            s.areas.insert("description", TextArea.of(text))
+            s.load_branches(repo)
+            s.orders.push(.Focus { area: "field:edit-title" })
+        }
+        .NewPr { repo, .. } => {
+            s.texts.insert("new-source", "")
+            s.texts.insert("new-title", "")
+            s.areas.insert("description", TextArea {})
+            s.invited = []
+            use_repo(mut s, repo)
+            s.orders.push(.Focus { area: "field:new-source" })
+        }
+        .People { .. } => { s.texts.insert("people", ""); s.orders.push(.Focus { area: "field:people" }) }
+        .LinkItem { .. } => { s.texts.insert("item", ""); s.orders.push(.Focus { area: "field:item" }) }
+        .AddTag { .. } => { s.texts.insert("tag", ""); s.orders.push(.Focus { area: "field:tag" }) }
+        .Approve { .. } => { s.areas.insert("approve", TextArea {}); s.orders.push(.Focus { area: "approve" }) }
+        .NewRun { pipeline, ref, .. } => use_pipeline(mut s, pipeline, ref)
+        .Picture { url } => open_gallery(mut s, url)
+        _ => {}
+    }
+}
+
+fn State.merge_message(s: State) -> str {
+    let .Some(p) = s.pr else { return "" }
+    match p.detail.value { .Some(d) => d.completion.message.clone(), .None => "" }
+}
+
+pub fn use_repo(mut s: State, repo: str) {
+    for r in s.repos { if r.id == repo { s.texts.insert("new-target", r.defaultBranch.clone()) } }
+    s.load_branches(repo)
+}
+
+pub fn use_pipeline(mut s: State, id: u64, ref: str) {
+    let old: Vec<str> = []
+    s.texts.for_each { name, _ => if name.starts_with("run:") { old.push(name.clone()) } }
+    for name in old { let _ = s.texts.remove(name) }
+    s.texts.insert("run-ref", ref.clone())
+    let repo = ""
+    for p in s.pipelines { if p.id == id { repo = p.repoId.clone() } }
+    if s.text("run-ref").is_empty() { for r in s.repos { if r.id == repo { s.texts.insert("run-ref", r.defaultBranch.clone()) } } }
+    s.load_branches(repo)
+    s.load_tags(repo)
+    choose_ref(mut s)
+}
+
+pub fn State.run_ref(s: State) -> Option<(Pipeline, GitRef)> {
+    if s.sheets.is_empty() { return .None }
+    let .NewRun { pipeline, .. } = s.sheets[s.sheets.len() - 1] else { return .None }
+    let name = s.text("run-ref")
+    for p in s.pipelines {
+        if p.id != pipeline { continue }
+        if (s.branches.lookup_str(p.repoId) ?? []).contains(name) { return .Some((p.clone(), GitRef { name, tag: false })) }
+        if (s.tags.lookup_str(p.repoId) ?? []).contains(name) { return .Some((p.clone(), GitRef { name, tag: true })) }
+    }
+    .None
+}
+
+pub fn choose_ref(mut s: State) { if s.run_ref() is .Some(x) { let _ = s.load_parameters(x.0.id, x.1) } }
+
+pub fn typed(mut s: State, name: str, text: str) {
+    if name == "people" { s.load_people(text) }
+    if name == "run-ref" { choose_ref(mut s) }
+    if name == "server" { s.why = "" }
+}
+
+pub fn entered(p: Parameter, values: Map<str, str>, typed: Option<str>) -> str {
+    let v = typed ?? values.lookup_str(p.name) ?? p.initial.clone()
+    if p.kind is .boolean { v.lower() } else { v.clone() }
+}
+
+fn State.has_branch(s: State, repo: str, branch: str) -> bool { (s.branches.lookup_str(repo) ?? []).contains(branch) }
+
+pub fn State.ready(s: State) -> bool {
+    if s.sheets.is_empty() || !s.uploading.is_empty() { return false }
+    match s.sheets[s.sheets.len() - 1] {
+        .EditPr { .. } => {
+            let .Some(p) = s.pr else { return false }
+            let .Some(d) = p.detail.value else { return false }
+            let target = s.text("edit-target")
+            !s.text("edit-title").trim().is_empty() && (target == d.target || s.has_branch(d.repo.id, target))
+        }
+        .NewPr { repo, .. } => {
+            let (from, to) = (s.text("new-source"), s.text("new-target"))
+            s.has_branch(repo, from) && s.has_branch(repo, to) && from != to && !s.text("new-title").trim().is_empty()
+        }
+        .LinkItem { .. } => (std.text.parse_u64(s.text("item").replace("#", "").trim()) ?? 0) > 0
+        .AddTag { .. } => !s.text("tag").trim().is_empty()
+        .NewRun { .. } => match s.run_ref() { .Some(x) => match s.parameters.get_view_str("${x.0.id}:${x.1.tag}:${x.1.name}") { .Some(p) => p.value is .Some(_), .None => false }, .None => false }
+        _ => true
+    }
+}
+
+pub fn submit(mut s: State) {
+    if !s.ready() { return }
+    let top = s.sheets[s.sheets.len() - 1].clone()
+    match top {
+        .EditPr { pr } => save_pr(mut s, pr)
+        .NewPr { repo, draft } => {
+            let who = "["
+            for i in 0..s.invited.len() { if i > 0 { who.push(",") }; who.push(object([("id", quoted(s.invited[i].id)), ("isRequired", "false")])) }
+            who.push("]")
+            let body = object([("repoId", quoted(repo)), ("source", quoted(s.text("new-source"))), ("target", quoted(s.text("new-target"))), ("title", quoted(s.text("new-title").trim())), ("description", quoted(s.to_ids(s.area("description")))), ("isDraft", "$draft"), ("reviewers", who)])
+            s.call(Call { method: "POST", path: "/api/prs", body, then: .OpenPr })
+        }
+        .LinkItem { pr } => { let n = std.text.parse_u64(s.text("item").replace("#", "").trim()) ?? 0; s.call(Call { method: "PUT", path: "/api/prs/$pr/work-items/$n", then: .CloseSheet }) }
+        .AddTag { pr } => s.call(Call { method: "POST", path: "/api/prs/$pr/labels", body: object([("name", quoted(s.text("tag").trim()))]), then: .CloseSheet })
+        .Approve { run, name, approval, yes } => s.call(Call { method: "POST", path: "/api/runs/$run/approvals/$approval", body: object([("status", if yes { "\"approved\"" } else { "\"rejected\"" }), ("comment", quoted(s.area("approve")))]), then: .CloseSheet, toast: if yes { "Approved $name" } else { "Rejected $name" } })
+        .CancelRun { run } => s.call(Call { method: "POST", path: "/api/runs/$run/cancel", then: .CloseSheet, toast: "Canceling" })
+        .Delete { call, .. } => { let _ = s.sheets.try_pop(); s.call(call.clone()) }
+        .People { of } => { let found = s.offered(of); if !found.is_empty() { add_reviewer(mut s, found[0]) } }
+        .NewRun { values, .. } => {
+            let .Some(x) = s.run_ref() else { return }
+            let .Some(p) = s.parameters.get_view_str("${x.0.id}:${x.1.tag}:${x.1.name}") else { return }
+            let .Some(list) = p.value else { return }
+            let changed: Vec<(str, str)> = []
+            for q in list { let v = entered(q, values, s.texts.lookup_str("run:${q.name}")); if v != q.initial { changed.push((q.name.clone(), quoted(v))) } }
+            let body = object([("ref", std.json.encode<GitRef>(x.1)), ("parameters", object(changed))])
+            s.call(Call { method: "POST", path: "/api/pipelines/${x.0.id}/runs", body, then: .OpenRun })
+        }
+        _ => {}
+    }
+}
+
+priv fn save_pr(mut s: State, id: u64) {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let change: Vec<(str, str)> = []
+    let (title, target, text) = (s.text("edit-title").trim(), s.text("edit-target"), s.area("description"))
+    if title != d.title { change.push(("title", quoted(title))) }
+    if text != with_names(d.description, d.mentions) { change.push(("description", quoted(s.to_ids(text)))) }
+    if target != d.target { change.push(("target", quoted(target))) }
+    if change.is_empty() { let _ = s.sheets.try_pop(); return }
+    s.call(Call { method: "PATCH", path: "/api/prs/$id", body: object(change), then: .CloseSheet })
+}
+
+pub fn State.offered(s: State, of: PeopleFor) -> Vec<Person> {
+    let out: Vec<str> = [s.me().id]
+    match of {
+        .Reviewer { .. } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { out = [d.author.id.clone()]; for r in d.reviewers { out.push(r.id.clone()) } } }
+        .NewPr => for p in s.invited { out.push(p.id.clone()) }
+    }
+    [p.clone() for p in s.people.lookup_str(s.text("people").trim()) ?? [] if !out.contains(p.id)]
+}
+
+pub fn add_reviewer(mut s: State, person: Person) {
+    if s.sheets.is_empty() { return }
+    let .People { of } = s.sheets[s.sheets.len() - 1].clone() else { return }
+    let _ = s.sheets.try_pop()
+    match of {
+        .Reviewer { pr } => s.call(Call { method: "PUT", path: "/api/prs/$pr/reviewers/${person.id}", body: "{\"required\":false}" })
+        .NewPr => s.invited.push(person.clone())
+    }
+}
+
+priv fn merge_options(s: State, d: PrDetail) -> Vec<(str, str)> {
+    let .Merge { strategy, delete_source, transition, .. } = s.sheets[s.sheets.len() - 1] else { return [] }
+    let out: Vec<(str, str)> = [("strategy", quoted(strategy_id(strategy))), ("deleteSource", "$delete_source"), ("transitionWorkItems", "$transition")]
+    let message = s.area("merge-message")
+    if message != d.completion.message { out.push(("message", quoted(message))) }
+    out
+}
+
+pub fn merge(mut s: State, bypass: bool) {
+    if s.sheets.is_empty() { return }
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let blocked = !unmet(d).is_empty()
+    if blocked && !(bypass && d.canBypass) || d.conflicts || !d.canMerge { return }
+    let body = merge_options(s, d)
+    if body.is_empty() { return }
+    body.push(("head", quoted(d.headSha)))
+    body.push(("bypass", "$blocked"))
+    let why = s.text("merge-why").trim()
+    if blocked && !why.is_empty() { body.push(("bypassReason", quoted(why))) }
+    s.call(Call { method: "POST", path: "/api/prs/${d.id}/complete", body: object(body), then: .CloseSheet, toast: "Merged into ${d.target}" })
+}
+
+pub fn merge_later(mut s: State) {
+    if s.sheets.is_empty() { return }
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let path = "/api/prs/${d.id}/auto-complete"
+    if d.autoComplete { s.call(Call { method: "DELETE", path, then: .CloseSheet, toast: "Auto-complete is off" }); return }
+    let body = merge_options(s, d)
+    if !body.is_empty() { s.call(Call { method: "PUT", path, body: object(body), then: .CloseSheet, toast: "Auto-complete is on" }) }
+}

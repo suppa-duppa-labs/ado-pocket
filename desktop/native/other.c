@@ -1,0 +1,25 @@
+#include <stdint.h>
+#include <string.h>
+
+int32_t pocket_start(void) { return -1; }
+void pocket_send(uint64_t a, const uint8_t *b, uint64_t c, const uint8_t *d, uint64_t e, const uint8_t *f, uint64_t g, const uint8_t *h, uint64_t i, const uint8_t *j, uint64_t k, const uint8_t *l, uint64_t m) {
+    (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)j, (void)k, (void)l, (void)m;
+}
+void pocket_cancel(uint64_t a) { (void)a; }
+int32_t pocket_next(uint64_t *a, uint32_t *b, int32_t *c, uint64_t *d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+void pocket_take(uint8_t *a, uint64_t b) { (void)a, (void)b; }
+void pocket_stream(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; }
+void pocket_listen_stop(void) {}
+int32_t pocket_listen(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+int32_t pocket_random(uint8_t *out, uint64_t len) { memset(out, 0, len); return 0; }
+int32_t pocket_dark(void) { return 1; }
+int32_t pocket_image(const uint8_t *a, uint64_t b, uint32_t c, uint32_t *d, uint32_t *e) { (void)a, (void)b, (void)c, (void)d, (void)e; return 0; }
+void pocket_pixels(uint8_t *a, uint64_t b) { (void)a, (void)b; }
+void pocket_drag_areas(float a, float b, float c, float d, float e) { (void)a, (void)b, (void)c, (void)d, (void)e; }
+int32_t pocket_version(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }
+void pocket_update(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; }
+void pocket_relaunch(void) {}
+float pocket_measure(const uint8_t *a, uint64_t len, float size, uint32_t face) { (void)a; return (float)len * size * (face == 4 ? 0.6f : 0.52f); }
+void pocket_show(void) {}
+void pocket_stay(void) {}
+int32_t pocket_file(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }

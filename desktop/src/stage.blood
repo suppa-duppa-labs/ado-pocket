@@ -1,0 +1,77 @@
+/// Drives the app without a window: `stage SERVER TOKEN SCRIPT`, one command of the script a line.
+namespace pocket.stage
+
+priv struct Stage { r: ui.app.Runner<ui.app.Main, pocket.Msg>, s: pocket.State, look: pocket.Look, g: pocket.Rig }
+
+priv fn run_for(mut t: Stage, ms: u64) needs { ui.WindowHost, pocket.Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+    let timer = std.time.Timer.start()
+    while timer.elapsed_ms() < ms {
+        t.r.wake_now()
+        let w = t.r.window_handle(ui.app.MAIN)
+        if w != 0 { let _ = ui.WindowHost.post_event(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+        if !pocket.run_turn(mut t.r, mut t.s, mut t.look, mut t.g) { return }
+        std.time.sleep(std.time.millis(4))
+    }
+}
+
+priv fn at(words: Vec<str>, i: u64) -> i64 { std.text.parse_i64(words.get(i) ?? "0") ?? 0 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, pocket.Mac, ui.desktop.Host.Memory, ui.desktop.CredentialHost.Memory } {
+        let args = std.os.args()
+        if args.len() < 3 { return 2 }
+        let script = std.sys.Fs.read_text(args[2]) ?? ""
+        let s = pocket.State { prefs: pocket.Prefs { server: args[0].clone(), appearance: .dark }, token: if args[1] == "-" { "" } else { args[1].clone() }, version: if pocket.app_version().is_empty() { "1.0.0" } else { pocket.app_version() }, net: pocket.Net.new() }
+        pocket.read_clock(mut s)
+        pocket.handle(mut s, .Started)
+        let home = std.sys.Env.var("ADO_POCKET_HOME") ?? ""
+        pocket.restore(mut s, home)
+        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), live: false, feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/" }
+        let look = pocket.Look.new(pocket.palette_of("github", true))
+        let t = Stage { r: ui.app.Runner.open_headless<ui.app.Main, pocket.Msg>(), s: move s, look: move look, g: move g }
+        t.r.font(pocket.ICONS, pocket.app_file("icons.ttf"))
+        run_for(mut t, 60)
+        let w = t.r.window_handle(ui.app.MAIN)
+        let _ = ui.WindowHost.post_event(w, ui.engine.EV_FOCUS.to_u64(), 0, 0, 0)
+        for line in script.split("\n") {
+            let c = [p.clone() for p in line.split(" ")]
+            let rest = if line.contains(" ") { line[c[0].len() + 1..].clone() } else { "" }
+            let (x, y) = (at(c, 1), at(c, 2))
+            match c[0].clone() {
+                "wait" => run_for(mut t, x.to_u64())
+                "shot" => { run_for(mut t, 30); if ui.WindowHost.screenshot(w, std.bytes.of_str(rest)) != 1 { std.sys.Stdio.eprintln("no picture: $rest") } }
+                "open" => pocket.post(mut t.r, mut t.s, .OpenPath { path: rest })
+                "size" => {
+                    ui.WindowHost.set_logical_size(w, x.to_u32(), y.to_u32())
+                    let _ = ui.WindowHost.post_event(w, ui.engine.EV_RESIZE.to_u64(), 0, x * 16, y * 16)
+                    run_for(mut t, 60)
+                }
+                "move" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_MOVE.to_u64(), 0, x * 16, y * 16); run_for(mut t, 40) }
+                "click" => {
+                    for k in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { let _ = ui.WindowHost.post_event(w, k.to_u64(), 0, x * 16, y * 16); run_for(mut t, 20) }
+                    run_for(mut t, 60)
+                }
+                "drag" => {
+                    let _ = ui.WindowHost.post_event(w, ui.engine.EV_DOWN.to_u64(), 0, x * 16, y * 16)
+                    run_for(mut t, 20)
+                    let _ = ui.WindowHost.post_event(w, ui.engine.EV_MOVE.to_u64(), 0, at(c, 3) * 16, at(c, 4) * 16)
+                    run_for(mut t, 20)
+                    let _ = ui.WindowHost.post_event(w, ui.engine.EV_UP.to_u64(), 0, at(c, 3) * 16, at(c, 4) * 16)
+                    run_for(mut t, 40)
+                }
+                "wheel" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_SCROLL.to_u64(), 0, x * 16, y * 16); run_for(mut t, 60) }
+                "key" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_KEY.to_u64(), y.to_u64(), if c[1].len() == 1 { c[1].byte(0).to_i64() } else { x }, 0); run_for(mut t, 40) }
+                "type" => {
+                    for ch in rest.chars() { let _ = if ch == ' ' { ui.WindowHost.post_event(w, ui.engine.EV_KEY.to_u64(), 0, 32, 0) } else { ui.WindowHost.post_event(w, ui.engine.EV_TEXT.to_u64(), 0, 0, ch.to_i64()) }; run_for(mut t, 8) }
+                    run_for(mut t, 40)
+                }
+                "theme" => { pocket.post(mut t.r, mut t.s, .Change { prefs: pocket.Prefs { theme: c[1].clone(), appearance: if c[2] == "light" { .light } else { .dark }, ..t.s.prefs.clone() } }); run_for(mut t, 60) }
+                "image" => pocket.post(mut t.r, mut t.s, .Image { area: c[1].clone(), name: "picture.png", data: std.sys.Fs.read(c[2]) ?? [] })
+                "say" => for u in t.g.opened { std.sys.Stdio.eprintln(u) }
+                _ => {}
+            }
+        }
+        t.r.close()
+        0
+    }
+}

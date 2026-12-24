@@ -1,0 +1,188 @@
+namespace pocket
+
+const MINUTE: i64 = 60_000
+const HOUR: i64 = 3_600_000
+const DAY: i64 = 86_400_000
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"]
+const WEEKDAYS: [str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+
+@derive(Copy)
+pub struct Clock { pub now: i64 = 0, pub zone: i64 = 0 }
+
+@derive(Copy)
+priv struct Date { year: i64, month: i64, day: i64 }
+
+priv fn number(text: str, from: u64, to: u64) -> i64 {
+    let n: i64 = 0
+    for i in from..std.num.min(to, text.len()) {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' { n = n * 10 + (c - '0').to_i64() }
+    }
+    n
+}
+
+priv fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let of_era = y - era * 400
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+priv fn date_of(days: i64) -> Date {
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    Date { year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day: doy - (153 * mp + 2) / 5 + 1 }
+}
+
+pub fn time_of(iso: str) -> i64 {
+    if iso.len() < 19 { return 0 }
+    let days = days_of(number(iso, 0, 4), number(iso, 5, 7), number(iso, 8, 10))
+    let at = days * DAY + number(iso, 11, 13) * HOUR + number(iso, 14, 16) * MINUTE + number(iso, 17, 19) * 1000
+    let i: u64 = 19
+    while i < iso.len() && iso.byte(i) != '+' && iso.byte(i) != '-' && iso.byte(i) != 'Z' { i += 1 }
+    if i + 5 < iso.len() && iso.byte(i) != 'Z' {
+        let shift = number(iso, i + 1, i + 3) * HOUR + number(iso, i + 4, i + 6) * MINUTE
+        at = if iso.byte(i) == '+' { at - shift } else { at + shift }
+    }
+    at
+}
+
+pub fn Clock.ago(c: Clock, at: i64) -> str {
+    let gap = std.num.max(0, c.now - at)
+    if gap < MINUTE { return "now" }
+    if gap < HOUR { return "${gap / MINUTE}m" }
+    if gap < DAY { return "${gap / HOUR}h" }
+    if gap < 30 * DAY { return "${gap / DAY}d" }
+    let d = date_of((at + c.zone * 1000) / DAY)
+    let day = "${d.day} ${MONTHS[(d.month - 1).to_u64()]}"
+    if d.year == date_of((c.now + c.zone * 1000) / DAY).year { day } else { "$day ${d.year}" }
+}
+
+pub fn Clock.age(c: Clock, iso: str) -> str { c.ago(time_of(iso)) }
+
+pub fn Clock.since(c: Clock, iso: str) -> str {
+    let gap = c.now - time_of(iso)
+    if gap < MINUTE { "just now" } else if gap < 30 * DAY { "${c.age(iso)} ago" } else { c.age(iso) }
+}
+
+pub fn Clock.day_label(c: Clock, iso: str) -> str {
+    let day = (time_of(iso) + c.zone * 1000) / DAY
+    let gap = (c.now + c.zone * 1000) / DAY - day
+    if gap <= 0 { return "Today" }
+    if gap == 1 { return "Yesterday" }
+    let d = date_of(day)
+    "${WEEKDAYS[(day % 7).to_u64()]} ${d.day} ${MONTHS[(d.month - 1).to_u64()]}"
+}
+
+pub fn Clock.took(c: Clock, from: Option<str>, to: Option<str>) -> str {
+    let .Some(began) = from else { return "" }
+    let end = match to { .Some(t) => time_of(t), .None => c.now }
+    let seconds = std.num.max(0, (end - time_of(began) + 500) / 1000)
+    if seconds < 60 { return "${seconds}s" }
+    let minutes = seconds / 60
+    if minutes < 60 { return if seconds % 60 == 0 { "${minutes}m" } else { "${minutes}m ${seconds % 60}s" } }
+    if minutes % 60 == 0 { "${minutes / 60}h" } else { "${minutes / 60}h ${minutes % 60}m" }
+}
+
+pub fn plural(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+pub fn split_path(path: str) -> (str, str) {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { cut = i + 1 } }
+    (path[0..cut].clone(), path[cut..path.len()].clone())
+}
+
+pub fn initials(name: str) -> str {
+    let out = ""
+    for word in name.split(" ") {
+        if out.len() >= 2 || word.is_empty() { continue }
+        let end = next_char(word, 0)
+        out.push(word[0..end])
+    }
+    out.upper()
+}
+
+pub fn next_char(text: str, at: u64) -> u64 {
+    let to = at + 1
+    while to < text.len() && text.byte(to) & 0xC0 == 0x80 { to += 1 }
+    to
+}
+
+pub fn vote_label(vote: i64) -> str {
+    match vote { 10 => "Approved", 5 => "Approved with suggestions", -5 => "Waiting for author", -10 => "Rejected", _ => "No vote" }
+}
+pub fn strategy_label(s: Strategy) -> str {
+    match s { .noFastForward => "Merge commit", .squash => "Squash commit", .rebase => "Rebase and fast-forward", .rebaseMerge => "Rebase with merge commit" }
+}
+pub fn strategy_id(s: Strategy) -> str {
+    match s { .noFastForward => "noFastForward", .squash => "squash", .rebase => "rebase", .rebaseMerge => "rebaseMerge" }
+}
+pub fn thread_label(s: ThreadStatus) -> str {
+    match s { .active => "Active", .pending => "Pending", .fixed => "Resolved", .wontFix => "Won't fix", .closed => "Closed", .byDesign => "By design", .unknown => "Comment" }
+}
+pub fn thread_id(s: ThreadStatus) -> str {
+    match s { .active => "active", .pending => "pending", .fixed => "fixed", .wontFix => "wontFix", .closed => "closed", .byDesign => "byDesign", .unknown => "unknown" }
+}
+pub fn check_label(s: CheckState) -> str { match s { .passed => "Passed", .failed => "Failed", .running => "Running", .waiting => "Not met" } }
+pub fn run_label(s: RunState) -> str {
+    match s {
+        .queued => "Queued",
+        .waiting => "Waiting for approval",
+        .running => "Running",
+        .passed => "Succeeded",
+        .warning => "Succeeded with issues",
+        .failed => "Failed",
+        .canceled => "Canceled",
+        .skipped => "Skipped"
+    }
+}
+
+pub fn holds(text: str, part: str) -> bool { part.is_empty() || text.lower().contains(part.lower()) }
+
+pub fn encode(text: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~' { out.push(text[i..i + 1]) }
+        else { let (hi, lo) = ((b >> 4u8).to_u64(), (b & 15u8).to_u64()); out.push("%${hex[hi..hi + 1]}${hex[lo..lo + 1]}") }
+    }
+    out
+}
+
+pub fn quoted(text: str) -> str { std.json.encode<str>(text) }
+
+/// A JSON object of parts already in JSON.
+pub fn object(parts: Vec<(str, str)>) -> str {
+    let out = "{"
+    for i in 0..parts.len() {
+        if i > 0 { out.push(",") }
+        out.push("${quoted(parts[i].0)}:${parts[i].1}")
+    }
+    out.push("}")
+    out
+}
+
+test "times read as the web app writes them" {
+    let c = Clock { now: time_of("2026-12-24T12:00:00Z") }
+    assert c.now == 1_798_113_600_000
+    assert time_of("2026-12-24T13:00:00.5+01:00") == c.now
+    assert c.age("2026-12-24T11:59:30Z") == "now" && c.age("2026-12-24T09:00:00Z") == "3h" && c.age("2026-12-01T09:00:00Z") == "23d"
+    assert c.age("2026-02-03T09:00:00Z") == "3 Feb" && c.age("2025-02-03T09:00:00Z") == "3 Feb 2025"
+    assert c.day_label("2026-12-24T01:00:00Z") == "Today" && c.day_label("2026-12-23T23:00:00Z") == "Yesterday" && c.day_label("2026-12-21T10:00:00Z") == "Mon 21 Dec"
+    assert c.took(.Some("2026-12-24T11:00:00Z"), .Some("2026-12-24T11:03:17Z")) == "3m 17s" && c.took(.Some("2026-12-24T10:00:00Z"), .None) == "2h"
+}
+
+test "names, paths and escapes" {
+    assert initials("Ana Torres") == "AT" && initials("sam") == "S" && initials("") == ""
+    let (dir, name) = split_path("src/a b/c.ts")
+    assert dir == "src/a b/" && name == "c.ts"
+    assert encode("a b/é") == "a%20b%2F%C3%A9"
+    assert object([("a", quoted("x\"y")), ("b", "true")]) == "{\"a\":\"x\\\"y\",\"b\":true}"
+}

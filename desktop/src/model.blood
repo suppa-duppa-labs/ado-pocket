@@ -1,0 +1,331 @@
+namespace pocket
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PrStatus { active, completed, abandoned }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Group { review, mine, other }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Strategy { noFastForward, squash, rebase, rebaseMerge }
+@derive(Copy, Eq, Show, std.Json)
+pub enum ThreadStatus { active, pending, fixed, wontFix, closed, byDesign, unknown }
+@derive(Copy, Eq, Show, std.Json)
+pub enum CheckState { passed, failed, running, waiting }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Side { left, right }
+@derive(Copy, Eq, Show, std.Json)
+pub enum EventKind { vote, push, reviewers, status, other }
+@derive(Copy, Eq, Show, std.Json)
+pub enum FileStatus { added, deleted, modified, renamed }
+@derive(Copy, Eq, Show, std.Json)
+pub enum RunState { queued, waiting, running, passed, warning, failed, canceled, skipped }
+@derive(Copy, Eq, Show, std.Json)
+pub enum ParameterKind { text, number, boolean, choice }
+
+@derive(Eq, std.Json)
+pub struct Person { pub id: str, pub name: str }
+@derive(Eq, std.Json)
+pub struct Reviewer { pub id: str, pub name: str, pub vote: i64, pub required: bool, pub team: bool }
+@derive(Eq, std.Json)
+pub struct Repo { pub id: str, pub name: str, pub short: str, pub defaultBranch: str }
+
+@derive(std.Json)
+pub struct Session {
+    pub signedIn: bool
+    pub needsSetup: bool = false
+    pub me: Option<Person> = .None
+    pub azure: str = "ok"
+    pub adoUrl: str = ""
+}
+
+@derive(std.Json)
+pub struct PrSummary {
+    pub id: u64
+    pub repo: Repo
+    pub title: str
+    pub author: Person
+    pub status: PrStatus
+    pub isDraft: bool
+    pub source: str
+    pub target: str
+    pub createdAt: str
+    pub closedAt: Option<str> = .None
+    pub reviewers: Vec<Reviewer>
+    pub group: Group
+    pub conflicts: bool
+    pub autoComplete: bool
+    pub headSha: str
+    pub activeThreads: u64
+    pub failedChecks: u64
+    pub unread: bool
+}
+@derive(std.Json)
+pub struct PrPage { pub prs: Vec<PrSummary>, pub refreshedAt: i64 = 0, pub more: bool = false }
+
+@derive(std.Json)
+pub struct Check {
+    pub id: str
+    pub name: str
+    pub state: CheckState
+    pub blocking: bool
+    pub url: Option<str> = .None
+    pub run: Option<u64> = .None
+    pub canRequeue: bool = false
+}
+@derive(std.Json)
+pub struct Comment {
+    pub id: u64
+    pub author: Person
+    pub content: str
+    pub createdAt: str
+    pub edited: bool = false
+    pub likes: Vec<Person>
+    pub mine: bool
+}
+@derive(Eq, std.Json)
+pub struct Anchor { pub path: str, pub side: Option<Side> = .None, pub start: u64 = 0, pub end: u64 = 0 }
+@derive(std.Json)
+pub struct Thread { pub id: u64, pub status: ThreadStatus, pub anchor: Option<Anchor> = .None, pub comments: Vec<Comment> }
+@derive(std.Json)
+pub struct TimelineEvent { pub id: u64, pub at: str, pub kind: EventKind, pub actor: Option<Person> = .None, pub text: str }
+@derive(std.Json)
+pub struct Update { pub id: u64, pub head: str, pub base: str, pub at: str, pub author: Person }
+@derive(std.Json)
+pub struct Commit { pub sha: str, pub subject: str, pub body: str, pub author: str, pub at: str }
+@derive(std.Json)
+pub struct WorkItem { pub id: u64, pub title: str, pub r#type: str, pub state: str, pub url: str }
+@derive(std.Json)
+pub struct Completion { pub strategy: Strategy, pub deleteSource: bool, pub transitionWorkItems: bool, pub message: str }
+
+@derive(std.Json)
+pub struct PrDetail {
+    pub id: u64
+    pub repo: Repo
+    pub title: str
+    pub author: Person
+    pub status: PrStatus
+    pub isDraft: bool
+    pub source: str
+    pub target: str
+    pub createdAt: str
+    pub closedAt: Option<str> = .None
+    pub reviewers: Vec<Reviewer>
+    pub group: Group
+    pub conflicts: bool
+    pub autoComplete: bool
+    pub headSha: str
+    pub baseSha: str
+    pub description: str
+    pub updates: Vec<Update>
+    pub commits: Vec<Commit>
+    pub checks: Vec<Check>
+    pub threads: Vec<Thread>
+    pub timeline: Vec<TimelineEvent>
+    pub workItems: Vec<WorkItem>
+    pub labels: Vec<str>
+    pub conflictFiles: Vec<str>
+    pub canMerge: bool = false
+    pub canEdit: bool = false
+    pub canBypass: bool = false
+    pub completion: Completion
+    pub lastVotedUpdate: Option<u64> = .None
+    pub mergeError: Option<str> = .None
+    pub mentions: Map<str, str>
+    pub url: str
+}
+
+@derive(std.Json)
+pub struct ChangedFile {
+    pub path: str
+    pub oldPath: Option<str> = .None
+    pub status: FileStatus
+    pub oldSha: Option<str> = .None
+    pub newSha: Option<str> = .None
+    pub additions: u64
+    pub deletions: u64
+    pub binary: bool
+    pub viewed: bool
+}
+@derive(std.Json)
+pub struct FileSet { pub base: str, pub head: str, pub files: Vec<ChangedFile> }
+
+/// A stretch of a line: its text, its syntax class (`' '` for none) and whether the change touched it.
+pub struct Token { pub text: str, pub class: u8 = ' ', pub changed: bool = false }
+
+priv fn blanks(bytes: [u8], mut at: u64) {
+    while at < bytes.len() && (bytes[at] == ' ' || bytes[at] == '\n' || bytes[at] == '\r' || bytes[at] == '\t') { at += 1 }
+}
+
+priv fn expect(bytes: [u8], mut at: u64, c: u8) fails { std.json.Bad } {
+    blanks(bytes, mut at)
+    if at >= bytes.len() || bytes[at] != c { fail std.json.Bad { at, field: .None, expected: "a tuple", found: .Missing } }
+    at += 1
+}
+
+priv fn follows(bytes: [u8], mut at: u64) -> bool {
+    blanks(bytes, mut at)
+    if at < bytes.len() && bytes[at] == ',' { at += 1; true } else { false }
+}
+
+impl std.Json for Token {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.text, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Token fails { std.json.Bad } { std.Json.from_json_at<Token>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Token fails { std.json.Bad } {
+        expect(bytes, mut at, '[')?
+        let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
+        let class: u8 = ' '
+        let changed = false
+        if follows(bytes, mut at) {
+            let name = std.Json.from_json_at<Option<str>>(bytes, mut at, depth)? ?? ""
+            if name.len() > 0 { class = name.byte(0) }
+            if follows(bytes, mut at) { changed = (std.Json.from_json_at<Option<u64>>(bytes, mut at, depth)? ?? 0) == 1 }
+        }
+        expect(bytes, mut at, ']')?
+        Token { text: move text, class, changed }
+    }
+    fn absent() -> Token fails { std.json.Bad } { fail std.json.Bad { at: 0, field: .None, expected: "a token", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct DiffLine { pub t: str, pub o: Option<u64> = .None, pub n: Option<u64> = .None, pub s: Vec<Token> }
+@derive(std.Json)
+pub struct Hunk { pub context: str, pub oldStart: u64, pub newStart: u64, pub lines: Vec<DiffLine> }
+@derive(std.Json)
+pub struct FileDiff { pub kind: str, pub hunks: Vec<Hunk> = [], pub newTotal: u64 = 0, pub longest: u64 = 0 }
+
+@derive(std.Json)
+pub struct Draft { pub id: str, pub anchor: Option<Anchor> = .None, pub content: str }
+
+@derive(std.Json)
+pub struct ServerEvent {
+    pub r#type: str
+    pub id: u64 = 0
+    pub about: str = ""
+    pub title: str = ""
+    pub body: str = ""
+    pub path: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct GitRef { pub name: str, pub tag: bool }
+@derive(std.Json)
+pub struct Pipeline { pub id: u64, pub name: str, pub repoId: str, pub repo: str, pub deploys: bool, pub canRun: bool = false }
+@derive(std.Json)
+pub struct PipelineName { pub id: u64, pub name: str, pub repoId: str }
+@derive(std.Json)
+pub struct Parameter { pub name: str, pub label: str, pub kind: ParameterKind, pub initial: str, pub choices: Vec<str> }
+@derive(std.Json)
+pub struct StageSummary { pub ref: str, pub name: str, pub state: RunState }
+@derive(std.Json)
+pub struct RunSummary {
+    pub id: u64
+    pub number: str
+    pub pipeline: PipelineName
+    pub title: str
+    pub ref: Option<GitRef> = .None
+    pub sha: str
+    pub by: Option<Person> = .None
+    pub queuedAt: str
+    pub stages: Vec<StageSummary>
+    pub needsMe: bool
+    pub state: RunState
+    pub startedAt: Option<str> = .None
+    pub finishedAt: Option<str> = .None
+}
+@derive(std.Json)
+pub struct RunPage { pub runs: Vec<RunSummary>, pub more: bool = false }
+@derive(std.Json)
+pub struct Step {
+    pub id: str
+    pub name: str
+    pub log: Option<u64> = .None
+    pub errors: Vec<str>
+    pub state: RunState
+    pub startedAt: Option<str> = .None
+    pub finishedAt: Option<str> = .None
+}
+@derive(std.Json)
+pub struct Job { pub id: str, pub name: str, pub steps: Vec<Step>, pub state: RunState, pub startedAt: Option<str> = .None, pub finishedAt: Option<str> = .None }
+@derive(std.Json)
+pub struct Approval { pub id: str, pub instructions: str, pub mine: bool, pub approvers: Vec<str> }
+@derive(std.Json)
+pub struct Stage {
+    pub ref: str
+    pub name: str
+    pub state: RunState
+    pub startedAt: Option<str> = .None
+    pub finishedAt: Option<str> = .None
+    pub attempt: u64
+    pub jobs: Vec<Job>
+    pub approval: Option<Approval> = .None
+}
+@derive(std.Json)
+pub struct RunChange { pub sha: str, pub subject: str, pub author: str, pub pr: Option<u64> = .None }
+@derive(std.Json)
+pub struct RunDetail {
+    pub id: u64
+    pub number: str
+    pub pipeline: PipelineName
+    pub title: str
+    pub ref: Option<GitRef> = .None
+    pub sha: str
+    pub by: Option<Person> = .None
+    pub queuedAt: str
+    pub needsMe: bool
+    pub state: RunState
+    pub startedAt: Option<str> = .None
+    pub finishedAt: Option<str> = .None
+    pub stages: Vec<Stage>
+    pub canRun: bool = false
+    pub canCancel: bool = false
+    pub parameters: Map<str, str>
+    pub changes: Vec<RunChange>
+    pub url: str
+}
+
+pub struct LogLine { pub text: str, pub kind: u8 = ' ' }
+
+impl std.Json for LogLine {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.text, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> LogLine fails { std.json.Bad } { std.Json.from_json_at<LogLine>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> LogLine fails { std.json.Bad } {
+        let t = std.Json.from_json_at<Token>(bytes, mut at, depth)?
+        LogLine { text: t.text.clone(), kind: t.class }
+    }
+    fn absent() -> LogLine fails { std.json.Bad } { fail std.json.Bad { at: 0, field: .None, expected: "a log line", found: .Missing } }
+}
+@derive(std.Json)
+pub struct StepLog { pub lines: Vec<LogLine>, pub skipped: u64 = 0 }
+
+@derive(std.Json)
+pub struct LatestRun { pub run: u64, pub number: str, pub state: RunState }
+@derive(std.Json)
+pub struct Deployment { pub pipeline: PipelineName, pub live: Option<RunSummary> = .None, pub liveAt: Option<str> = .None, pub latest: Option<LatestRun> = .None }
+@derive(std.Json)
+pub struct Environment { pub id: u64, pub name: str, pub deployments: Vec<Deployment> }
+
+@derive(std.Json)
+pub struct Problem { pub error: str = "" }
+@derive(std.Json)
+pub struct NewId { pub id: u64 }
+@derive(std.Json)
+pub struct NewBranch { pub branch: str }
+@derive(std.Json)
+pub struct NewFile { pub url: str }
+@derive(std.Json)
+pub struct NewToken { pub token: str }
+
+test "reads a diff with token tuples" {
+    let d = std.json.decode<FileDiff>(r#"{"kind":"text","hunks":[{"context":"","oldStart":1,"newStart":1,"lines":[{"t":"+","o":null,"n":3,"s":[["let ","k"],["x"],["1","c",1]]}]}],"newTotal":9,"longest":7}"#)?
+    assert d.hunks[0].lines[0].n == .Some(3) && d.hunks[0].lines[0].o == .None
+    let s = d.hunks[0].lines[0].s.view_of()
+    assert s.len() == 3 && s[0].class == 'k' && !s[0].changed && s[1].class == ' ' && s[2].changed
+}
+
+test "reads anchors, log lines and enums" {
+    let t = std.json.decode<Thread>(r#"{"id":4,"status":"wontFix","anchor":{"path":"a.ts","side":"left","start":2,"end":3},"comments":[]}"#)?
+    assert t.status is .wontFix && t.anchor == .Some(Anchor { path: "a.ts", side: .Some(.left), start: 2, end: 3 })
+    let whole = std.json.decode<Thread>(r#"{"id":4,"status":"active","anchor":{"path":"a.ts"},"comments":[]}"#)?
+    assert whole.anchor == .Some(Anchor { path: "a.ts" })
+    let log = std.json.decode<StepLog>(r#"{"lines":[["boom","error"],["fine"]],"skipped":0}"#)?
+    assert log.lines[0].kind == 'e' && log.lines[1].kind == ' '
+}

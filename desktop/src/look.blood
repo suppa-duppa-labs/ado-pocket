@@ -1,0 +1,71 @@
+namespace pocket
+
+pub const SMALL: f32 = 11.5
+pub const BODY: f32 = 13.0
+pub const CODE: f32 = 12.0
+
+/// A picture with its half and quarter, because the window only smooths a picture drawn near its own size.
+@derive(Copy)
+pub struct Shot {
+    pub id: ui.ImageId = ui.ImageId.none()
+    pub half: ui.ImageId = ui.ImageId.none()
+    pub quarter: ui.ImageId = ui.ImageId.none()
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub pixels: f32 = 0.0
+    pub failed: bool = false
+}
+
+pub fn Shot.at(s: Shot, wide: f32) -> ui.ImageId {
+    let need = wide * 2.0
+    if s.pixels / 4.0 >= need { s.quarter } else if s.pixels / 2.0 >= need { s.half } else { s.id }
+}
+
+pub struct Look {
+    pub p: Palette
+    pub worn: str = ""
+    pub widths: Widths
+    pub docs: Map<u64, Doc> = std.Map.new<u64, Doc>()
+    pub shots: Map<str, Shot> = std.Map.new<str, Shot>()
+    pub wanted: Vec<str> = []
+    pub diff: DiffLook
+    pub log: LogLook
+    pub spots: Map<str, ui.Id> = std.Map.new<str, ui.Id>()
+    pub bar: BarRoom = BarRoom {}
+}
+
+@derive(Copy, Eq)
+pub struct BarRoom { pub left: f32 = 0.0, pub left_w: f32 = 0.0, pub right: f32 = 0.0, pub right_w: f32 = 0.0 }
+
+pub fn Look.new(p: Palette) -> Look { Look { p, widths: Widths {}, diff: DiffLook.new(), log: LogLook.new() } }
+
+pub fn Look.dress(mut look: Look, s: State) {
+    let dark = s.dark()
+    let worn = "${s.prefs.theme}$dark"
+    if look.worn == worn { return }
+    look.worn = worn
+    look.p = palette_of(s.prefs.theme, dark)
+    look.docs = []
+    look.diff.stale = true
+}
+
+@derive(Copy)
+pub struct Inks { pub text: ui.Color, pub muted: ui.Color, pub faint: ui.Color, pub good: ui.Color, pub bad: ui.Color, pub warn: ui.Color, pub link: ui.Color, pub merged: ui.Color }
+
+pub fn Look.inks(look: Look, on: bool = false) -> Inks {
+    let p = look.p
+    if on { Inks { text: p.on_accent, muted: p.on_accent_muted, faint: p.on_accent_muted, good: p.on_accent, bad: p.on_accent, warn: p.on_accent, link: p.on_accent, merged: p.on_accent } }
+    else { Inks { text: p.text, muted: p.muted, faint: p.faint, good: p.good, bad: p.bad, warn: p.warn, link: p.link, merged: p.merged } }
+}
+
+pub fn Look.body(_look: Look) -> ui.Font { regular(BODY) }
+pub fn regular(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_REGULAR) }
+pub fn medium(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MEDIUM) }
+pub fn semibold(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_SEMIBOLD) }
+pub fn mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+pub fn font_size(f: ui.Font) -> f32 { if f.size_pt > 0.0 { f.size_pt } else { 13.0 * f.scale } }
+pub fn is_mono(f: ui.Font) -> bool { f.face == ui.FACE_MONO }
+pub fn font_bits(f: ui.Font) -> u64 { f.face.to_u64() << 32 | f.size_pt.to_bits().to_u64() }
+pub fn line_of(f: ui.Font) -> f32 { std.f32.ceil(font_size(f) * 1.38) }
+pub fn inset(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom, specified: true } }
+pub fn clear() -> ui.Color { ui.Color.clear() }

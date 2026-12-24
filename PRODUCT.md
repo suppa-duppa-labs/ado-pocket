@@ -1,6 +1,6 @@
 # ADO Pocket
 
-An installable web app for reviewing and completing the pull requests of an Azure DevOps project, and following its pipelines.
+An installable web app, with a native app for the Mac, for reviewing and completing the pull requests of an Azure DevOps project, and following its pipelines.
 
 ## User
 
@@ -11,7 +11,7 @@ Reviews happen on a computer at a desk and on a phone everywhere else.
 
 - Show what needs a review, what is mine, and everything else, as three separate groups.
 - Read diffs quickly, comment on lines, vote, and complete pull requests, including past an unmet policy where permitted.
-- Open screenshots full screen with natural zooming.
+- Open screenshots full screen with natural zooming, and compare several next to each other.
 - Follow deployments: what runs in each environment, what is in progress, why a run failed, and approve, rerun, cancel or start runs.
 
 ## Look

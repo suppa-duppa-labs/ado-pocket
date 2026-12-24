@@ -1,0 +1,171 @@
+namespace pocket
+
+pub fn problem(status: i32, body: [u8]) -> str {
+    if status == 0 { return "ADO Pocket's server can't be reached" }
+    let said = try { std.json.decode<Problem>(std.text.from_utf8_lossy(body))?.error } catch { std.json.Bad { .. } => "" }
+    if said.is_empty() { "The server answered with an error ($status)" } else { said }
+}
+
+pub fn settle<T: std.Json>(mut slot: Loaded<T>, status: i32, body: [u8]) -> bool {
+    if status != 200 { slot.why = problem(status, body); return false }
+    try {
+        slot.value = .Some(std.json.decode<T>(std.text.from_utf8_lossy(body))?)
+        slot.why = ""
+        slot.rev += 1
+        true
+    } catch { std.json.Bad { .. } => { slot.why = "The server's answer could not be read"; false } }
+}
+
+pub fn read<T: std.Json>(status: i32, body: [u8]) -> Option<T> {
+    if status != 200 { return .None }
+    try { .Some(std.json.decode<T>(std.text.from_utf8_lossy(body))?) } catch { std.json.Bad { .. } => .None }
+}
+
+pub fn status_id(s: PrStatus) -> str { match s { .active => "active", .completed => "completed", .abandoned => "abandoned" } }
+
+pub fn State.load_prs(mut s: State, status: PrStatus, skip: u64 = 0) {
+    let more = if skip > 0 { "&skip=$skip" } else { "" }
+    s.net.ask(.Prs { status, skip }, "GET", "/api/prs?status=${status_id(status)}$more")
+}
+
+pub fn State.load_runs(mut s: State, view: RunsView, before: str = "") {
+    if view is .environments { s.net.ask(.Environments, "GET", "/api/environments"); return }
+    let kind = if view is .all { "all" } else { "deployments" }
+    let repos = ""
+    for r in s.prefs.repos { if !repos.is_empty() { repos.push(",") }; repos.push(r) }
+    let older = if before.is_empty() { "" } else { "&before=${encode(before)}" }
+    s.net.ask(.Runs { view, more: !before.is_empty() }, "GET", "/api/runs?kind=$kind&repos=${encode(repos)}$older")
+}
+
+pub fn State.load_pr(mut s: State, id: u64) {
+    s.net.ask(.Pr { id }, "GET", "/api/prs/$id")
+    s.net.ask(.Drafts { pr: id }, "GET", "/api/prs/$id/drafts")
+    s.net.ask(.PrRuns { id }, "GET", "/api/prs/$id/runs")
+}
+
+pub fn State.load_run(mut s: State, id: u64) { s.net.ask(.Run { id }, "GET", "/api/runs/$id") }
+
+pub fn State.load_everything(mut s: State) {
+    s.net.ask(.Session, "GET", "/api/session")
+    s.net.ask(.Repos, "GET", "/api/repos")
+    s.net.ask(.Pipelines, "GET", "/api/pipelines")
+    s.load_prs(.active)
+    if !(s.status is .active) { s.load_prs(s.status) }
+    s.load_runs(.deployments)
+    if !(s.prefs.runsView is .deployments) { s.load_runs(s.prefs.runsView) }
+    if s.pr is .Some(p) { s.load_pr(p.id) }
+    if s.run is .Some(r) { s.load_run(r.id) }
+}
+
+pub fn files_query(pr: PrDetail, c: Compare) -> str {
+    if !c.commit.is_empty() { return "commit=${c.commit}" }
+    if pr.baseSha.is_empty() || pr.headSha.is_empty() { return "" }
+    let range = "base=${pr.baseSha}&head=${pr.headSha}"
+    if c.since is .Some(id) { for u in pr.updates { if u.id == id { return "$range&sinceHead=${u.head}&sinceBase=${u.base}" } } }
+    range
+}
+
+pub fn State.load_files(mut s: State) {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let query = files_query(d, p.compare)
+    if query.is_empty() { return }
+    let (id, compare) = (p.id, p.compare.clone())
+    s.net.ask(.Files { pr: id, compare }, "GET", "/api/prs/$id/files?$query")
+}
+
+pub fn diff_key(set: FileSet, f: ChangedFile, ignore: bool) -> str { "${set.base}..${set.head}:${f.path}:${f.newSha ?? ""}:$ignore" }
+
+pub fn PrView.file_at(p: PrView) -> Option<u64> {
+    let .Some(path) = p.file else { return .None }
+    let .Some(set) = p.files.value else { return .None }
+    for i in 0..set.files.len() { if set.files[i].path == path { return .Some(i) } }
+    .None
+}
+
+pub fn State.shown_diff(s: State) -> str {
+    let .Some(p) = s.pr else { return "" }
+    let .Some(at) = p.file_at() else { return "" }
+    let .Some(set) = p.files.value else { return "" }
+    diff_key(set, set.files[at], s.prefs.ignoreSpace)
+}
+
+pub fn State.load_diff(mut s: State, at: u64) {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    let .Some(set) = p.files.value else { return }
+    let .Some(f) = set.files.get_view(at) else { return }
+    let key = diff_key(set, f, s.prefs.ignoreSpace)
+    if p.diffs.get_view_str(key) is .Some(had) { if had.diff.why.is_empty() { return } }
+    let path = "/api/repos/${d.repo.id}/diff?base=${set.base}&head=${set.head}&path=${encode(f.path)}"
+    if f.oldPath is .Some(old) { path.push("&oldPath=${encode(old)}") }
+    if f.oldSha is .Some(sha) { path.push("&oldSha=$sha") }
+    if f.newSha is .Some(sha) { path.push("&newSha=$sha") }
+    if s.prefs.ignoreSpace { path.push("&space=ignore") }
+    if s.net.asking(path) { return }
+    let id = p.id
+    s.net.ask(.Diff { pr: id, key }, "GET", path)
+}
+
+pub fn State.load_parameters(mut s: State, pipeline: u64, ref: GitRef) -> str {
+    let key = "$pipeline:${ref.tag}:${ref.name}"
+    let path = "/api/pipelines/$pipeline/parameters?ref=${encode(ref.name)}&tag=${ref.tag}"
+    if !s.parameters.contains_str(key) && !s.net.asking(path) { s.net.ask(.Parameters { key: key.clone() }, "GET", path) }
+    key
+}
+
+pub fn State.load_branches(mut s: State, repo: str) {
+    if repo.is_empty() { return }
+    s.net.ask(.Branches { repo: repo.clone() }, "GET", "/api/repos/$repo/branches")
+}
+pub fn State.load_tags(mut s: State, repo: str) {
+    if repo.is_empty() { return }
+    s.net.ask(.Tags { repo: repo.clone() }, "GET", "/api/repos/$repo/tags")
+}
+pub fn State.load_people(mut s: State, query: str) {
+    let q = query.trim()
+    if q.len() < 2 || s.people.contains_str(q) { return }
+    s.net.ask(.People { query: q.clone() }, "GET", "/api/people?q=${encode(q)}")
+}
+
+pub fn snippet_of(p: PrView, t: Thread) -> Option<(str, str)> {
+    let .Some(a) = t.anchor else { return .None }
+    let .Some(side) = a.side else { return .None }
+    let .Some(d) = p.detail.value else { return .None }
+    let .Some(set) = p.files.value else { return .None }
+    for f in set.files {
+        if f.path != a.path && (f.oldPath ?? "") != a.path { continue }
+        let .Some(sha) = (if side is .left { f.oldSha.clone() } else { f.newSha.clone() }) else { return .None }
+        let from = if a.end > 4 { std.num.max(a.start, a.end - 4) } else { a.start }
+        return .Some(("$sha:$from:${a.end}", "/api/repos/${d.repo.id}/lines?path=${encode(a.path)}&sha=$sha&from=$from&to=${a.end}"))
+    }
+    .None
+}
+
+pub fn State.load_snippets(mut s: State) {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    if !p.compare.commit.is_empty() || !(p.compare.since is .None) { return }
+    let asks: Vec<(str, str)> = []
+    for t in d.threads { if snippet_of(p, t) is .Some(want) { if !s.snippets.contains_str(want.0) && !s.net.asking(want.1) { asks.push(want) } } }
+    for a in asks { s.net.ask(.Snippet { key: a.0.clone() }, "GET", a.1) }
+}
+
+pub fn State.step_of(s: State) -> Option<Step> {
+    let .Some(r) = s.run else { return .None }
+    let .Some(id) = r.step else { return .None }
+    let .Some(d) = r.detail.value else { return .None }
+    for stage in d.stages { for job in stage.jobs { for step in job.steps { if step.id == id { return .Some(step.clone()) } } } }
+    .None
+}
+
+pub fn is_active(state: RunState) -> bool { state is .queued | .waiting | .running }
+
+pub fn State.load_log(mut s: State) {
+    let .Some(step) = s.step_of() else { return }
+    let .Some(log) = step.log else { return }
+    let .Some(r) = s.run else { return }
+    if r.logs.contains(log) && !is_active(step.state) { return }
+    let run = r.id
+    s.net.ask(.Log { run, log }, "GET", "/api/runs/$run/logs/$log")
+}
