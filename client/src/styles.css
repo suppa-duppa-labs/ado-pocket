@@ -2231,6 +2231,167 @@ select:focus-visible {
 .pswp__top-bar {
   top: var(--safe-top);
 }
+.pswp__button.pswp__button--compare,
+.compare-toggle {
+  width: auto;
+  height: 32px;
+  margin: 14px 4px;
+  padding: 0 14px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.16);
+  color: #fff;
+  font: 600 13px / 32px var(--font);
+  opacity: 1;
+}
+.compare-toggle[aria-pressed="true"] {
+  background: #fff;
+  color: #000;
+}
+
+.compare {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: var(--safe-top) 0 0;
+  border: 0;
+  outline: 0;
+  background: rgb(0 0 0 / var(--fade, 1));
+  color: #fff;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.compare::backdrop {
+  background: none;
+}
+.compare {
+  transition: opacity 200ms var(--ease);
+}
+@starting-style {
+  .compare {
+    opacity: 0;
+  }
+}
+.compare.closing {
+  opacity: 0;
+}
+.compare-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 60px;
+  flex: none;
+}
+.compare-close {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 60px;
+  margin-right: 6px;
+  color: #fff;
+}
+.compare-bar button:focus-visible,
+.compare-strip button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.compare-stage {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  gap: 12px;
+  place-content: center;
+  min-height: 0;
+  margin: 0 12px calc(12px + var(--safe-bottom));
+  translate: 0 var(--pull, 0px);
+}
+.compare[data-settle] .compare-stage {
+  transition: translate 280ms var(--ease);
+}
+.compare-stage[data-zoomed] {
+  cursor: grab;
+}
+.compare-stage[data-zoomed]:active {
+  cursor: grabbing;
+}
+.compare-stage figure {
+  margin: 0;
+}
+.compare-stage figcaption {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-stage[data-zoomed] figcaption {
+  top: 0 !important;
+}
+.compare-cell {
+  overflow: hidden;
+}
+.compare-layer {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  height: 100%;
+  transform: translate(var(--x, 0), var(--y, 0)) scale(var(--zoom, 1));
+}
+.compare-stage[data-glide] .compare-layer {
+  transition: transform 280ms var(--ease);
+}
+.compare-layer img {
+  flex: none;
+  max-width: none;
+}
+.compare-strip {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  margin-bottom: var(--safe-bottom);
+  padding: 4px 12px 14px;
+  overflow-x: auto;
+  touch-action: pan-x;
+}
+.compare-strip button {
+  flex: none;
+  width: 72px;
+  height: 52px;
+  border-radius: 6px;
+  overflow: hidden;
+  opacity: 0.5;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3);
+}
+.compare-strip button:first-child {
+  margin-left: auto;
+}
+.compare-strip button:last-child {
+  margin-right: auto;
+}
+.compare-strip button[aria-pressed="true"] {
+  opacity: 1;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.compare-strip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.compare-stage:has(+ .compare-strip) {
+  margin-bottom: 12px;
+}
 
 /* Phone */
 

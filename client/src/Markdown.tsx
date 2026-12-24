@@ -95,6 +95,11 @@ type Props = { text: string; mentions?: Record<string, string> };
 
 const noMentions: Record<string, string> = {};
 
+const columnOf = (el: globalThis.Element) => {
+  const cell = el.closest('td');
+  return cell?.closest('table')?.tHead?.rows[0]?.cells[cell.cellIndex]?.textContent?.trim();
+};
+
 export const Markdown = memo(function Markdown({ text, mentions = noMentions }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const adoUrl = useSession().data?.adoUrl ?? '';
@@ -108,10 +113,11 @@ export const Markdown = memo(function Markdown({ text, mentions = noMentions }: 
   const open = (e: React.MouseEvent) => {
     const button = (e.target as HTMLElement).closest('.picture');
     if (!button || !root.current) return;
-    const buttons = [...root.current.querySelectorAll('.picture')];
+    const all = root.current.closest('.conversation') ?? root.current;
+    const buttons = [...all.querySelectorAll('.markdown .picture')];
     const pictures = buttons.map((b) => {
       const element = b.querySelector('img') as HTMLImageElement;
-      return { src: element.src, alt: element.alt, element };
+      return { src: element.src, alt: columnOf(b) || element.alt, element, row: b.closest('tr') };
     });
     openPictures(pictures, buttons.indexOf(button));
   };

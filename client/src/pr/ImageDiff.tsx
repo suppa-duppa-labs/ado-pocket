@@ -25,6 +25,7 @@ export function ImageDiff({ repoId, file }: { repoId: string; file: ChangedFile 
     openPictures(
       pictures.map((p, i) => ({ ...p, element: images[i] })),
       index,
+      true,
     );
   };
   return (

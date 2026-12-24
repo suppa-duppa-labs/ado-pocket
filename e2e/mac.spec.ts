@@ -289,3 +289,21 @@ test('hands a desktop app its session through the browser', async ({ app }) => {
   expect(((await res.json()) as { token: string }).token).toHaveLength(43);
   desktop.close();
 });
+
+test('compares both versions of a picture, zooming them together', async ({ app }) => {
+  const page = await app.open('/pr/101/changes/docs/shot.png');
+  await page.getByRole('button', { name: 'Open image: Before' }).click();
+  const compare = page.getByRole('dialog', { name: 'Compare images' });
+  await expect(compare.locator('figcaption')).toHaveText(['Before', 'After']);
+  await compare.getByAltText('After').hover();
+  await page.mouse.wheel(0, -300);
+  await expect(compare.locator('.compare-stage')).toHaveAttribute('data-zoomed');
+  await page.keyboard.press('c');
+  await expect(compare).toHaveCount(0);
+  await expect(page.locator('.pswp__caption')).toHaveText('Before');
+  await page.keyboard.press('c');
+  await expect(compare).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(compare).toHaveCount(0);
+  await expect(page).toHaveURL(/docs\/shot\.png$/);
+});

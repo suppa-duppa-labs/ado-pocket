@@ -69,6 +69,25 @@ test('opens pictures full screen, and back closes them', async ({ app }) => {
   await expect(page).toHaveURL(/\/pr\/101$/);
 });
 
+test('compares pictures under each other, and back closes them', async ({ app }) => {
+  const page = await app.open('/pr/101');
+  await page.getByRole('button', { name: 'Open image: After' }).tap();
+  await page.locator('.pswp').getByRole('button', { name: 'Compare' }).tap();
+  const compare = page.getByRole('dialog', { name: 'Compare images' });
+  await expect(page.locator('.pswp')).toHaveCount(0);
+  await expect(compare.locator('figcaption')).toHaveText(['Before', 'After']);
+  const [before, after] = [compare.getByAltText('Before'), compare.getByAltText('After')];
+  await expect(before).toBeInViewport({ ratio: 1 });
+  await expect(after).toBeInViewport({ ratio: 1 });
+  const boxes = [await before.boundingBox(), await after.boundingBox()];
+  expect(boxes[0]?.x).toBe(boxes[1]?.x);
+  expect(boxes[0]?.width).toBe(boxes[1]?.width);
+  await page.goBack();
+  await expect(compare).toHaveCount(0);
+  await expect(here(page).getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/pr\/101$/);
+});
+
 test('rejects with a comment, then merges with a bypass', async ({ app }) => {
   const page = await app.open('/pr/101');
   await here(page).getByRole('button', { name: 'Review', exact: true }).tap();

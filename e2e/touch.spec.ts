@@ -44,3 +44,22 @@ test('pinching zooms an open picture', async ({ app }) => {
   }).toPass();
   expect(await zoom(page)).toBe(1);
 });
+
+test('pinching one of the compared pictures zooms them all', async ({ app }) => {
+  const page = await app.open('/pr/101');
+  await page.getByRole('button', { name: 'Open image: Before' }).tap();
+  await page.locator('.pswp').getByRole('button', { name: 'Compare' }).tap();
+  const compare = page.getByRole('dialog', { name: 'Compare images' });
+  const widths = () =>
+    compare
+      .locator('.compare-cell img')
+      .evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().width)));
+  const [whole = 0] = await widths();
+  await expect(async () => {
+    await spreadFingers(page);
+    const [before = 0, after = 0] = await widths();
+    expect(before).toBeGreaterThan(whole * 1.5);
+    expect(after).toBe(before);
+  }).toPass();
+  expect(await zoom(page)).toBe(1);
+});

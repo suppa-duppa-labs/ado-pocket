@@ -1,11 +1,19 @@
 import PhotoSwipe from 'photoswipe';
 import 'photoswipe/style.css';
+import { beside, type Size } from './arrange';
+import { openCompare } from './Compare';
 
-export type Picture = { src: string; alt: string; element?: HTMLImageElement | null };
+export type Picture = {
+  src: string;
+  alt: string;
+  element?: HTMLImageElement | null;
+  /** The table row it is in: pictures in one row are meant to be compared. */
+  row?: Element | null;
+};
 
 const LOAD_TIMEOUT_MS = 4000;
 
-async function measure({ src, element }: Picture): Promise<{ width: number; height: number }> {
+async function measure({ src, element }: Picture): Promise<Size> {
   const image = element ?? new Image();
   if (!element) image.src = src;
   if (!image.complete || image.naturalWidth === 0) {
@@ -18,8 +26,64 @@ async function measure({ src, element }: Picture): Promise<{ width: number; heig
   return { width: image.naturalWidth || 1200, height: image.naturalHeight || 900 };
 }
 
-export async function openPictures(pictures: Picture[], index: number) {
+/** Opens pictures over the whole screen: the one at `index`, or all of them next to each other. */
+export async function openPictures(pictures: Picture[], index: number, together = false) {
   const sizes = await Promise.all(pictures.map(measure));
+  let close = () => {};
+  const leave = closeOnBack(() => close());
+
+  const showOne = (at: number, swapped: boolean) => {
+    const viewer = createViewer(pictures, sizes, at, swapped);
+    let swapping = false;
+    const compare = () => {
+      if (swapping) return;
+      swapping = true;
+      const shown = beside(
+        pictures.map((p) => p.row ?? null),
+        viewer.currIndex,
+      );
+      viewer.options.showHideAnimationType = 'none';
+      showTogether(shown);
+      onceOpen(viewer, () => viewer.close());
+    };
+    if (pictures.length > 1) addCompareButton(viewer, compare);
+    viewer.on('close', () => {
+      if (!swapping) leave();
+    });
+    close = () => onceOpen(viewer, () => viewer.close());
+    viewer.init();
+  };
+  const showTogether = (first: number[]) => {
+    close = openCompare({ pictures, sizes, first, onSingle: (at) => showOne(at, true), onClose: leave });
+  };
+
+  if (together && pictures.length > 1) showTogether(pictures.map((_, i) => i));
+  else showOne(index, false);
+}
+
+/** PhotoSwipe ignores being closed while it is still opening. */
+function onceOpen(viewer: PhotoSwipe, act: () => void) {
+  if (viewer.opener.isOpen) act();
+  else viewer.on('openingAnimationEnd', act);
+}
+
+function addCompareButton(viewer: PhotoSwipe, onClick: () => void) {
+  viewer.on('uiRegister', () => {
+    viewer.ui?.registerElement({
+      name: 'compare',
+      order: 15,
+      isButton: true,
+      html: 'Compare',
+      onClick,
+    });
+  });
+  viewer.on('keydown', (e) => {
+    const { key, metaKey, ctrlKey } = e.originalEvent;
+    if (key === 'c' && !metaKey && !ctrlKey) onClick();
+  });
+}
+
+function createViewer(pictures: Picture[], sizes: Size[], index: number, swapped: boolean) {
   const viewer = new PhotoSwipe({
     dataSource: pictures.map((p, i) => ({
       src: p.src,
@@ -31,7 +95,7 @@ export async function openPictures(pictures: Picture[], index: number) {
     })),
     index,
     bgOpacity: 1,
-    showHideAnimationType: 'zoom',
+    showHideAnimationType: swapped ? 'none' : 'zoom',
     showAnimationDuration: 280,
     hideAnimationDuration: 240,
     easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
@@ -66,22 +130,25 @@ export async function openPictures(pictures: Picture[], index: number) {
     });
   });
 
-  const entry = { ...history.state, viewer: true };
-  history.pushState(entry, '');
+  return viewer;
+}
+
+/** Makes the back button call `close`; the function it returns is for when it closes some other way. */
+function closeOnBack(close: () => void): () => void {
+  history.pushState({ ...history.state, viewer: true }, '');
   let closedByBack = false;
   const onBack = (e: PopStateEvent) => {
     e.stopImmediatePropagation();
     closedByBack = true;
-    viewer.close();
+    close();
   };
   window.addEventListener('popstate', onBack, { capture: true, once: true });
-  viewer.on('close', () => {
+  return () => {
     if (closedByBack) return;
     window.removeEventListener('popstate', onBack, { capture: true });
     window.addEventListener('popstate', (e) => e.stopImmediatePropagation(), { capture: true, once: true });
     history.back();
-  });
-  viewer.init();
+  };
 }
 
 const ATTACHMENT =
