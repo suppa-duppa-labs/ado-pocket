@@ -65,6 +65,7 @@ const IMAGE_TYPES: Record<string, string> = {
   ico: 'image/x-icon',
 };
 const PAGE_SIZE = 50;
+const CHALLENGE = /^[\w-]{43}$/;
 
 const imageType = (name: string) => IMAGE_TYPES[name.split('.').at(-1)?.toLowerCase() ?? ''];
 const bad = (message: string) => new HTTPException(400, { message });
@@ -149,7 +150,19 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
     return ok ? c.json({ ok }) : c.json({ error: 'The passkey was not accepted' }, 401);
   });
 
+  app.post('/api/connect/token', async (c) => {
+    const { code, verifier } = await c.req.json<{ code?: string; verifier?: string }>();
+    const token = code && verifier ? auth.redeemConnect(code, verifier) : null;
+    return token ? c.json({ token }) : c.json({ error: 'Sign in again to connect this app' }, 403);
+  });
+
   app.use('/api/*', auth.requireSession);
+
+  app.post('/api/connect', async (c) => {
+    const { challenge } = await c.req.json<{ challenge?: string }>();
+    if (!challenge || !CHALLENGE.test(challenge)) throw bad('Open this page from the app');
+    return c.json({ code: auth.connect(challenge) });
+  });
 
   app.post('/api/sign-out', (c) => {
     auth.signOut(c);
@@ -172,7 +185,7 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
       const unsubscribe = events.subscribe((e) => {
         queue.push(e);
         wake();
-      });
+      }, c.req.query('idle') === undefined);
       stream.onAbort(() => {
         unsubscribe();
         wake();

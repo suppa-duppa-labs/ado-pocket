@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
+import { type ThemeId, TOKENS, themeOf } from '../../shared/themes';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type Prefs = {
   theme: Theme;
+  colors: ThemeId;
   wrap: boolean;
   split: boolean;
   ignoreSpace: boolean;
@@ -16,9 +18,11 @@ export type Prefs = {
 };
 
 const KEY = 'prefs';
+const phoneSized = window.matchMedia('(max-width: 760px)');
 const defaults: Prefs = {
   theme: 'system',
-  wrap: window.matchMedia('(max-width: 760px)').matches,
+  colors: 'github',
+  wrap: phoneSized.matches,
   split: false,
   ignoreSpace: false,
   listOpen: true,
@@ -40,16 +44,25 @@ function load(): Prefs {
 }
 
 let prefs = load();
+let started = false;
 const listeners = new Set<() => void>();
 
+export const isDark = () =>
+  prefs.theme === 'dark' ||
+  (prefs.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
 export function applyTheme() {
-  const dark =
-    prefs.theme === 'dark' ||
-    (prefs.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = isDark();
+  const palette = themeOf(prefs.colors)[dark ? 'dark' : 'light'];
   const root = document.documentElement;
-  const before = root.dataset.theme;
+  const before = `${root.dataset.theme}${root.style.getPropertyValue('--bar')}`;
   root.dataset.theme = dark ? 'dark' : 'light';
-  if (before && before !== root.dataset.theme) repaintStatusBar();
+  for (const token of TOKENS) root.style.setProperty(`--${token}`, palette[token]);
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', phoneSized.matches ? palette.bar : palette.toolbar);
+  if (started && before !== `${root.dataset.theme}${palette.bar}`) repaintStatusBar();
+  started = true;
 }
 
 // Home Screen apps only re-read the status bar colour when a fixed element appears at the top edge: https://webkit.org/b/325807

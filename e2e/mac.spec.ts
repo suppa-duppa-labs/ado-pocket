@@ -1,3 +1,7 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test } from './app';
 
 test('sets up a passkey, signs out and signs back in', async ({ app, page, context }) => {
@@ -229,4 +233,42 @@ test('links a work item to Azure DevOps', async ({ app }) => {
     'href',
     /^http:\/\/127\.0\.0\.1:\d+\/_workitems\/edit\/4321$/,
   );
+});
+
+test('recolours the app with a theme and keeps it', async ({ app }) => {
+  const page = await app.open('/');
+  const background = () => page.locator('.columns').evaluate((e) => getComputedStyle(e).backgroundColor);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Settings' });
+  await sheet.getByRole('tab', { name: 'Dark' }).click();
+  await sheet.getByRole('radio', { name: 'Tokyo Night' }).click();
+  expect(await background()).toBe('rgb(26, 27, 38)');
+  await page.reload();
+  await expect(page.locator('.columns')).toBeVisible();
+  expect(await background()).toBe('rgb(26, 27, 38)');
+});
+
+test('hands a desktop app its session through the browser', async ({ app }) => {
+  const received = Promise.withResolvers<URLSearchParams>();
+  const desktop = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/') received.resolve(url.searchParams);
+    res.writeHead(302, { Location: `${app.url}/connected` }).end();
+  }).listen(0, '127.0.0.1');
+  await once(desktop, 'listening');
+  const { port } = desktop.address() as AddressInfo;
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const page = await app.open(`/connect?port=${port}&challenge=${challenge}&state=abc`);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.getByRole('heading', { name: 'The Mac app is connected' })).toBeVisible();
+  const answer = await received.promise;
+  expect(answer.get('state')).toBe('abc');
+  const res = await fetch(`${app.url}/api/connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: app.url },
+    body: JSON.stringify({ code: answer.get('code'), verifier }),
+  });
+  expect(((await res.json()) as { token: string }).token).toHaveLength(43);
+  desktop.close();
 });

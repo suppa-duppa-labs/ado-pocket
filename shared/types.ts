@@ -138,7 +138,8 @@ export type ServerEvent =
   | { type: 'pr'; id: number }
   | { type: 'runs' }
   | { type: 'run'; id: number }
-  | { type: 'azure' };
+  | { type: 'azure' }
+  | { type: 'alert'; about: string; title: string; body: string; path: string };
 
 export type RunState =
   'queued' | 'waiting' | 'running' | 'passed' | 'warning' | 'failed' | 'canceled' | 'skipped';

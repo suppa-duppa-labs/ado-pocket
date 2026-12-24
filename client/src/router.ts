@@ -12,6 +12,7 @@ export type Route = Compare & {
   run: number | null;
   step: string | null;
   setup: boolean;
+  connect: 'ask' | 'done' | null;
 };
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
@@ -52,6 +53,7 @@ export function parseRoute(url: { pathname: string; search: string }): Route {
     run,
     step: run && tab === 'log' ? (rest[0] ?? null) : null,
     setup: root === 'setup',
+    connect: root === 'connect' ? 'ask' : root === 'connected' ? 'done' : null,
   };
 }
 

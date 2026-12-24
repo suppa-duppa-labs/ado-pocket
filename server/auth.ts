@@ -15,6 +15,7 @@ import type { Store } from './store';
 const COOKIE = 'ado_pocket';
 const SESSION_AGE_S = 180 * 24 * 3600;
 const CHALLENGE_AGE_MS = 5 * 60_000;
+const CONNECT_AGE_MS = 2 * 60_000;
 const MAX_FAILURES = 8;
 const FAILURE_WINDOW_MS = 15 * 60_000;
 
@@ -31,6 +32,7 @@ export function setupCode(store: Store): string {
 
 export function createAuth(store: Store) {
   const challenges = new Map<string, number>();
+  const connecting = new Map<string, { challenge: string; at: number }>();
   let failures: number[] = [];
 
   const issue = (challenge: string) => {
@@ -63,11 +65,12 @@ export function createAuth(store: Store) {
     sameSite: 'Strict',
     maxAge: SESSION_AGE_S,
   } as const;
-  const start = (c: Context) => {
+  const newSession = () => {
     const token = randomBytes(32).toString('base64url');
     store.addSession(sha256(token));
-    setCookie(c, COOKIE, token, cookieOptions);
+    return token;
   };
+  const start = (c: Context) => setCookie(c, COOKIE, newSession(), cookieOptions);
 
   const requireSession: MiddlewareHandler = async (c, next) => {
     if (!signedIn(c)) return c.json({ error: 'Sign in to continue' }, 401);
@@ -84,6 +87,22 @@ export function createAuth(store: Store) {
       const hash = sessionHash(c);
       if (hash) store.removeSession(hash);
       deleteCookie(c, COOKIE, { path: '/' });
+    },
+
+    connect(challenge: string): string {
+      const now = Date.now();
+      for (const [code, { at }] of connecting) if (now - at > CONNECT_AGE_MS) connecting.delete(code);
+      const code = randomBytes(32).toString('base64url');
+      connecting.set(code, { challenge, at: now });
+      return code;
+    },
+
+    redeemConnect(code: string, verifier: string): string | null {
+      const waiting = connecting.get(code);
+      connecting.delete(code);
+      if (!waiting || Date.now() - waiting.at > CONNECT_AGE_MS) return null;
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      return sameText(challenge, waiting.challenge) ? newSession() : null;
     },
 
     mayRegister(c: Context, code: string | undefined): boolean {

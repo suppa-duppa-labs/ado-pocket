@@ -1,4 +1,5 @@
 import {
+  ArrowRightIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   CommentDiscussionIcon,
@@ -27,7 +28,7 @@ import {
 } from './api';
 import { EditPr, NewPr, type NewPrSeed } from './dialogs/PrForms';
 import { Settings } from './dialogs/Settings';
-import { plural, since } from './format';
+import { ago, plural, since } from './format';
 import { inRepos, refreshLists, SectionTabs, useRepoFilter } from './ListFrame';
 import { useLiveUpdates } from './live';
 import { clearNotifications, installed, useNotifications } from './notifications';
@@ -62,7 +63,7 @@ import {
   type Tab,
   useNavigation,
 } from './router';
-import { SignIn } from './SignIn';
+import { Connect, Connected, SignIn } from './SignIn';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
 import { useMinuteTick, usePhone, useRoomy } from './ui/hooks';
 import { Menu } from './ui/Menu';
@@ -74,8 +75,10 @@ export function App() {
   const session = useSession();
   const { route } = useNavigation();
   if (session.isError && !session.data) return <Failure error={session.error} onRetry={session.refetch} />;
+  if (route.connect === 'done') return <Connected />;
   if (!session.data) return <div className="splash" />;
   if (!session.data.signedIn) return <SignIn session={session.data} setup={route.setup} />;
+  if (route.connect === 'ask') return <Connect />;
   return (
     <>
       {session.data.azure === 'expired' && <AzureBanner />}
@@ -565,44 +568,52 @@ function Desktop(shell: ShellProps) {
   return (
     <div className="desktop">
       <header className="toolbar">
-        <button
-          type="button"
-          className="toolbar-icon"
-          aria-label={showList ? 'Hide list' : 'Show list'}
-          disabled={opened === null}
-          onClick={toggleList}
-        >
-          <ListIcon />
-        </button>
-        <Menu title="Repositories" items={filter.items} className="toolbar-button">
-          <RepoIcon />
-          <span>
-            <small>Current repository</small>
-            <strong>{filter.label}</strong>
-          </span>
-          <ChevronDownIcon />
-        </Menu>
-        <div className="toolbar-button wide-segment">
+        <div className="toolbar-end">
+          <button
+            type="button"
+            className="toolbar-button"
+            aria-label={showList ? 'Hide list' : 'Show list'}
+            disabled={opened === null}
+            onClick={toggleList}
+          >
+            <ListIcon />
+          </button>
+          <Menu title="Repositories" items={filter.items} className="toolbar-button pick">
+            <RepoIcon />
+            <span className="ellipsis">{filter.label}</span>
+            <ChevronDownIcon size={12} />
+          </Menu>
+        </div>
+        <div className="toolbar-branch">
           {current && (
             <>
               {current.tag ? <TagIcon /> : <GitBranchIcon />}
-              <span>
-                <small>{current.tag ? 'Current tag' : 'Current branch'}</small>
-                <strong>{current.name}</strong>
-              </span>
+              <strong className="ellipsis">{current.name}</strong>
+              {pr && (
+                <>
+                  <ArrowRightIcon size={12} aria-label="into" />
+                  <span className="ellipsis">{pr.target}</span>
+                </>
+              )}
             </>
           )}
         </div>
-        <button type="button" className="toolbar-button" disabled={fetching} onClick={fetchNow}>
-          <SyncIcon className={fetching ? 'spin' : undefined} />
-          <span>
-            <strong>Fetch origin</strong>
-            <small>{refreshed ? `Last fetched ${since(refreshed)}` : ' '}</small>
-          </span>
-        </button>
-        <button type="button" className="toolbar-icon" aria-label="Settings" onClick={onSettings}>
-          <GearIcon />
-        </button>
+        <div className="toolbar-end">
+          <button
+            type="button"
+            className="toolbar-button"
+            aria-label="Refresh"
+            title={refreshed ? `Refreshed ${since(refreshed)}` : undefined}
+            disabled={fetching}
+            onClick={fetchNow}
+          >
+            {refreshed && ago(refreshed) !== 'now' && <span>{ago(refreshed)}</span>}
+            <SyncIcon className={fetching ? 'spin' : undefined} />
+          </button>
+          <button type="button" className="toolbar-button" aria-label="Settings" onClick={onSettings}>
+            <GearIcon />
+          </button>
+        </div>
       </header>
       <div className="columns">
         {showList && (

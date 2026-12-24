@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { onAzureState } from './ado/client';
+import type { Alert } from './alerts';
 import { createApp } from './app';
 import { setupCode } from './auth';
 import { config } from './config';
@@ -13,8 +14,12 @@ import { createWatcher } from './watcher';
 const store = openStore(config.dataDir);
 const push = createPush(store);
 const events = createEvents();
-const watcher = createWatcher(store, push.send, events);
-const runs = createRuns(store, push.send, events);
+const notify = async (alerts: Alert[]) => {
+  for (const alert of alerts) events.emit({ type: 'alert', ...alert });
+  await push.send(alerts);
+};
+const watcher = createWatcher(store, notify, events);
+const runs = createRuns(store, notify, events);
 const app = createApp({ store, push, events, watcher, runs, distDir: join(import.meta.dir, '../dist') });
 
 onAzureState(() => events.emit({ type: 'azure' }));
