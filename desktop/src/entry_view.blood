@@ -40,7 +40,7 @@ priv fn door(mut look: Look, mut v: ui.View<Msg>, s: State) {
             button(look, mut v, "server", "Connect to a server", .Plain, .Door { to: .Server }, .Fill)
         }
         .NeedsCli => {
-            middle(mut v, "needs", "Signing in with Microsoft needs the Azure CLI on this Mac", ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), look.p.muted)
+            middle(mut v, "needs", "This needs the Azure CLI on your Mac", ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), look.p.muted)
             button(look, mut v, "get", "Get the Azure CLI", .Primary, .Do { order: .Browse { url: CLI_PAGE } }, .Fill)
             button(look, mut v, "back", "Back", .Plain, .Door { to: .Start }, .Fill)
         }

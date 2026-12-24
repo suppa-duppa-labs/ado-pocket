@@ -1,6 +1,6 @@
 # ADO Pocket
 
-An installable web app, with a native app for the Mac, for reviewing and completing the pull requests of an Azure DevOps project, and following its pipelines.
+A Mac app that also serves a phone, and an installable web app for a server, for reviewing and completing the pull requests of an Azure DevOps project and following its pipelines.
 
 ## User
 
@@ -23,4 +23,5 @@ The phone layout follows iOS conventions: a navigation stack, bottom sheets, 44p
 ## Constraints
 
 - No taglines, helper text or secondary labels.
-- Every action runs as the signed-in Azure DevOps user, so the app is never usable without a passkey.
+- The Mac app works after signing in with Microsoft: no server, passkey or terminal.
+- Every action runs as the signed-in Azure DevOps user, so another device only gets in with a passkey or a code from the Mac app.

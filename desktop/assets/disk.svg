@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 600 400">
+  <title>Drag ADO Pocket to Applications</title>
+  <rect width="600" height="400" fill="#f6f8fa"/>
+  <path d="M262 140h70m-14-14 14 14-14 14" fill="none" stroke="#8c959f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="40" y="272" width="520" height="96" rx="10" fill="#fff" stroke="#d0d7de"/>
+  <g font-family="Helvetica Neue" fill="#1f2328" text-anchor="middle">
+    <text x="300" y="302" font-size="14" font-weight="600">The first time, macOS refuses to open it</text>
+    <text x="300" y="326" font-size="13" fill="#59636e">Choose Done, then open System Settings, Privacy &amp; Security,</text>
+    <text x="300" y="346" font-size="13" fill="#59636e">scroll down and choose Open Anyway.</text>
+  </g>
+</svg>

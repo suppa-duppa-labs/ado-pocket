@@ -19,6 +19,7 @@ import type {
   Vote,
 } from '../shared/types';
 import type { Access } from './access';
+import { inOrganization } from './ado/address';
 import * as api from './ado/api';
 import { AdoError, adoFetch, azureState } from './ado/client';
 import { summary } from './ado/map';
@@ -261,10 +262,8 @@ export function createApp({ access, store, push, events, watcher, runs, distDir,
     });
   });
   app.get('/api/attachment', async (c) => {
-    const url = new URL(c.req.query('url') ?? '', config.adoBase);
-    if (!url.href.startsWith(`${config.adoBase}/`) || !ATTACHMENT.test(url.pathname)) {
-      throw bad('That is not an attachment');
-    }
+    const url = inOrganization(c.req.query('url') ?? '', config.adoBase);
+    if (!url || !ATTACHMENT.test(url.pathname)) throw bad('That is not an attachment');
     const res = await adoFetch(url.href, { accept: '*/*' });
     const name = url.searchParams.get('fileName') ?? decodeURIComponent(url.pathname);
     const type = imageType(name);
