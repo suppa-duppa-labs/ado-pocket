@@ -1,7 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PhoneWay } from '../../shared/types';
 import { openAccess } from '../access';
+import { stopAzureCli } from '../azure-cli';
 import { type Account, organizationUrl } from './accounts';
 import { createDesk } from './desk';
 import { createPhone } from './phone';
@@ -52,7 +54,15 @@ const service = await openProject();
 const phone = createPhone(access, (request, origin) =>
   service ? service.app.fetch(request, { origin }) : new Response('Not found', { status: 404 }),
 );
-const desk = createDesk({ access, account, phone });
+const desk = createDesk({
+  access,
+  account,
+  phone,
+  async forgetProjects() {
+    await service?.stop();
+    await rm(join(home, 'projects'), { recursive: true, force: true });
+  },
+});
 
 const wanted = Buffer.from(`ado_pocket=${session}`);
 const fromTheApp = (request: Request) => {
@@ -78,8 +88,8 @@ if (service && way)
 process.stdout.write(`${JSON.stringify({ port: server.port })}\n`);
 
 while (!(await input.read()).done);
-await phone.stop();
+await Promise.all([phone.stop(), stopAzureCli()]);
 server.stop(true);
-service?.stop();
+await service?.stop();
 access.close();
 process.exit(0);

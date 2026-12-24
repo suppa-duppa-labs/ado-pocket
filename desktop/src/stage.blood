@@ -1,4 +1,5 @@
 /// Drives the app without a window: `stage SERVER TOKEN SCRIPT`, one command of the script a line.
+/// Without a server, as `stage - - SCRIPT`, ADO_POCKET_ENGINE and ADO_POCKET_WEB name the engine and its pages.
 namespace pocket.stage
 
 priv struct Stage { r: ui.app.Runner<ui.app.Main, pocket.Msg>, s: pocket.State, look: pocket.Look, g: pocket.Rig }
@@ -21,12 +22,13 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() < 3 { return 2 }
         let script = std.sys.Fs.read_text(args[2]) ?? ""
-        let s = pocket.State { prefs: pocket.Prefs { server: args[0].clone(), appearance: .dark }, token: if args[1] == "-" { "" } else { args[1].clone() }, version: if pocket.app_version().is_empty() { "1.0.0" } else { pocket.app_version() }, net: pocket.Net.new() }
+        let server = if args[0] == "-" { "" } else { args[0].clone() }
+        let s = pocket.State { prefs: pocket.Prefs { account: if server.is_empty() { .none } else { .server }, server: move server, appearance: .dark }, token: if args[1] == "-" { "" } else { args[1].clone() }, version: if pocket.app_version().is_empty() { "1.0.0" } else { pocket.app_version() }, net: pocket.Net.new() }
         pocket.read_clock(mut s)
         pocket.handle(mut s, .Started)
         let home = std.sys.Env.var("ADO_POCKET_HOME") ?? ""
         pocket.restore(mut s, home)
-        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), live: false, feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/" }
+        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), live: false, engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/" }
         let look = pocket.Look.new(pocket.palette_of("github", true))
         let t = Stage { r: ui.app.Runner.open_headless<ui.app.Main, pocket.Msg>(), s: move s, look: move look, g: move g }
         t.r.font(pocket.ICONS, pocket.app_file("icons.ttf"))
@@ -67,6 +69,7 @@ pub fn main() -> u8 {
                 }
                 "theme" => { pocket.post(mut t.r, mut t.s, .Change { prefs: pocket.Prefs { theme: c[1].clone(), appearance: if c[2] == "light" { .light } else { .dark }, ..t.s.prefs.clone() } }); run_for(mut t, 60) }
                 "image" => pocket.post(mut t.r, mut t.s, .Image { area: c[1].clone(), name: "picture.png", data: std.sys.Fs.read(c[2]) ?? [] })
+                "token" => pocket.post(mut t.r, mut t.s, .TokenPasted { text: rest })
                 "say" => for u in t.g.opened { std.sys.Stdio.eprintln(u) }
                 _ => {}
             }

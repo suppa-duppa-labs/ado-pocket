@@ -5,6 +5,9 @@ pub struct Rig {
     /// The folder the settings live in; empty keeps nothing between runs.
     pub home: str = ""
     pub feed: str = FEED
+    pub engine: str = ""
+    pub web: str = ""
+    pub round: u64 = 0
     pub badge: u64 = 0
     pub staying: bool = false
     pub live: bool = true
@@ -22,6 +25,7 @@ pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_change { info => .Window { focused: info.focused } }
     if g.fd >= 0 { sh.fd(g.fd, .Nothing) }
     sh.every("tick", std.time.seconds(if s.watches_run() { 4 } else { 30 }), .Tick)
+    if s.shows_phone() { sh.every("phone", std.time.seconds(2), .PhoneLook) }
     if s.phase is .In { sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look }) }
 }
 
@@ -74,6 +78,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .Live { on } => post(mut r, mut s, .Live { on })
         .Code { code } => post(mut r, mut s, .Code { code: code.clone() })
         .Look => post(mut r, mut s, .SystemLook { dark: Mac.dark() == 1 })
+        .Engine { round, port } => if round == g.round { post(mut r, mut s, .Engine { port }) }
         .Updated { ok, why } => post(mut r, mut s, .Updated { ok, why: why.clone() })
     }
 }
@@ -100,6 +105,19 @@ priv fn keep_picture(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, mut
     r.invalidate(ui.app.MAIN)
 }
 
+pub const QR: str = "qr:"
+
+priv fn keep_code(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, url: str) needs { ui.WindowHost, Mac } {
+    if look.shots.contains_str(url) { return }
+    let shot = Shot { failed: true }
+    let text = url[QR.len()..].clone()
+    if qr_code(text, 480u32) is .Some(p) {
+        let _ = r.with_window(ui.app.MAIN, { mut w => let id = w.upload_image(p.rgba, p.w, p.h); shot = Shot { id, half: id, quarter: id, w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0, pixels: p.w.to_f32() } })
+    }
+    look.shots.insert(url.clone(), shot)
+    r.invalidate(ui.app.MAIN)
+}
+
 priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look) needs { ui.WindowHost } {
     for s in look.shots.values_view() { if !s.failed { let _ = r.with_window(ui.app.MAIN, { mut w => w.release_image(s.id); if s.half != s.id { w.release_image(s.half); w.release_image(s.quarter) } }) } }
     look.shots = std.Map.new<str, Shot>()
@@ -109,7 +127,7 @@ priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look) ne
 fn cookie(s: State) -> str { if s.token.is_empty() { "" } else { "ado_pocket=${s.token}" } }
 
 priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
-    for url in look.wanted { if !look.shots.contains_str(url) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
+    for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if !look.shots.contains_str(url) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
     look.wanted = []
     let later = std.mem.replace(mut s.later, [])
     for w in later { if look.spots.lookup_str(w.0) is .Some(id) { post(mut r, mut s, .FocusAt { id }) } else if w.1 > 0 { s.later.push((w.0.clone(), w.1 - 1)) } }
@@ -122,8 +140,9 @@ priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
     for q in out {
         let none: [u8; 0] = []
         let outside = !q.path.starts_with("/")
-        let url = if q.path == FEED { g.feed.clone() } else if outside { q.path.clone() } else { "${s.prefs.server}${q.path}" }
-        let (pass, origin) = if outside { ("", "") } else { (cookie(s), s.prefs.server.clone()) }
+        if !outside && s.base.is_empty() { s.net.out.push(q.clone()); continue }
+        let url = if q.path == FEED { g.feed.clone() } else if outside { q.path.clone() } else { "${s.base}${q.path}" }
+        let (pass, origin) = if outside { ("", "") } else { (cookie(s), s.base.clone()) }
         match q.payload {
             .Empty => Mac.send(q.id, q.method, url, pass, origin, "", none)
             .Json { text } => Mac.send(q.id, q.method, url, pass, origin, "application/json", text)
@@ -156,9 +175,20 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
             s.why = "This Mac would not let the browser answer the app"
         }
         .StopListening => Mac.listen_stop()
-        .Stream { on } => if on { Mac.stream("${s.prefs.server}/api/events?idle=1", cookie(s)) } else { Mac.stream("", "") }
-        .KeepToken { token } => if g.live { let _ = try ui.desktop.CredentialHost.set(SERVICE, s.prefs.server, std.bytes.of_str(token)) }
-        .ForgetToken => if g.live { let _ = try ui.desktop.CredentialHost.delete(SERVICE, s.prefs.server) }
+        .Stream { on } => if on { Mac.stream("${s.base}/api/events?idle=1", cookie(s)) } else { Mac.stream("", "") }
+        .Engine => {
+            restore(mut s, g.home)
+            s.token = random_secret()
+            g.round = Mac.engine(g.engine, "${engine_settings(s, "${g.home}/engine", g.web, s.token)}\n", "${g.home}/engine.log")
+        }
+        .StopEngine => g.round = Mac.engine("", "", "")
+        .PasteToken => {
+            let text: Option<str> = .None
+            let _ = r.with_window(ui.app.MAIN, { mut w => text = w.clipboard_read() })
+            post(mut r, mut s, .TokenPasted { text: text ?? "" })
+        }
+        .Keep { name, secret } => if g.live { let _ = try ui.desktop.CredentialHost.set(SERVICE, name, std.bytes.of_str(secret)) }
+        .Forget { name } => if g.live && !name.is_empty() { let _ = try ui.desktop.CredentialHost.delete(SERVICE, name) }
         .Install { url, version } => Mac.update(url, version)
         .Relaunch => { save(mut s, g); Mac.relaunch(); r.request_quit() }
         .Notify { title, body, path } => if g.live { let _ = try ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone(), identifier: .Some(path.clone()) }) }
@@ -201,7 +231,7 @@ pub fn save(mut s: State, g: Rig) needs { std.sys.Fs } {
     }
     let unsent = s.unsent()
     if unsent != s.stored {
-        store(g, "unsent.json", std.json.encode<Vec<Unsent>>(unsent))
+        store(g, unsent_file(s.prefs), std.json.encode<Vec<Unsent>>(unsent))
         s.stored = move unsent
     }
 }
@@ -211,8 +241,10 @@ priv fn store(g: Rig, name: str, text: str) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.write("${g.home}/$name", [b for b in std.bytes.of_str(text)])
 }
 
+fn unsent_file(prefs: Prefs) -> str { if prefs.account is .server || prefs.projectId.is_empty() { "unsent.json" } else { "unsent-${prefs.projectId}.json" } }
+
 pub fn restore(mut s: State, home: str) needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("$home/unsent.json") ?? "[]"
+    let text = std.sys.Fs.read_text("$home/${unsent_file(s.prefs)}") ?? "[]"
     let all: Vec<Unsent> = try { std.json.decode<Vec<Unsent>>(text)? } catch { std.json.Bad { .. } => [] }
     for u in all { s.areas.insert(u.area.clone(), TextArea.of(u.text)) }
     s.stored = move all
@@ -223,7 +255,7 @@ pub fn recall(home: str) -> Prefs needs { std.sys.Fs } {
     try { std.json.decode<Prefs>(text)? } catch { std.json.Bad { .. } => Prefs {} }
 }
 
-pub fn token_of(server: str) -> str needs { ui.desktop.CredentialHost } {
-    if server.is_empty() { return "" }
-    try { std.text.from_utf8_lossy(ui.desktop.CredentialHost.get(SERVICE, server)?) } catch { _ => "" }
+pub fn secret_of(name: str) -> str needs { ui.desktop.CredentialHost } {
+    if name.is_empty() { return "" }
+    try { std.text.from_utf8_lossy(ui.desktop.CredentialHost.get(SERVICE, name)?) } catch { _ => "" }
 }

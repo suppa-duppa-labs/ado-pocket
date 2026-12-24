@@ -9,7 +9,7 @@ Package {
         macos: Link {
             c_sources: ["native/mac.m"]
             c_flags: ["-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter"]
-            frameworks: ["AppKit", "Foundation", "ImageIO", "CoreGraphics", "CoreText", "Security"]
+            frameworks: ["AppKit", "Foundation", "ImageIO", "CoreImage", "CoreGraphics", "CoreText", "Security"]
         }
         linux: Link { c_sources: ["native/other.c"], c_flags: ["-std=gnu23", "-Wall", "-Wextra"] }
     }

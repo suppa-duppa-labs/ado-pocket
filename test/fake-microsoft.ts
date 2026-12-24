@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { PROJECT_NAME } from './fake-ado';
 
 export const TENANT = '99999999-9999-4999-8999-999999999999';
 
@@ -8,7 +9,8 @@ const AZ = `#!/bin/sh
 signed="$AZURE_CONFIG_DIR/signed-in"
 echo "$@" >> "$FAKE_LOG"
 case "$1 $2" in
-  "login "*) mkdir -p "$AZURE_CONFIG_DIR"; [ ! -e "$FAKE_REFUSE" ] || exit 1; sleep "\${FAKE_LOGIN_SECONDS:-0}"; touch "$signed" ;;
+  "login "*) mkdir -p "$AZURE_CONFIG_DIR"; [ ! -e "$FAKE_REFUSE" ] || exit 1
+    sh -c 'touch "$1.asked"; sleep "\${FAKE_LOGIN_SECONDS:-0}"; touch "$1"' python "$signed"; exit $? ;;
   "account list") if [ -e "$signed" ]; then echo '["${TENANT}"]'; else echo '[]'; fi ;;
   "account show") [ -e "$signed" ] || exit 1; echo '${TENANT}' ;;
   "account clear") rm -f "$signed" ;;
@@ -58,7 +60,7 @@ export function createFakeMicrosoft(dir: string, ado: string) {
       if (!['acme', 'other'].includes(organization)) return new Response('', { status: 404 });
       if (!known) return new Response('', { status: 401, headers });
       if (rest.join('/') === '_apis/projects') {
-        const names = organization === 'acme' ? ['Shop Platform', 'Archive'] : [];
+        const names = organization === 'acme' ? [PROJECT_NAME, 'Archive'] : [];
         return Response.json({
           value: names.map((name, i) => ({
             id: `${i}aaaaaaa-0000-4000-8000-000000000000`,

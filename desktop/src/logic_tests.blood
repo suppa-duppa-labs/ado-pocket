@@ -11,8 +11,12 @@ priv fn detail(id: u64, rest: str) -> str {
 priv const APPROVED: str = "\"checks\":[]"
 priv const NEEDS_APPROVAL: str = "\"checks\":[{\"id\":\"c\",\"name\":\"1 approval\",\"state\":\"waiting\",\"blocking\":true}]"
 
+priv const SERVER: str = "https://pocket.example"
+
+priv fn on_server() -> State { State { prefs: Prefs { account: .server, server: SERVER }, base: SERVER, net: Net.new() } }
+
 priv fn signed_in() -> State {
-    let s = State { net: Net.new() }
+    let s = on_server()
     s.session = .Some(Session { signedIn: true, me: .Some(Person { id: "sam", name: "Sam Reid" }) })
     s.enter()
     s.net.out = []
@@ -43,7 +47,7 @@ priv fn write_in(mut s: State, area: str, text: str) {
 }
 
 test "signing in keeps the token, and a refused code says why" {
-    let s = State { net: Net.new() }
+    let s = on_server()
     comes(mut s, .Token, 403, "{\"error\":\"Sign in again to connect this app\"}")
     assert s.phase is .SignedOut
     assert s.why == "Sign in again to connect this app"
@@ -188,4 +192,133 @@ test "a changed picture opens with both its versions, one in a comment on its ow
     edit(mut s.pr, { mut p => p.file = .None })
     open_gallery(mut s, "https://example.com/elsewhere.png")
     assert !s.gallery.compare && s.gallery.on == [0]
+}
+
+priv const ACME: str = "{\"organizations\":[{\"name\":\"acme\",\"tenant\":\"t1\",\"signIn\":false,\"projects\":[{\"id\":\"p1\",\"name\":\"Shop\"},{\"id\":\"p2\",\"name\":\"Archive\"}]}]}"
+priv const ONE: str = "{\"organizations\":[{\"name\":\"acme\",\"tenant\":\"t1\",\"signIn\":false,\"projects\":[{\"id\":\"p1\",\"name\":\"Shop\"}]}]}"
+
+priv fn starts_engine(s: State) -> bool {
+    for o in s.orders { if o is .Engine { return true } }
+    false
+}
+
+priv fn first_run() -> State {
+    let s = State { net: Net.new() }
+    handle(mut s, .Started)
+    assert starts_engine(s) && s.phase is .SignedOut && s.door is .Start
+    handle(mut s, .Engine { port: 4000 })
+    s.orders = []
+    s
+}
+
+test "someone new signs in with Microsoft and picks a project, with no server" {
+    let s = first_run()
+    handle(mut s, .Microsoft { tenant: "" })
+    comes(mut s, .Tools, 200, "{\"cli\":true,\"git\":true}")
+    assert sent_body(s, "/api/desktop/sign-in") == .Some("{\"tenant\":null}")
+    comes(mut s, .BrowserSignIn, 200, "{\"ok\":true}")
+    comes(mut s, .BrowserWait, 200, "{\"state\":\"waiting\"}")
+    assert s.phase is .Waiting
+    comes(mut s, .BrowserWait, 200, "{\"state\":\"done\"}")
+    assert s.phase is .Choosing
+    comes(mut s, .Places { named: "" }, 200, ACME)
+    assert s.phase is .Choosing
+    handle(mut s, .UseProject { organization: "acme", tenant: "t1", project: Project { id: "p2", name: "Archive" } })
+    assert s.phase is .Entering && starts_engine(s) && s.base.is_empty()
+    let sent = engine_settings(s, "/h", "/w", "k")
+    assert sent.contains("\"account\":{\"kind\":\"microsoft\"}")
+    assert sent.contains("\"project\":{\"organization\":\"acme\",\"tenant\":\"t1\",\"id\":\"p2\",\"name\":\"Archive\"}")
+    handle(mut s, .Engine { port: 4001 })
+    assert s.phase is .In && s.base == "http://127.0.0.1:4001"
+}
+
+test "the only project is opened without asking" {
+    let s = first_run()
+    s.prefs.account = .microsoft
+    s.choose()
+    comes(mut s, .Places { named: "" }, 200, ONE)
+    assert s.phase is .Entering && s.prefs.projectId == "p1"
+}
+
+test "without the Azure CLI, signing in says what is missing" {
+    let s = first_run()
+    handle(mut s, .Microsoft { tenant: "" })
+    comes(mut s, .Tools, 200, "{\"cli\":false,\"git\":true}")
+    assert s.phase is .SignedOut && s.door is .NeedsCli
+}
+
+test "an access token is kept only once Azure DevOps has taken it" {
+    let s = first_run()
+    handle(mut s, .Door { to: .Token })
+    s.texts.insert("organization", "acme")
+    handle(mut s, .TokenPasted { text: " secret-token\n" })
+    s.orders = []
+    handle(mut s, .CheckToken)
+    comes(mut s, .TokenCheck { organization: "acme", secret: "secret-token" }, 502, "{\"error\":\"acme does not accept that access token\"}")
+    assert s.phase is .SignedOut && s.why == "acme does not accept that access token"
+    assert s.orders.is_empty()
+    handle(mut s, .CheckToken)
+    comes(mut s, .TokenCheck { organization: "acme", secret: "secret-token" }, 200, ACME)
+    assert s.prefs.account is .token && s.phase is .Choosing
+    let kept = false
+    for o in s.orders { if o is .Keep { secret, .. } { kept = secret == "secret-token" } }
+    assert kept
+}
+
+test "an engine that stops is started again, but not forever" {
+    let s = first_run()
+    s.prefs = Prefs { account: .microsoft, organization: "acme", projectId: "p1", project: "Shop" }
+    s.enter()
+    for i in 0..3 {
+        s.orders = []
+        handle(mut s, .Engine { port: 0 })
+        assert starts_engine(s) && s.phase is .In
+    }
+    s.orders = []
+    handle(mut s, .Engine { port: 0 })
+    assert !starts_engine(s) && s.phase is .SignedOut && !s.why.is_empty()
+}
+
+test "changing project forgets what belonged to the last one" {
+    let s = showing(5, APPROVED)
+    s.prefs = Prefs { account: .microsoft, organization: "acme", projectId: "p1", project: "Shop", repos: ["r"], theme: "nord" }
+    s.areas.insert("general:5", TextArea.of("For the shop"))
+    handle(mut s, .UseProject { organization: "acme", tenant: "t1", project: Project { id: "p2", name: "Archive" } })
+    assert s.pr is .None && s.prefs.repos.is_empty() && s.prefs.theme == "nord"
+    assert s.area("general:5") == ""
+}
+
+test "a phone's code is made while the sheet is open, and again once it has been used" {
+    let s = first_run()
+    s.prefs = Prefs { account: .microsoft, organization: "acme", projectId: "p1", project: "Shop" }
+    s.enter()
+    handle(mut s, .Open { sheet: .Phone })
+    comes(mut s, .Phone, 200, "{\"way\":null,\"address\":\"\",\"tailscale\":\"app\",\"devices\":[]}")
+    handle(mut s, .Phone { way: "tailscale" })
+    assert s.wants_tailscale && !asked(s, "/api/desktop/phone/invitation")
+    handle(mut s, .Phone { way: "wifi" })
+    assert !s.wants_tailscale
+    comes(mut s, .Phone, 200, "{\"way\":\"wifi\",\"address\":\"http://mac.local:8960\",\"tailscale\":\"app\",\"devices\":[]}")
+    assert asked(s, "/api/desktop/phone/invitation") && s.prefs.phone == "wifi"
+    s.net.out = []
+    comes(mut s, .Invite, 200, "{\"code\":\"ABCD2345\",\"expiresAt\":9999999999999,\"link\":\"http://mac.local:8960/join#ABCD2345\"}")
+    assert s.invitation is .Some(_)
+    comes(mut s, .Phone, 200, "{\"way\":\"wifi\",\"address\":\"http://mac.local:8960\",\"tailscale\":\"app\",\"devices\":[{\"id\":\"d\",\"name\":\"iPhone\",\"seenAt\":1}]}")
+    assert asked(s, "/api/desktop/phone/invitation") && s.toasts[0].text == "iPhone connected"
+}
+
+test "signing out of a project leaves nothing of it in the settings" {
+    let s = first_run()
+    s.prefs = Prefs { account: .token, organization: "acme", projectId: "p1", project: "Shop", phone: "wifi", theme: "nord" }
+    s.secret = "secret-token"
+    s.enter()
+    s.leave("")
+    assert s.prefs == Prefs { theme: "nord" }
+    assert s.secret.is_empty() && s.phase is .SignedOut && starts_engine(s)
+}
+
+test "the token page belongs to the organization, however it was typed" {
+    assert token_page("https://dev.azure.com/acme/Shop") == "https://dev.azure.com/acme/_usersSettings/tokens"
+    assert token_page("acme.visualstudio.com") == "https://dev.azure.com/acme/_usersSettings/tokens"
+    assert token_page("acme") == "https://dev.azure.com/acme/_usersSettings/tokens"
 }

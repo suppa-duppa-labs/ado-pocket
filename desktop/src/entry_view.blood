@@ -1,0 +1,171 @@
+namespace pocket
+
+priv const ENTRY: f32 = 340.0
+priv const PICKER: f32 = 440.0
+
+pub fn draw_entry(mut look: Look, mut v: ui.View<Msg>, s: State) {
+    let choosing = s.phase is .Choosing
+    v.col("entry", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(if choosing { PICKER } else { ENTRY }), h: .Hug, gap: 12.0 }) { mut v =>
+            if !choosing {
+                v.row("mark", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                    v.row("tile", ui.Box { w: .Fixed(64.0), h: .Fixed(64.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(look.p.accent), radius: 15.0 }) }) { mut v => symbol(mut v, "icon", "git-pull-request", 30.0, look.p.on_accent) }
+                }
+            }
+            middle(mut v, "name", if choosing { "Choose a project" } else { "ADO Pocket" }, ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center), look.p.text)
+            v.spacer("gap", .Fill, .Fixed(6.0))
+            match s.phase {
+                .Waiting => waits(look, mut v, "Finish signing in in your browser")
+                .Entering => waits(look, mut v, if s.prefs.projectId.is_empty() { "Signing in" } else { "Opening ${s.prefs.project}" })
+                .Choosing => picker(mut look, mut v, s)
+                _ => door(mut look, mut v, s)
+            }
+            if !s.why.is_empty() { middle(mut v, "why", s.why, ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), look.p.bad) }
+        }
+    }
+}
+
+priv fn middle(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: ui.Color) { v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) })) }
+
+priv fn waits(look: Look, mut v: ui.View<Msg>, text: str) {
+    middle(mut v, "wait", text, ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), look.p.muted)
+    button(look, mut v, "stop", "Cancel", .Plain, .StopSignIn, .Fill)
+}
+
+priv fn door(mut look: Look, mut v: ui.View<Msg>, s: State) {
+    match s.door {
+        .Start => {
+            button(look, mut v, "microsoft", "Sign in with Microsoft", .Primary, .Microsoft { tenant: "" }, .Fill)
+            button(look, mut v, "token", "Use an access token", .Plain, .Door { to: .Token }, .Fill)
+            button(look, mut v, "server", "Connect to a server", .Plain, .Door { to: .Server }, .Fill)
+        }
+        .NeedsCli => {
+            middle(mut v, "needs", "Signing in with Microsoft needs the Azure CLI on this Mac", ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), look.p.muted)
+            button(look, mut v, "get", "Get the Azure CLI", .Primary, .Do { order: .Browse { url: CLI_PAGE } }, .Fill)
+            button(look, mut v, "back", "Back", .Plain, .Door { to: .Start }, .Fill)
+        }
+        .Token => {
+            v.col("where", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v => label(look, mut v, "label", "Organization"); input(mut look, mut v, s, "organization", "", .Fill, .CheckToken) }
+            v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                label(look, mut v, "label", "Access token with full access")
+                v.row("pair", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    let named = s.text("organization").trim()
+                    button(look, mut v, "create", "Create", .Plain, .Do { order: .Browse { url: token_page(named) } }, .Fill, named.is_empty())
+                    button(look, mut v, "paste", if s.secret.is_empty() { "Paste" } else { "Pasted, ends in ${ending(s.secret)}" }, .Plain, .Do { order: .PasteToken }, .Fill)
+                }
+            }
+            button(look, mut v, "go", "Continue", .Primary, .CheckToken, .Fill, s.secret.is_empty() || s.text("organization").trim().is_empty())
+            button(look, mut v, "back", "Back", .Plain, .Door { to: .Start }, .Fill)
+        }
+        .Server => {
+            v.col("where", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v => label(look, mut v, "label", "Server"); input(mut look, mut v, s, "server", "https://", .Fill, .SignIn) }
+            button(look, mut v, "go", "Sign in with browser", .Primary, .SignIn, .Fill)
+            button(look, mut v, "back", "Back", .Plain, .Door { to: .Start }, .Fill)
+        }
+    }
+}
+
+pub fn token_page(typed: str) -> str {
+    let name = typed.replace("https://", "").replace("dev.azure.com/", "")
+    let parts = [p.clone() for p in name.split("/")]
+    "https://dev.azure.com/${encode(parts[0].replace(".visualstudio.com", ""))}/_usersSettings/tokens"
+}
+
+priv fn ending(secret: str) -> str { if secret.len() < 12 { "" } else { secret[secret.len() - 4..].clone() } }
+
+priv fn picker(mut look: Look, mut v: ui.View<Msg>, s: State) {
+    let p = look.p
+    if s.tools is .Some(t) { if !t.git {
+        notice(look, mut v, "git", { mut v =>
+            wrap(mut v, "what", "Reading changes needs Apple's command line tools", regular(BODY), p.text)
+            button(look, mut v, "get", "Install", .Primary, .Call { call: Call { method: "POST", path: "/api/desktop/tools" } })
+        })
+    } }
+    match s.places.value {
+        .None => if s.places.why.is_empty() { bones(look, mut v, "bones", 4) } else {
+            middle(mut v, "failed", s.places.why, ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), p.bad)
+            button(look, mut v, "again", "Try again", .Plain, .ChooseProject, .Fill)
+        }
+        .Some(all) => v.scroll("all", ui.Box { w: .Fill, h: .Hug, max_h: std.num.max(v.height() - 300.0, 160.0) }) { mut v => v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v => for i in 0..all.len() { organization(look, mut v, s, all[i], i) } } }
+    }
+    if s.prefs.account is .microsoft && s.places.value is .Some(_) {
+        v.row("find", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
+            v.col("other", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v => label(look, mut v, "label", "Another organization"); input(mut look, mut v, s, "find-organization", "", .Fill, .FindOrganization) }
+            button(look, mut v, "look", "Find", .Plain, .FindOrganization)
+        }
+    }
+    v.row("ways-out", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        if s.session is .Some(_) && !s.prefs.projectId.is_empty() { button(look, mut v, "back", "Back", .Plain, .UseProject { organization: s.prefs.organization.clone(), tenant: s.prefs.tenant.clone(), project: Project { id: s.prefs.projectId.clone(), name: s.prefs.project.clone() } }, .Fill) }
+        button(look, mut v, "out", "Sign out", .Plain, sign_out(s), .Fill, s.sending("/sign-out"))
+    }
+}
+
+pub fn sign_out(s: State) -> Msg { .Call { call: Call { method: "POST", path: if s.is_local() { "/api/desktop/sign-out" } else { "/api/sign-out" }, then: .SignedOut } } }
+
+priv fn organization(look: Look, mut v: ui.View<Msg>, s: State, o: Organization, at: u64) {
+    let p = look.p
+    if o.projects.is_empty() && !o.signIn { return }
+    v.col_ix(at, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        label(look, mut v, "name", o.name)
+        v.col("projects", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(4.0), style: v.style(ui.Style { border: .Some(p.field_line), border_w: 1.0, radius: 8.0 }) }) { mut v =>
+            if o.signIn { button(look, mut v, "sign-in", "Sign in", .Plain, .Microsoft { tenant: o.tenant.clone() ?? "" }, .Fill) }
+            for i in 0..o.projects.len() {
+                let on = o.projects[i].id == s.prefs.projectId
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(option_style(look)) }) { mut v =>
+                    v.on_click(.UseProject { organization: o.name.clone(), tenant: o.tenant.clone() ?? "", project: o.projects[i].clone() })
+                    fit(mut v, "name", o.projects[i].name, if on { semibold(BODY) } else { regular(BODY) }, p.text)
+                    symbol(mut v, "go", if on { "check" } else { "chevron-right" }, 12.0, p.muted)
+                }
+                v.describe(0u8, o.projects[i].name)
+            }
+        }
+    }
+}
+
+pub fn phone_sheet(mut look: Look, mut v: ui.View<Msg>, s: State) {
+    let p = look.p
+    let .Some(now) = s.phone.value else { if s.phone.why.is_empty() { bones(look, mut v, "bones", 3) } else { wrap(mut v, "why", s.phone.why, regular(BODY), p.bad) }; return }
+    let way = now.way.clone() ?? ""
+    let at: u64 = if s.wants_tailscale || way == "tailscale" { 2 } else if way == "wifi" { 1 } else { 0 }
+    segments(look, mut v, "way", ["Off", "Wi-Fi", "Tailscale"], at, { i => .Phone { way: match i { 1 => "wifi", 2 => "tailscale", _ => "" } } })
+    if s.wants_tailscale { needs_tailscale(look, mut v, now.tailscale) } else if !way.is_empty() { code_card(mut look, mut v, s, way == "wifi") }
+    if now.devices.is_empty() { return }
+    v.col("devices", boxed(look, mut v)) { mut v =>
+        for i in 0..now.devices.len() {
+            if i > 0 { rule(look, mut v, "line$i") }
+            let d = now.devices[i]
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(44.0), gap: 9.0, align: .Center }) { mut v =>
+                symbol(mut v, "icon", "device-mobile", 15.0, p.muted)
+                fit(mut v, "name", d.name, regular(BODY), p.text)
+                say(mut v, "seen", s.clock.ago(d.seenAt), regular(12.0), p.muted)
+                button(look, mut v, "drop", "Disconnect", .Plain, .Disconnect { id: d.id.clone() })
+            }
+        }
+    }
+}
+
+priv fn needs_tailscale(look: Look, mut v: ui.View<Msg>, missing: str) {
+    let (text, act, page): (str, str, str) = match missing {
+        "app" => ("Tailscale is not on this Mac", "Get Tailscale", TAILSCALE_PAGE)
+        "https" => ("Tailscale needs HTTPS certificates turned on", "Open Tailscale settings", TAILSCALE_DNS_PAGE)
+        _ => ("Tailscale is not connected on this Mac", "", "")
+    }
+    notice(look, mut v, "needs", { mut v =>
+        wrap(mut v, "what", text, regular(BODY), look.p.text)
+        if !act.is_empty() { button(look, mut v, "go", act, .Primary, .Do { order: .Browse { url: page.clone() } }) }
+    })
+}
+
+priv fn code_card(mut look: Look, mut v: ui.View<Msg>, s: State, wifi: bool) {
+    let p = look.p
+    let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    v.col("code", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        let shot: Option<Shot> = match s.invitation { .Some(x) => look.shot("$QR${x.link}"), .None => .None }
+        v.row("tile", ui.Box { w: .Fixed(236.0), h: .Fixed(236.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(white), border: .Some(p.field_line), border_w: 1.0, radius: 12.0 }) }) { mut v =>
+            if shot is .Some(x) { let side = std.num.min(x.w, 204.0); v.image_styled("qr", ui.Size { w: side, h: side }, x.id, v.style(ui.Style {})) }
+        }
+        v.describe(0u8, "Code to scan with the phone's camera")
+        if s.invitation is .Some(x) { v.text_box("typed", spaced(x.code), .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_MONO), color: .Some(p.text) })) }
+        middle(mut v, "note", if wifi { "Scan with the phone's camera. Works on this Wi-Fi while the Mac is awake, unencrypted and without notifications." } else { "Scan with the phone's camera. Works anywhere while the Mac is awake, with Tailscale on the phone too." }, ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), p.muted)
+    }
+}

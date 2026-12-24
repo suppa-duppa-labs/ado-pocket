@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   AzureOrganization,
+  BrowserSignIn,
   ChangedFile,
   DesktopState,
   FileDiff,
@@ -31,12 +32,13 @@ afterAll(async () => {
   microsoft.stop();
 });
 
-async function engine(home: string, settings: object = {}) {
+async function engine(home: string, settings: object = {}, more: Record<string, string> = {}) {
   const env = {
     ...microsoft.env,
     PATH: `${microsoft.bin}:${process.env.PATH}`,
     GIT_BASE: `file://${root}`,
     WATCH: 'off',
+    ...more,
   };
   const started = await startEngine({ home: join(root, home), web, env, settings });
   running.push(started);
@@ -51,11 +53,12 @@ test('someone new signs in with Microsoft, picks a project and reviews, with no 
   expect((await front.send('POST', '/desktop/projects', {})).status).toBe(409);
   expect((await front.send('GET', '/prs')).status).toBe(404);
   await front.ok('POST', '/desktop/sign-in', {});
+  expect(await front.ok<BrowserSignIn>('GET', '/desktop/sign-in')).toEqual({ state: 'done' });
   expect(microsoft.log()).toContain('login --allow-no-subscriptions -o none');
   expect(existsSync(join(root, 'new/azure/signed-in'))).toBe(true);
   const found = await front.ok<{ organizations: AzureOrganization[] }>('POST', '/desktop/projects', {});
   expect(names(found)).toEqual([
-    ['acme', ['Archive', 'Shop Platform']],
+    ['acme', ['Archive', PROJECT_NAME]],
     ['other', []],
   ]);
   expect(found.organizations[0]?.tenant).toBe(TENANT);
@@ -89,7 +92,7 @@ test('an access token works in place of a Microsoft sign-in, and a wrong one say
   expect(await wrong.json()).toEqual({ error: 'acme does not accept that access token' });
   const typed = { organization: 'https://dev.azure.com/acme/Shop', token: 'good' };
   expect(names(await front.ok('POST', '/desktop/projects', typed))).toEqual([
-    ['acme', ['Archive', 'Shop Platform']],
+    ['acme', ['Archive', PROJECT_NAME]],
   ]);
   const missing = await front.send('POST', '/desktop/projects', { organization: 'no such', token: 'good' });
   expect(missing.status).toBe(400);
@@ -114,6 +117,7 @@ test('only the app itself is let in', async () => {
 test('a phone joins with a code, once, and its icon signs in by itself', async () => {
   const app = await engine('phone', { account: { kind: 'microsoft' }, project });
   await app.ok('POST', '/desktop/sign-in', {});
+  await app.ok('GET', '/desktop/sign-in');
   expect((await app.send('POST', '/desktop/phone/invitation')).status).toBe(409);
   const on = await app.ok<PhoneAccess>('PUT', '/desktop/phone', { way: 'wifi' });
   const port = new URL(on.address).port;
@@ -160,7 +164,51 @@ test('a phone joins with a code, once, and its icon signs in by itself', async (
   const { next: unused } = (await icons.json()) as { next: string };
   expect((await send('POST', '/api/join', { code: unused })).status).toBe(403);
   await app.ok('PUT', '/desktop/phone', { way: null });
-  expect(send('GET', '/api/session')).rejects.toThrow();
+  await expect(send('GET', '/api/session')).rejects.toThrow();
+});
+
+test('a sign-in can be given up, and does not finish afterwards', async () => {
+  const front = await engine('undecided', {}, { FAKE_LOGIN_SECONDS: '1' });
+  await front.ok('POST', '/desktop/sign-in', {});
+  while (!existsSync(join(root, 'undecided/azure/signed-in.asked'))) await Bun.sleep(20);
+  const answer = front.ok<BrowserSignIn>('GET', '/desktop/sign-in');
+  await front.ok('DELETE', '/desktop/sign-in');
+  expect(await answer).toEqual({ state: 'failed' });
+  await Bun.sleep(1200);
+  expect(existsSync(join(root, 'undecided/azure/signed-in'))).toBe(false);
+});
+
+test('closing the app gives up a sign-in too', async () => {
+  const front = await engine('closed', {}, { FAKE_LOGIN_SECONDS: '1' });
+  await front.ok('POST', '/desktop/sign-in', {});
+  while (!existsSync(join(root, 'closed/azure/signed-in.asked'))) await Bun.sleep(20);
+  expect(await front.close()).toBe(0);
+  await Bun.sleep(1200);
+  expect(existsSync(join(root, 'closed/azure/signed-in'))).toBe(false);
+});
+
+test('a phone finds the Mac at the same address after a restart', async () => {
+  const settings = { account: { kind: 'microsoft' }, project, phone: 'wifi' };
+  const first = await engine('restart', settings);
+  const { address } = await first.ok<PhoneAccess>('GET', '/desktop/phone');
+  const closing = first.close();
+  const second = await engine('restart', settings);
+  expect((await second.ok<PhoneAccess>('GET', '/desktop/phone')).address).toBe(address);
+  await closing;
+});
+
+test('signing out leaves nothing of the project, the phones or the Microsoft account behind', async () => {
+  const settings = { account: { kind: 'microsoft' }, project, phone: 'wifi' };
+  const app = await engine('leaving', settings);
+  await app.ok('POST', '/desktop/sign-in', {});
+  await app.ok('GET', '/desktop/sign-in');
+  await app.ok('GET', '/prs?status=active');
+  expect(existsSync(join(root, 'leaving/projects/shop/app.sqlite'))).toBe(true);
+  await app.ok('POST', '/desktop/sign-out', {});
+  expect(existsSync(join(root, 'leaving/projects'))).toBe(false);
+  expect(existsSync(join(root, 'leaving/azure/signed-in'))).toBe(false);
+  expect((await app.ok<PhoneAccess>('GET', '/desktop/phone')).way).toBeNull();
+  expect(await app.close()).toBe(0);
 });
 
 test('Tailscale gives the phone one lasting address and is left as it was found', async () => {

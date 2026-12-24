@@ -7,6 +7,7 @@
     "dev:server": "bun --env-file=.env --watch server/index.ts",
     "build": "vite build && bun scripts/build-sw.ts",
     "start": "bun --env-file=.env server/index.ts",
+    "engine": "scripts/engine.sh",
     "check": "biome check . && tsc --noEmit && tsc -p client/sw --noEmit",
     "test": "bun test test",
     "e2e": "playwright test",

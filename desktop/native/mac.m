@@ -1,14 +1,16 @@
 #import <AppKit/AppKit.h>
+#import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Security/Security.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -481,6 +483,95 @@ int32_t pocket_file(const uint8_t *name, uint64_t n, uint8_t *out, uint64_t cap)
     if (v.length > cap) return 0;
     [v getBytes:out length:v.length];
     return (int32_t)v.length;
+}
+
+int32_t pocket_qr(const uint8_t *text, uint64_t len, uint32_t most, uint32_t *side) {
+    @autoreleasepool {
+        g_pixels = nil;
+        CIFilter *maker = [CIFilter filterWithName:@"CIQRCodeGenerator" withInputParameters:@{@"inputMessage" : [NSData dataWithBytes:text length:(NSUInteger)len], @"inputCorrectionLevel" : @"M"}];
+        CIImage *code = maker.outputImage;
+        if (!code) return 0;
+        size_t n = (size_t)code.extent.size.width, scale = most / n;
+        CIContext *context = [CIContext contextWithOptions:@{kCIContextWorkingColorSpace : NSNull.null}];
+        CGImageRef small = [context createCGImage:code fromRect:code.extent];
+        if (!small || scale == 0) {
+            if (small) CGImageRelease(small);
+            return 0;
+        }
+        NSMutableData *out = [NSMutableData dataWithLength:n * scale * n * scale * 4];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef c = CGBitmapContextCreate(out.mutableBytes, n * scale, n * scale, 8, n * scale * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (c) {
+            CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+            CGContextDrawImage(c, CGRectMake(0, 0, n * scale, n * scale), small);
+            CGContextRelease(c);
+            g_pixels = out;
+            *side = (uint32_t)(n * scale);
+        }
+        CGImageRelease(small);
+        return g_pixels != nil;
+    }
+}
+
+static dispatch_queue_t g_engine_queue;
+static NSTask *g_engine;
+static NSFileHandle *g_engine_input;
+static uint64_t g_engine_round;
+
+// The engine puts away what it shares with phones once its input closes, so it is given time to.
+static void stop_engine(void) {
+    NSTask *t = g_engine;
+    g_engine = nil;
+    [g_engine_input closeAndReturnError:nil];
+    g_engine_input = nil;
+    for (int i = 0; i < 60 && t.running; i++) usleep(100 * 1000);
+    if (t.running) kill(t.processIdentifier, SIGKILL);
+}
+
+static void start_engine(NSString *program, NSData *settings, NSString *log, uint64_t round) {
+    NSTask *t = [NSTask new];
+    NSPipe *input = [NSPipe pipe], *output = [NSPipe pipe];
+    [NSFileManager.defaultManager createDirectoryAtPath:log.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions : @0700} error:nil];
+    [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:@{NSFilePosixPermissions : @0600}];
+    t.executableURL = [NSURL fileURLWithPath:program];
+    t.standardInput = input;
+    t.standardOutput = output;
+    t.standardError = [NSFileHandle fileHandleForWritingAtPath:log] ?: NSFileHandle.fileHandleWithNullDevice;
+    t.terminationHandler = ^(NSTask *ended) {
+        post(EventEngine, round, 0, nil);
+    };
+    NSMutableData *heard = [NSMutableData data];
+    output.fileHandleForReading.readabilityHandler = ^(NSFileHandle *from) {
+        NSData *more = from.availableData;
+        [heard appendData:more];
+        if (more.length && !memchr(heard.bytes, '\n', heard.length)) return;
+        from.readabilityHandler = nil;
+        NSDictionary *ready = heard.length ? [NSJSONSerialization JSONObjectWithData:heard options:0 error:nil] : nil;
+        int32_t port = [ready isKindOfClass:[NSDictionary class]] ? [ready[@"port"] intValue] : 0;
+        if (port > 0) post(EventEngine, round, port, nil);
+    };
+    if (![t launchAndReturnError:nil]) {
+        output.fileHandleForReading.readabilityHandler = nil;
+        post(EventEngine, round, 0, nil);
+        return;
+    }
+    g_engine = t;
+    g_engine_input = input.fileHandleForWriting;
+    fcntl(g_engine_input.fileDescriptor, F_SETNOSIGPIPE, 1);
+    [g_engine_input writeData:settings error:nil];
+}
+
+uint64_t pocket_engine(const uint8_t *program, uint64_t program_len, const uint8_t *settings, uint64_t settings_len, const uint8_t *log, uint64_t log_len) {
+    if (!g_engine_queue) g_engine_queue = dispatch_queue_create("pocket.engine", DISPATCH_QUEUE_SERIAL);
+    uint64_t round = ++g_engine_round;
+    NSString *path = text_of(program, program_len), *to = text_of(log, log_len);
+    NSData *line = [NSData dataWithBytes:settings length:(NSUInteger)settings_len];
+    dispatch_async(g_engine_queue, ^{
+        stop_engine();
+        if (path.length) start_engine(path, line, to, round);
+    });
+    return round;
 }
 
 static int run_tool(NSString *path, NSArray<NSString *> *arguments) {

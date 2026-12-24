@@ -12,7 +12,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
     if sheet is .Picture { .. } { v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_gallery(mut look, mut v, s) }; return }
     let q = look.p
     let (title, wide) = s.heading(sheet)
-    let foot = !(sheet is .Settings | .People { .. })
+    let foot = !(sheet is .Settings | .Phone | .People { .. })
     v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let dim = ui.Color.srgb(0u8, 0u8, 0u8, 0.5)
         v.rect("away", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(dim), hover_bg: .Some(dim), pressed_bg: .Some(dim) }) })
@@ -39,6 +39,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
 priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
     match sheet {
         .Settings => ("Settings", FORM)
+        .Phone => ("Phone", SMALL_FORM)
         .Merge { .. } => ("Merge into ${match s.open_pr() { .Some(d) => d.target.clone(), .None => "" }}", FORM)
         .EditPr { .. } => ("Edit pull request", LARGE_FORM)
         .NewPr { .. } => ("New pull request", LARGE_FORM)
@@ -60,6 +61,7 @@ priv fn State.open_run(s: State) -> Option<RunDetail> { match s.run { .Some(r) =
 priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, room: f32) needs { Mac } {
     match sheet {
         .Settings => settings(look, mut v, s, room)
+        .Phone => phone_sheet(mut look, mut v, s)
         .Merge { strategy, delete_source, transition, .. } => merge_form(mut look, mut v, s, strategy, delete_source, transition, room)
         .EditPr { .. } => {
             let .Some(d) = s.open_pr() else { return }
@@ -111,7 +113,7 @@ priv fn sheet_foot(look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet) {
 
 priv fn rerun(run: u64, stage: str, name: str, all: bool) -> Msg { .Call { call: Call { method: "POST", path: "/api/runs/$run/stages/${encode(stage)}/retry", body: "{\"allJobs\":$all}", then: .CloseSheet, toast: "Rerunning $name" } } }
 
-priv fn boxed(look: Look, mut v: ui.View<Msg>) -> ui.Box { ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 2.0), style: v.style(ui.Style { border: .Some(look.p.field_line), border_w: 1.0, radius: 8.0 }) } }
+fn boxed(look: Look, mut v: ui.View<Msg>) -> ui.Box { ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 2.0), style: v.style(ui.Style { border: .Some(look.p.field_line), border_w: 1.0, radius: 8.0 }) } }
 priv fn titled() -> ui.Box { ui.Box { w: .Fill, h: .Hug, gap: 6.0 } }
 
 priv fn branch_field(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, title: str, from: [str], shown: u64 = 5) {
@@ -134,7 +136,7 @@ priv fn branch_field(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, t
     }
 }
 
-priv fn option_style(look: Look) -> ui.Style { ui.Style { bg: .Some(clear()), hover_bg: .Some(look.p.hover), pressed_bg: .Some(look.p.press), radius: 6.0 } }
+fn option_style(look: Look) -> ui.Style { ui.Style { bg: .Some(clear()), hover_bg: .Some(look.p.hover), pressed_bg: .Some(look.p.press), radius: 6.0 } }
 
 priv fn long_field(mut look: Look, mut v: ui.View<Msg>, s: State, area: str, title: str, wide: f32, least: u64) needs { Mac } {
     let a = s.areas.lookup_str(area) ?? TextArea {}
@@ -285,9 +287,12 @@ priv fn settings(look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
         }
         if s.phase is .In {
             rule(look, mut v, "line-a")
-            v.row("server", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
-                fit(mut v, "label", s.prefs.server.replace("https://", ""), regular(BODY), p.text)
-                button(look, mut v, "out", "Sign out", .Plain, .Call { call: Call { method: "POST", path: "/api/sign-out", then: .SignedOut } })
+            v.row("place", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
+                if s.is_local() {
+                    fit(mut v, "label", "${s.prefs.organization} / ${s.prefs.project}", regular(BODY), p.text)
+                    button(look, mut v, "change", "Change", .Plain, .ChooseProject)
+                } else { fit(mut v, "label", s.prefs.server.replace("https://", ""), regular(BODY), p.text) }
+                button(look, mut v, "out", "Sign out", .Plain, sign_out(s), .Hug, s.sending("/sign-out"))
             }
         }
     }

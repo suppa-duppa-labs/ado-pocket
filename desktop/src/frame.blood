@@ -13,7 +13,7 @@ pub fn draw(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_bar(mut look, mut v, s)
             banners(look, mut v, s)
-            if s.phase is .In { columns(mut look, mut v, s) } else { draw_sign_in(mut look, mut v, s) }
+            if s.phase is .In { columns(mut look, mut v, s) } else { draw_entry(mut look, mut v, s) }
         }
         draw_sheets(mut look, mut v, s)
         if s.menu is .Some(menu) { draw_menu(mut look, mut v, menu) }
@@ -71,7 +71,8 @@ priv fn draw_bar(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     let picker = look.widths.of(repos, semibold(BODY)) + 62.0
     let wide = v.width()
     let ago = match s.page().value { .Some(x) => if s.clock.now - x.refreshedAt > 60_000 { s.clock.ago(x.refreshedAt) } else { "" }, .None => "" }
-    let right = if inside { 30.0 + 4.0 + 30.0 + 10.0 + (if ago.is_empty() { 0.0 } else { look.widths.of(ago, regular(12.0)) + 8.0 }) } else { 0.0 }
+    let phone = inside && s.is_local()
+    let right = if inside { 30.0 + 4.0 + 30.0 + 10.0 + (if phone { 34.0 } else { 0.0 }) + (if ago.is_empty() { 0.0 } else { look.widths.of(ago, regular(12.0)) + 8.0 }) } else { 0.0 }
     let left = if inside { LIGHTS + 30.0 + 4.0 + picker } else { LIGHTS }
     let open = s.menu is .Some(_)
     look.bar = if open { BarRoom {} } else { BarRoom { left: 0.0, left_w: LIGHTS, right: left, right_w: std.num.max(wide - left - right, 0.0) } }
@@ -90,6 +91,7 @@ priv fn draw_bar(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
                 v.spacer("mid", .Fill, .Fixed(1.0))
                 if !ago.is_empty() { say(mut v, "ago", ago, regular(12.0), p.bar_muted) }
                 bar_button(look, mut v, "again", "sync", "Refresh", .Refresh)
+                if phone { bar_button(look, mut v, "phone", "device-mobile", "Phone", .Open { sheet: .Phone }) }
                 bar_button(look, mut v, "settings", "gear", "Settings", .Open { sheet: .Settings })
             }
         }
@@ -146,10 +148,12 @@ priv fn banners(look: Look, mut v: ui.View<Msg>, s: State) {
     }
     if !(s.phase is .In) { return }
     let azure = match s.session { .Some(x) => x.azure != "ok", .None => false }
-    if azure {
+    if azure && s.prefs.account is .token {
+        banner(look, mut v, "azure", "The access token no longer works", { mut v => button(look, mut v, "go", "Use a new one", .Primary, .Door { to: .Token }) })
+    } else if azure {
         banner(look, mut v, "azure", "Azure sign-in expired", { mut v =>
             match s.azure {
-                .Some(a) => {
+                .Some(a) => if a.code.is_empty() { say(mut v, "wait", "Finish in your browser", regular(BODY), look.p.muted) } else {
                     say(mut v, "code", a.code, mono(BODY), look.p.text)
                     button(look, mut v, "go", "Copy code and open", .Primary, .Choose { at: AZURE_PAGE })
                 }
@@ -160,28 +164,6 @@ priv fn banners(look: Look, mut v: ui.View<Msg>, s: State) {
 }
 
 pub const AZURE_PAGE: u64 = 1_000_000
-
-priv fn draw_sign_in(mut look: Look, mut v: ui.View<Msg>, s: State) {
-    let p = look.p
-    v.col("sign-in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(340.0), h: .Hug, gap: 12.0 }) { mut v =>
-            v.row("mark", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
-                v.row("tile", ui.Box { w: .Fixed(64.0), h: .Fixed(64.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.accent), radius: 15.0 }) }) { mut v => symbol(mut v, "icon", "git-pull-request", 30.0, p.on_accent) }
-            }
-            v.text_box("name", "ADO Pocket", .Fill, .Fixed(32.0), v.style(ui.Style { font: ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center), color: .Some(p.text) }))
-            v.spacer("gap", .Fill, .Fixed(6.0))
-            let waiting = s.phase is .Waiting | .Entering
-            if waiting {
-                v.text_box("wait", if s.phase is .Entering { "Signing in" } else { "Finish signing in in your browser" }, .Fill, .Fixed(20.0), v.style(ui.Style { font: ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), color: .Some(p.muted) }))
-                button(look, mut v, "stop", "Cancel", .Plain, .StopSignIn, .Fill)
-            } else {
-                v.col("where", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v => label(look, mut v, "label", "Server"); input(mut look, mut v, s, "server", "https://", .Fill, .SignIn) }
-                button(look, mut v, "go", "Sign in with browser", .Primary, .SignIn, .Fill)
-                if !s.why.is_empty() { wrap(mut v, "why", s.why, regular(12.0), p.bad) }
-            }
-        }
-    }
-}
 
 priv fn columns(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     let p = look.p

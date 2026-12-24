@@ -9,9 +9,18 @@ pub enum Appearance { system, light, dark }
 @derive(Copy, Eq, Show, std.Json)
 pub enum RunsView { deployments, all, environments }
 
+@derive(Copy, Eq, Show, std.Json)
+pub enum Account { none, microsoft, token, server }
+
 @derive(Eq, std.Json)
 pub struct Prefs {
+    pub account: Account = .none
     pub server: str = ""
+    pub organization: str = ""
+    pub tenant: str = ""
+    pub projectId: str = ""
+    pub project: str = ""
+    pub phone: str = ""
     pub appearance: Appearance = .system
     pub theme: str = "github"
     pub repos: Vec<str> = []
@@ -33,6 +42,13 @@ pub fn Compare.is_whole(c: Compare) -> bool { c.commit.is_empty() && c.since is 
 
 pub enum Ask {
     Token
+    Tools
+    BrowserSignIn
+    BrowserWait
+    Places { named: str }
+    TokenCheck { organization: str, secret: str }
+    Phone
+    Invite
     Session
     Repos
     Prs { status: PrStatus, skip: u64 }
@@ -129,7 +145,10 @@ pub struct RunView {
     pub logs: Map<u64, Loaded<StepLog>> = std.Map.new<u64, Loaded<StepLog>>()
 }
 
-pub enum Phase { SignedOut, Waiting, Entering, In }
+pub enum Phase { SignedOut, Waiting, Entering, Choosing, In }
+/// Which way in the signed-out window offers.
+@derive(Copy, Eq)
+pub enum Door { Start, Token, Server, NeedsCli }
 
 pub enum Item {
     Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false }
@@ -145,6 +164,7 @@ pub enum MenuOf { Once, Repos }
 
 pub enum Sheet {
     Settings
+    Phone
     Merge { pr: u64, strategy: Strategy, delete_source: bool, transition: bool }
     EditPr { pr: u64 }
     NewPr { repo: str, draft: bool }
@@ -176,7 +196,17 @@ pub struct State {
     pub prefs: Prefs = Prefs {}
     pub saved: Prefs = Prefs {}
     pub stored: Vec<Unsent> = []
+    /// Where requests go; empty while the engine is starting, which holds them back.
+    pub base: str = ""
     pub token: str = ""
+    pub secret: str = ""
+    pub falls: u64 = 0
+    pub door: Door = .Start
+    pub tools: Option<Tools> = .None
+    pub places: Loaded<Vec<Organization>> = unloaded<Vec<Organization>>()
+    pub phone: Loaded<PhoneAccess> = unloaded<PhoneAccess>()
+    pub wants_tailscale: bool = false
+    pub invitation: Option<Invitation> = .None
     pub phase: Phase = .SignedOut
     pub why: str = ""
     pub proof: Option<Proof> = .None
@@ -249,9 +279,12 @@ pub enum Order {
     PickImage { area: str }
     Listen
     StopListening
+    Engine
+    StopEngine
+    PasteToken
     Stream { on: bool }
-    KeepToken { token: str }
-    ForgetToken
+    Keep { name: str, secret: str }
+    Forget { name: str }
     Install { url: str, version: str }
     Relaunch
     Notify { title: str, body: str, path: str }
@@ -275,8 +308,19 @@ pub enum Msg {
     Window { focused: bool }
     FocusAt { id: ui.Id }
 
+    Engine { port: i32 }
+    Door { to: Door }
+    Microsoft { tenant: str }
+    TokenPasted { text: str }
     SignIn
     StopSignIn
+    CheckToken
+    ChooseProject
+    FindOrganization
+    UseProject { organization: str, tenant: str, project: Project }
+    Phone { way: str }
+    PhoneLook
+    Disconnect { id: str }
     Refresh
     Section { to: Section }
     Status { to: PrStatus }

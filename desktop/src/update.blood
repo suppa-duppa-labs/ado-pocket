@@ -36,7 +36,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Nothing => {}
         .Started => {
             s.net.ask(.Feed, "GET", FEED)
-            if s.token.is_empty() { s.phase = .SignedOut; s.texts.insert("server", s.prefs.server.clone()) } else { s.enter() }
+            s.start()
         }
         .Tick => s.tick()
         .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < TOAST }) }
@@ -57,8 +57,19 @@ pub fn handle(mut s: State, move m: Msg) {
         .FocusAt { .. } => {}
         .Say { text, bad } => s.say(text, bad)
 
+        .Engine { port } => engine_came(mut s, port)
+        .Door { to } => open_door(mut s, to)
+        .Microsoft { tenant } => microsoft(mut s, tenant)
+        .TokenPasted { text } => { s.secret = text.trim(); s.why = "" }
         .SignIn => sign_in(mut s)
-        .StopSignIn => { s.phase = .SignedOut; s.proof = .None; s.orders.push(.StopListening) }
+        .StopSignIn => stop_sign_in(mut s)
+        .CheckToken => check_token(mut s)
+        .ChooseProject => s.choose()
+        .FindOrganization => find_organization(mut s)
+        .UseProject { organization, tenant, project } => use_project(mut s, organization, tenant, project)
+        .Phone { way } => set_phone(mut s, way)
+        .PhoneLook => phone_look(mut s)
+        .Disconnect { id } => s.net.ask(.Phone, "DELETE", "/api/desktop/phone/devices/${encode(id)}")
         .Refresh => if s.phase is .In { s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything() }
 
         .Section { to } => { s.section = to; s.filtering = false }
@@ -197,14 +208,26 @@ pub fn State.enter(mut s: State) {
 }
 
 pub fn State.leave(mut s: State, why: str) {
+    let areas = if why.is_empty() { std.Map.new<str, TextArea>() } else { std.mem.replace(mut s.areas, std.Map.new<str, TextArea>()) }
+    s.orders.push(.Forget { name: token_name(s.prefs) })
+    s.clean()
+    s.areas = move areas
+    s.token = ""
+    s.why = why.clone()
+    if s.prefs.account is .server { s.door = .Server; s.texts.insert("server", s.prefs.server.clone()); return }
+    s.prefs = Prefs { account: .none, organization: "", tenant: "", projectId: "", project: "", phone: "", repos: [], collapsed: [], ..s.prefs.clone() }
+    s.secret = ""
+    s.start_engine()
+}
+
+/// Forgets everything that belongs to one project, and stops asking about it.
+pub fn State.clean(mut s: State) {
     s.net.forget()
     s.orders.push(.Stream { on: false })
-    s.orders.push(.ForgetToken)
-    let areas = if why.is_empty() { std.Map.new<str, TextArea>() } else { std.mem.replace(mut s.areas, std.Map.new<str, TextArea>()) }
     let kept = (s.prefs.clone(), s.version.clone(), s.system_dark, s.clock, s.upgrade.clone(), s.focused)
-    let (orders, net) = (std.mem.replace(mut s.orders, []), std.mem.replace(mut s.net, Net.new()))
-    s = State { prefs: kept.0.clone(), saved: s.saved.clone(), stored: s.stored.clone(), areas: move areas, version: kept.1.clone(), system_dark: kept.2, clock: kept.3, upgrade: kept.4.clone(), focused: kept.5, net: move net, orders: move orders, why: why.clone() }
-    s.texts.insert("server", s.prefs.server.clone())
+    let sign_in = (s.base.clone(), s.token.clone(), s.secret.clone(), s.tools.clone())
+    let (orders, net, places) = (std.mem.replace(mut s.orders, []), std.mem.replace(mut s.net, Net.new()), std.mem.replace(mut s.places, unloaded<Vec<Organization>>()))
+    s = State { prefs: kept.0.clone(), saved: s.saved.clone(), version: kept.1.clone(), system_dark: kept.2, clock: kept.3, upgrade: kept.4.clone(), focused: kept.5, base: sign_in.0.clone(), token: sign_in.1.clone(), secret: sign_in.2.clone(), tools: sign_in.3.clone(), places: move places, net: move net, orders: move orders }
 }
 
 pub fn server_address(typed: str) -> Option<str> {
@@ -223,6 +246,9 @@ priv fn sign_in(mut s: State) {
     match server_address(s.text("server")) {
         .Some(address) => {
             s.prefs.server = address.clone()
+            s.prefs.account = .server
+            s.base = address.clone()
+            s.orders.push(.StopEngine)
             s.texts.insert("server", address.clone())
             s.why = ""
             s.phase = .Waiting

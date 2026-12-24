@@ -11,10 +11,18 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
     if status == 401 && !(ask is .Token | .Feed) { if s.phase is .In { s.leave("You were signed out") }; return }
     match ask {
         .Token => match read<NewToken>(status, body) {
-            .Some(t) => { s.token = t.token.clone(); s.proof = .None; s.orders.push(.KeepToken { token: t.token.clone() }); s.enter() }
+            .Some(t) => { s.token = t.token.clone(); s.proof = .None; s.orders.push(.Keep { name: s.prefs.server.clone(), secret: t.token.clone() }); s.enter() }
             .None => { s.phase = .SignedOut; s.proof = .None; s.why = problem(status, body) }
         }
+        .Tools => tools_came(mut s, status, body)
+        .BrowserSignIn => browser_came(mut s, true, status, body)
+        .BrowserWait => browser_came(mut s, false, status, body)
+        .Places { named } => places_came(mut s, named, status, body)
+        .TokenCheck { secret, .. } => token_checked(mut s, secret, status, body)
+        .Phone => phone_came(mut s, status, body)
+        .Invite => invited(mut s, status, body)
         .Session => if read<Session>(status, body) is .Some(x) {
+            s.falls = 0
             if !x.signedIn { s.leave("You were signed out"); return }
             if x.azure == "ok" { s.azure = .None }
             s.session = .Some(x.clone())

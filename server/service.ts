@@ -5,6 +5,7 @@ import type { Alert } from './alerts';
 import { createApp } from './app';
 import { config } from './config';
 import { createEvents } from './events';
+import { stopGit } from './git';
 import { createRuns } from './pipelines/service';
 import { startPolling } from './polling';
 import { createPush } from './push';
@@ -30,10 +31,14 @@ export function startService({ access, distDir, signIn }: Options) {
     ? startPolling({ 'pull requests': watcher.refresh, pipelines: runs.refresh }, events)
     : () => {};
 
+  let running = true;
   return {
     app,
-    stop() {
+    async stop() {
+      if (!running) return;
+      running = false;
       stopPolling();
+      await stopGit();
       store.close();
     },
   };

@@ -5,8 +5,8 @@ pub fn main() -> u8 {
         let home = "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/ADO Pocket"
         let prefs = recall(home)
         let version = app_version()
-        let g = Rig { fd: Mac.start(), home: home.clone(), feed: std.sys.Env.var("ADO_POCKET_FEED") ?? FEED }
-        let s = State { prefs: prefs.clone(), saved: prefs.clone(), token: token_of(prefs.server), version, system_dark: Mac.dark() == 1, net: Net.new() }
+        let g = Rig { fd: Mac.start(), home: home.clone(), feed: std.sys.Env.var("ADO_POCKET_FEED") ?? FEED, engine: app_file("../Helpers/ado-pocket-engine"), web: app_file("web") }
+        let s = State { prefs: prefs.clone(), saved: prefs.clone(), token: if prefs.account is .server | .none { secret_of(prefs.server) } else { "" }, secret: if prefs.account is .token { secret_of(token_name(prefs)) } else { "" }, version, system_dark: Mac.dark() == 1, net: Net.new() }
         restore(mut s, home)
         read_clock(mut s)
         let look = Look.new(palette_of(prefs.theme, s.dark()))

@@ -212,6 +212,7 @@ export type AzureOrganization = {
   projects: { id: string; name: string }[];
 };
 export type DesktopState = { cli: boolean; git: boolean };
+export type BrowserSignIn = { state: 'waiting' | 'done' | 'failed' };
 export type PhoneWay = 'tailscale' | 'wifi';
 export type PhoneAccess = {
   way: PhoneWay | null;

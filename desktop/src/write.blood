@@ -126,6 +126,7 @@ priv fn review(mut s: State, id: str, text: str, area: str) {
 
 pub fn prepare(mut s: State, sheet: Sheet) {
     match sheet {
+        .Phone => { s.invitation = .None; s.wants_tailscale = false; s.phone = unloaded<PhoneAccess>(); s.net.ask(.Phone, "GET", "/api/desktop/phone") }
         .Merge { .. } => { s.texts.insert("merge-why", ""); let _ = s.areas.remove("merge-message"); s.areas.insert("merge-message", TextArea.of(s.merge_message())) }
         .EditPr { .. } => {
             let .Some(p) = s.pr else { return }

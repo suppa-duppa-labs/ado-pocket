@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChangedFile, FileStatus } from '../shared/types';
 import { AdoError, adoAuthorization } from './ado/client';
@@ -8,6 +8,8 @@ import { config } from './config';
 const reposDir = join(config.dataDir, 'repos');
 const cloning = new Map<string, Promise<void>>();
 const fetching = new Map<string, Promise<void>>();
+const running = new Set<Bun.Subprocess>();
+let stopped = false;
 
 export const SHA = /^[0-9a-f]{40}$/;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -25,8 +27,15 @@ async function authEnv(): Promise<Record<string, string>> {
   };
 }
 
+function refuseWhenStopped() {
+  if (stopped) throw new AdoError('ADO Pocket is closing', 503);
+}
+
 async function git(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  refuseWhenStopped();
   const proc = Bun.spawn(['git', ...args], { stdout: 'pipe', stderr: 'pipe', env, timeout: 180_000 });
+  running.add(proc);
+  proc.exited.finally(() => running.delete(proc));
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -35,6 +44,12 @@ async function git(args: string[], env: NodeJS.ProcessEnv = process.env): Promis
   if (code !== 0)
     throw new AdoError(`git ${args[2] ?? args[0]} failed: ${err.trim().split('\n').at(-1)}`, 502);
   return out;
+}
+
+export async function stopGit() {
+  stopped = true;
+  for (const proc of running) proc.kill();
+  await Promise.all([...running].map((proc) => proc.exited));
 }
 
 function remoteUrl(repoId: string): string {
@@ -49,8 +64,10 @@ async function ensureClone(repoId: string): Promise<void> {
   let job = cloning.get(repoId);
   if (!job) {
     job = (async () => {
+      refuseWhenStopped();
       mkdirSync(reposDir, { recursive: true });
-      const partial = `${dir}.${crypto.randomUUID()}.partial`;
+      const partial = `${dir}.partial`;
+      await rm(partial, { recursive: true, force: true });
       await git(['clone', '--quiet', '--bare', remoteUrl(repoId), partial], await authEnv());
       await git(['-C', partial, 'config', 'gc.auto', '0']);
       await rename(partial, dir);

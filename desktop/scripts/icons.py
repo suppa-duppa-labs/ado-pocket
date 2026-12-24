@@ -13,7 +13,7 @@ from fontTools.svgLib.path import parse_path
 
 NAMES = """
 alert alert-fill arrow-down arrow-right check check-circle check-circle-fill chevron-down chevron-left chevron-right
-circle circle-slash clock comment comment-discussion copy dash diff-added diff-modified diff-removed diff-renamed
+circle circle-slash clock comment comment-discussion copy dash device-mobile diff-added diff-modified diff-removed diff-renamed
 dot-fill download eye file file-diff fold-down fold-up gear git-branch git-merge git-pull-request
 git-pull-request-closed git-pull-request-draft image kebab-horizontal link link-external paperclip pencil people
 plus repo repo-push rocket search sidebar-collapse sidebar-expand skip stop stopwatch sync tag thumbsup trash unfold x

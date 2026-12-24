@@ -38,6 +38,23 @@ pub struct Session {
 }
 
 @derive(std.Json)
+pub struct Tools { pub cli: bool, pub git: bool }
+@derive(std.Json)
+pub struct BrowserSignIn { pub state: str }
+@derive(Eq, std.Json)
+pub struct Project { pub id: str, pub name: str }
+@derive(std.Json)
+pub struct Organization { pub name: str, pub tenant: Option<str> = .None, pub signIn: bool = false, pub projects: Vec<Project> = [] }
+@derive(std.Json)
+pub struct Places { pub organizations: Vec<Organization> }
+@derive(std.Json)
+pub struct Device { pub id: str, pub name: str, pub seenAt: i64 }
+@derive(std.Json)
+pub struct PhoneAccess { pub way: Option<str> = .None, pub address: str = "", pub tailscale: str = "", pub devices: Vec<Device> = [] }
+@derive(std.Json)
+pub struct Invitation { pub code: str, pub expiresAt: i64, pub link: str }
+
+@derive(std.Json)
 pub struct PrSummary {
     pub id: u64
     pub repo: Repo

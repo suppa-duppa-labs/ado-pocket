@@ -20,6 +20,7 @@ const engine = await startEngine({
   },
 });
 await engine.ok('POST', '/desktop/sign-in', {});
+await engine.ok('GET', '/desktop/sign-in');
 const { address } = await engine.ok<{ address: string }>('PUT', '/desktop/phone', { way: 'wifi' });
 const url = `http://${networkAddress()}:${new URL(address).port}`;
 

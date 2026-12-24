@@ -17,6 +17,8 @@ pub extern service Mac {
     fn file(name: [u8], mut out: [u8]) -> i32 = "pocket_file"
     fn version(mut out: [u8]) -> i32 = "pocket_version"
     fn update(url: [u8], version: [u8]) = "pocket_update"
+    fn qr(text: [u8], most: u32, mut side: u32) -> i32 = "pocket_qr"
+    fn engine(program: [u8], settings: [u8], log: [u8]) -> u64 = "pocket_engine"
     fn measure(text: [u8], size: f32, face: u32) -> f32 = "pocket_measure"
     fn relaunch() = "pocket_relaunch"
     fn show() = "pocket_show"
@@ -30,6 +32,7 @@ pub enum Arrival {
     Code { code: str }
     Look
     Updated { ok: bool, why: str }
+    Engine { round: u64, port: i32 }
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -43,6 +46,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         3 => .Live { on: status == 1 }
         4 => .Code { code: std.text.from_utf8_lossy(body) }
         6 => .Updated { ok: status == 1, why: std.text.from_utf8_lossy(body) }
+        7 => .Engine { round: id, port: status }
         _ => .Look
     })
 }
@@ -77,6 +81,20 @@ pub fn decode_image(bytes: [u8], most: u32) -> Option<Pixels> needs { Mac } {
     let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
     Mac.pixels(mut rgba)
     .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64(), density: density.to_f32() })
+}
+
+pub fn qr_code(text: str, most: u32) -> Option<Pixels> needs { Mac } {
+    let side: u32 = 0
+    if Mac.qr(text, most, mut side) == 0 { return .None }
+    let rgba: Vec<u8> = std.Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8)
+    Mac.pixels(mut rgba)
+    .Some(Pixels { rgba: move rgba, w: side.to_u64(), h: side.to_u64(), density: 2.0 })
+}
+
+pub fn random_secret() -> str needs { Mac } {
+    let secret: Vec<u8> = std.Vec.filled(32, 0u8)
+    let _ = Mac.random(mut secret)
+    web64(secret)
 }
 
 pub fn app_version() -> str needs { Mac } {

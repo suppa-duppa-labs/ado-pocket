@@ -1,0 +1,200 @@
+namespace pocket
+
+pub const CLI_PAGE: str = "https://learn.microsoft.com/cli/azure/install-azure-cli-macos"
+pub const TAILSCALE_PAGE: str = "https://tailscale.com/download"
+pub const TAILSCALE_DNS_PAGE: str = "https://login.tailscale.com/admin/dns"
+const TOKEN: str = "access-token"
+priv const FALLS: u64 = 4
+
+pub fn State.is_local(s: State) -> bool { !(s.prefs.account is .server) }
+pub fn State.shows_phone(s: State) -> bool { !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .Phone }
+
+pub fn token_name(prefs: Prefs) -> str { if prefs.account is .server { prefs.server.clone() } else if prefs.account is .token { TOKEN } else { "" } }
+
+pub fn State.start(mut s: State) {
+    if s.prefs.account is .none && !s.prefs.server.is_empty() { s.prefs.account = .server }
+    s.texts.insert("server", s.prefs.server.clone())
+    s.texts.insert("organization", s.prefs.organization.clone())
+    match s.prefs.account {
+        .server => { s.base = s.prefs.server.clone(); if s.token.is_empty() { s.door = .Server } else { s.enter() } },
+        .none => s.start_engine()
+        _ => if s.prefs.projectId.is_empty() { s.start_engine(); s.choose() } else { s.open_project() }
+    }
+}
+
+pub fn State.start_engine(mut s: State) { s.base = ""; s.orders.push(.Engine) }
+
+priv fn State.open_project(mut s: State) { s.phase = .Entering; s.why = ""; s.start_engine() }
+
+/// The settings the engine reads from its input before it answers with its port.
+pub fn engine_settings(s: State, home: str, web: str, session: str) -> str {
+    let p = s.prefs
+    let account = match p.account {
+        .microsoft => object([("kind", quoted("microsoft"))]),
+        .token => object([("kind", quoted("token")), ("organization", quoted(p.organization)), ("token", quoted(s.secret))]),
+        _ => "null"
+    }
+    let project = if p.projectId.is_empty() || account == "null" { "null" } else { object([("organization", quoted(p.organization)), ("tenant", if p.tenant.is_empty() { "null" } else { quoted(p.tenant) }), ("id", quoted(p.projectId)), ("name", quoted(p.project))]) }
+    object([("home", quoted(home)), ("web", quoted(web)), ("session", quoted(session)), ("account", account), ("project", project), ("phone", if p.phone.is_empty() { "null" } else { quoted(p.phone) })])
+}
+
+pub fn engine_came(mut s: State, port: i32) {
+    if !s.is_local() { return }
+    if port > 0 {
+        s.base = "http://127.0.0.1:$port"
+        if s.phase is .Entering | .In { s.enter() }
+        return
+    }
+    s.falls += 1
+    if s.falls < FALLS { s.start_engine(); return }
+    s.falls = 0
+    s.net.forget()
+    s.phase = .SignedOut
+    s.why = "ADO Pocket could not start. Quit it and open it again."
+}
+
+pub fn open_door(mut s: State, to: Door) {
+    s.phase = .SignedOut
+    s.door = to
+    s.why = ""
+    s.sheets = []
+    if to is .Server { s.orders.push(.Focus { area: "field:server" }); return }
+    if s.prefs.account is .server { s.prefs.account = .none; s.start_engine() }
+    if to is .Token { s.secret = ""; s.orders.push(.Focus { area: "field:organization" }) }
+}
+
+pub fn microsoft(mut s: State, tenant: str) {
+    if s.prefs.account is .server { s.prefs.account = .none; s.start_engine() }
+    s.phase = .Waiting
+    s.why = ""
+    s.texts.insert("tenant", tenant.clone())
+    s.net.ask(.Tools, "GET", "/api/desktop/state")
+}
+
+pub fn tools_came(mut s: State, status: i32, body: [u8]) {
+    s.tools = read<Tools>(status, body)
+    if !(s.phase is .Waiting) { return }
+    match s.tools {
+        .Some(t) => if t.cli {
+            let tenant = s.text("tenant")
+            s.net.ask(.BrowserSignIn, "POST", "/api/desktop/sign-in", .Json { text: object([("tenant", if tenant.is_empty() { "null" } else { quoted(tenant) })]) })
+        } else { s.phase = .SignedOut; s.door = .NeedsCli }
+        .None => stop_waiting(mut s, problem(status, body))
+    }
+}
+
+pub fn browser_came(mut s: State, started: bool, status: i32, body: [u8]) {
+    if !(s.phase is .Waiting) { return }
+    if status != 200 { stop_waiting(mut s, problem(status, body)); return }
+    let state = if started { "waiting" } else { match read<BrowserSignIn>(status, body) { .Some(x) => x.state.clone(), .None => "failed" } }
+    match state {
+        "waiting" => s.net.ask(.BrowserWait, "GET", "/api/desktop/sign-in")
+        "done" => { s.prefs.account = .microsoft; s.door = .Start; s.orders.push(.Show); if s.text("tenant").is_empty() && !s.prefs.projectId.is_empty() { s.open_project() } else { s.choose() } }
+        _ => stop_waiting(mut s, "The sign-in was not finished")
+    }
+}
+
+priv fn stop_waiting(mut s: State, why: str) {
+    s.phase = if s.prefs.account is .microsoft && !s.text("tenant").is_empty() { .Choosing } else { .SignedOut }
+    s.why = why.clone()
+}
+
+pub fn stop_sign_in(mut s: State) {
+    if s.prefs.account is .server { s.phase = .SignedOut; s.proof = .None; s.orders.push(.StopListening); return }
+    if s.phase is .Waiting { s.net.ask(.Silent, "DELETE", "/api/desktop/sign-in"); stop_waiting(mut s, ""); return }
+    s.prefs.projectId = ""
+    s.start_engine()
+    s.choose()
+}
+
+pub fn State.choose(mut s: State) {
+    s.phase = .Choosing
+    s.sheets = []
+    s.why = ""
+    s.texts.insert("find-organization", "")
+    s.places = unloaded<Vec<Organization>>()
+    s.net.ask(.Tools, "GET", "/api/desktop/state")
+    s.net.ask(.Places { named: "" }, "POST", "/api/desktop/projects", .Json { text: "{}" })
+}
+
+pub fn find_organization(mut s: State) {
+    let named = s.text("find-organization").trim()
+    if named.is_empty() || s.sending("/api/desktop/projects") { return }
+    s.why = ""
+    s.net.ask(.Places { named: named.clone() }, "POST", "/api/desktop/projects", .Json { text: object([("organization", quoted(named))]) })
+}
+
+pub fn check_token(mut s: State) {
+    let named = s.text("organization").trim()
+    if named.is_empty() || s.secret.is_empty() { s.why = if named.is_empty() { "Enter the organization" } else { "Paste an access token" }; return }
+    s.phase = .Entering
+    s.why = ""
+    let secret = s.secret.clone()
+    s.net.ask(.TokenCheck { organization: named.clone(), secret: secret.clone() }, "POST", "/api/desktop/projects", .Json { text: object([("organization", quoted(named)), ("token", quoted(secret))]) })
+}
+
+pub fn token_checked(mut s: State, secret: str, status: i32, body: [u8]) {
+    let .Some(found) = read<Places>(status, body) else { s.phase = .SignedOut; s.why = problem(status, body); return }
+    let .Some(place) = found.organizations.get_view(0) else { s.phase = .SignedOut; s.why = "That organization has no projects"; return }
+    let same = s.prefs.account is .token && s.prefs.organization == place.name && !s.prefs.projectId.is_empty()
+    s.prefs.account = .token
+    s.secret = secret.clone()
+    s.orders.push(.Keep { name: TOKEN, secret: secret.clone() })
+    s.door = .Start
+    if same { s.open_project(); return }
+    s.prefs.organization = place.name.clone()
+    s.prefs.projectId = ""
+    s.start_engine()
+    s.choose()
+}
+
+pub fn places_came(mut s: State, named: str, status: i32, body: [u8]) {
+    if !(s.phase is .Choosing) { return }
+    let .Some(found) = read<Places>(status, body) else {
+        if status == 409 { s.phase = .SignedOut; s.door = .Start; s.why = "Sign in again" } else if named.is_empty() { s.places.why = problem(status, body) } else { s.why = problem(status, body) }
+        return
+    }
+    let all: Vec<Organization> = if named.is_empty() { [] } else { s.places.value.clone() ?? [] }
+    for o in found.organizations { all.retain({ x => x.name != o.name }); all.push(o.clone()) }
+    let only: Option<Organization> = if named.is_empty() && s.prefs.projectId.is_empty() && all.len() == 1 && all[0].projects.len() == 1 { .Some(all[0].clone()) } else { .None }
+    s.places = Loaded<Vec<Organization>> { value: .Some(move all), rev: s.places.rev + 1 }
+    if only is .Some(o) { use_project(mut s, o.name, o.tenant.clone() ?? "", o.projects[0]) }
+}
+
+pub fn use_project(mut s: State, organization: str, tenant: str, project: Project) {
+    let same = s.prefs.projectId == project.id
+    let prefs = Prefs { organization: organization.clone(), tenant: tenant.clone(), projectId: project.id.clone(), project: project.name.clone(), ..s.prefs.clone() }
+    if !same { prefs.repos = []; prefs.collapsed = [] }
+    s.prefs = prefs
+    if same && !s.base.is_empty() && s.session is .Some(_) { s.enter(); return }
+    if !same { s.clean() }
+    s.open_project()
+}
+
+pub fn set_phone(mut s: State, way: str) {
+    s.invitation = .None
+    let tailscale = match s.phone.value { .Some(x) => x.tailscale.clone(), .None => "ready" }
+    s.wants_tailscale = way == "tailscale" && tailscale != "ready"
+    if s.wants_tailscale { return }
+    s.net.ask(.Phone, "PUT", "/api/desktop/phone", .Json { text: object([("way", if way.is_empty() { "null" } else { quoted(way) })]) })
+}
+
+pub fn phone_came(mut s: State, status: i32, body: [u8]) {
+    let had: Option<u64> = match s.phone.value { .Some(x) => .Some(x.devices.len()), .None => .None }
+    let come = unloaded<PhoneAccess>()
+    if !settle(mut come, status, body) { if s.phone.value is .None { s.phone.why = come.why } else { s.say(come.why, true) }; return }
+    let .Some(now) = come.value else { return }
+    s.phone = Loaded<PhoneAccess> { value: .Some(now.clone()), rev: s.phone.rev + 1 }
+    s.prefs.phone = now.way.clone() ?? ""
+    if now.tailscale == "ready" { s.wants_tailscale = false }
+    if had is .Some(n) { if now.devices.len() > n { s.invitation = .None; s.say("${now.devices[0].name} connected") } }
+    if now.way is .None { s.invitation = .None; return }
+    let old = match s.invitation { .Some(x) => x.expiresAt <= s.clock.now, .None => true }
+    if old && s.shows_phone() { s.net.ask(.Invite, "POST", "/api/desktop/phone/invitation", .Json { text: "{}" }) }
+}
+
+pub fn phone_look(mut s: State) { if s.shows_phone() && !s.net.asking("/api/desktop/phone") { s.net.ask(.Phone, "GET", "/api/desktop/phone") } }
+
+pub fn invited(mut s: State, status: i32, body: [u8]) { if s.phone.value is .Some(x) { if x.way is .Some(_) { s.invitation = read<Invitation>(status, body) } } }
+
+pub fn spaced(code: str) -> str { if code.len() == 8 { "${code[0..4]} ${code[4..8]}" } else { code.clone() } }
