@@ -1,6 +1,6 @@
 #!/bin/bash
-# On a Mac nobody is using: installs the app from its disk image, opens it, has it update itself, and checks
-# that it starts and stops what it carries.
+# On a Mac nobody is using: installs the app from its disk image, opens it, has it update itself, closes and
+# reopens its window, and checks that it starts and stops what it carries.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 seen=$PWD/out/try
@@ -32,15 +32,20 @@ runs() { pgrep -f "$1"; }
 gone() { ! pgrep -f "$1"; }
 is_version() { [ "$(defaults read "$app/Contents/Info" CFBundleShortVersionString)" = "$1" ]; }
 is_new() { local pid; pid=$(pgrep -f "MacOS/ADO Pocket") && [ "$pid" != "$first" ]; }
-press_update() {
-  osascript -l JavaScript <<'JS'
+windows() { osascript -e 'tell application "System Events" to count windows of process "ADO Pocket"'; }
+has_windows() { [ "$(windows)" = "$1" ]; }
+press() {
+  osascript -l JavaScript - "$@" <<'JS'
 ObjC.import('CoreGraphics');
-const shown = Application('System Events').processes.byName('ADO Pocket').windows[0];
-const [x, y] = shown.position();
-const at = $.CGPointMake(x + shown.size()[0] / 2 + 67, y + 72);
-for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, at, 0));
-  delay(0.2);
+function run([side, right, down]) {
+  const shown = Application('System Events').processes.byName('ADO Pocket').windows[0];
+  const [x, y] = shown.position();
+  const start = side === 'middle' ? shown.size()[0] / 2 : 0;
+  const at = $.CGPointMake(x + start + Number(right), y + Number(down));
+  for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, at, 0));
+    delay(0.2);
+  }
 }
 JS
 }
@@ -63,13 +68,19 @@ within 20 runs Helpers/ado-pocket-engine
 sleep 3
 screencapture -x "$seen/start.png"
 first=$(pgrep -f "MacOS/ADO Pocket")
-press_update
+press middle 67 72
 within 60 is_version 1.0.1
 within 20 is_new
 within 20 runs Helpers/ado-pocket-engine
 sleep 3
 screencapture -x "$seen/updated.png"
 codesign --verify --deep --strict "$app"
+
+press left 26 26
+within 5 has_windows 0
+runs Helpers/ado-pocket-engine > /dev/null
+open "$app"
+within 5 has_windows 1
 
 osascript -e 'quit app "ADO Pocket"'
 within 10 gone "MacOS/ADO Pocket"

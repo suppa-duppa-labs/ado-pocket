@@ -432,6 +432,10 @@ static NSWindow *main_window(void) {
 - (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     pocket_show();
 }
+// The toolkit answers a quit with "cancel" and then quits by itself, which would stop the Mac from shutting down.
+- (void)quit:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    if ([NSApp.delegate applicationShouldTerminate:NSApp] == NSTerminateNow) [NSApp terminate:nil];
+}
 @end
 
 void pocket_show(void) {
@@ -450,6 +454,7 @@ void pocket_stay(void) {
     close.target = keeper;
     close.action = @selector(close:);
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:keeper andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:keeper andSelector:@selector(quit:reply:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
 }
 
 void pocket_drag_areas(float left, float left_width, float right, float right_width, float height) {
