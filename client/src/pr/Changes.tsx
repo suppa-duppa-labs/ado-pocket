@@ -228,8 +228,11 @@ export function DiffPager({ pr, set, compare, selected, review }: PagerProps) {
     const el = track.current;
     if (!el) return;
     el.scrollTo({ left: index * el.clientWidth, behavior: 'instant' });
+    let width = el.clientWidth;
     const observer = new ResizeObserver(() => {
-      el.scrollTo({ left: shown.current * el.clientWidth, behavior: 'instant' });
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      el.scrollTo({ left: shown.current * width, behavior: 'instant' });
     });
     observer.observe(el);
     return () => observer.disconnect();
