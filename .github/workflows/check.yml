@@ -25,7 +25,7 @@ jobs:
       - run: bun run e2e
 
   mac:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}

@@ -22,5 +22,5 @@ extendedKeyUsage = critical, codeSigning
 REQUEST
 openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 9125 -config "$work/request" -keyout "$work/key.pem" -out "$work/cert.pem" 2> /dev/null
 legacy=""
-if openssl version | grep -q '^OpenSSL 3'; then legacy="-legacy"; fi
+if openssl pkcs12 -help 2>&1 | grep -q -- -legacy; then legacy="-legacy"; fi
 openssl pkcs12 -export $legacy -name "ADO Pocket" -inkey "$work/key.pem" -in "$work/cert.pem" -passout "file:$2" -out "$1"
