@@ -17,8 +17,8 @@ export const config = {
   adoProject: encodeURIComponent(required('ADO_PROJECT')),
   trimNames: (env.TRIM_NAMES ?? '').split(',').filter(Boolean),
   adoToken: env.ADO_TOKEN || null,
+  adoPat: env.ADO_PAT || null,
+  tenant: env.AZURE_TENANT || null,
   gitBase: env.GIT_BASE || null,
   watch: env.WATCH !== 'off',
 };
-
-export const rpId = new URL(config.origin).hostname;

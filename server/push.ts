@@ -1,14 +1,14 @@
 import { generateVAPIDKeys, sendNotification } from 'web-push';
+import type { Access, PushTarget } from './access';
 import type { Alert } from './alerts';
-import type { PushTarget, Store } from './store';
 
 type Keys = { publicKey: string; privateKey: string };
 
-export function createPush(store: Store) {
-  let keys = store.get<Keys>('vapid');
+export function createPush(access: Access, waiting: () => number) {
+  let keys = access.get<Keys>('vapid');
   if (!keys) {
     keys = generateVAPIDKeys();
-    store.set('vapid', keys);
+    access.set('vapid', keys);
   }
   const vapidDetails = { subject: 'mailto:push@example.com', ...keys };
 
@@ -21,7 +21,7 @@ export function createPush(store: Store) {
       );
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode;
-      if (status === 404 || status === 410) store.removePushTarget(target.endpoint);
+      if (status === 404 || status === 410) access.removePushTarget(target.endpoint);
       else console.error('push failed', status ?? (e as Error).message);
     }
   }
@@ -29,9 +29,9 @@ export function createPush(store: Store) {
   return {
     publicKey: keys.publicKey,
     async send(alerts: Alert[]) {
-      const badge = store.needingMe();
+      const badge = waiting();
       await Promise.all(
-        store
+        access
           .pushTargets()
           .flatMap((t) =>
             alerts.map(({ title, body, path, about }) =>
@@ -41,6 +41,6 @@ export function createPush(store: Store) {
       );
     },
     confirm: (target: PushTarget) =>
-      deliver(target, { title: 'Notifications are on', body: '', path: '/', badge: store.needingMe() }),
+      deliver(target, { title: 'Notifications are on', body: '', path: '/', badge: waiting() }),
   };
 }

@@ -18,11 +18,12 @@ import type {
   ThreadStatus,
   Vote,
 } from '../shared/types';
+import type { Access } from './access';
 import * as api from './ado/api';
 import { AdoError, adoFetch, azureState } from './ado/client';
 import { summary } from './ado/map';
-import { createAuth, sameOriginOnly } from './auth';
-import { startAzureLogin } from './azure-login';
+import { createAuth, type Env, sameOriginOnly } from './auth';
+import { signInAgain } from './azure-login';
 import { config } from './config';
 import { fileDiff, fileLines } from './diff';
 import type { Events } from './events';
@@ -33,12 +34,14 @@ import type { Store } from './store';
 import type { createWatcher } from './watcher';
 
 type Deps = {
+  access: Access;
   store: Store;
   push: ReturnType<typeof createPush>;
   events: Events;
   watcher: ReturnType<typeof createWatcher>;
   runs: Runs;
   distDir: string;
+  signIn: Session['signIn'];
 };
 
 const CSP = [
@@ -66,6 +69,7 @@ const IMAGE_TYPES: Record<string, string> = {
 };
 const PAGE_SIZE = 50;
 const CHALLENGE = /^[\w-]{43}$/;
+const JOIN_CODE = /^[\w-]{43}$/;
 
 const imageType = (name: string) => IMAGE_TYPES[name.split('.').at(-1)?.toLowerCase() ?? ''];
 const bad = (message: string) => new HTTPException(400, { message });
@@ -76,9 +80,9 @@ const sha = (value: string | undefined): string => {
 const optionalSha = (value: string | undefined) => (value ? sha(value) : null);
 const contentVersion = (f: Pick<ChangedFile, 'oldSha' | 'newSha'>) => f.newSha ?? `deleted:${f.oldSha}`;
 
-export function createApp({ store, push, events, watcher, runs, distDir }: Deps) {
-  const auth = createAuth(store);
-  const app = new Hono();
+export function createApp({ access, store, push, events, watcher, runs, distDir, signIn }: Deps) {
+  const auth = createAuth(access);
+  const app = new Hono<Env>();
   const repoOf = new Map<number, string>();
 
   const prRef = async (value: string): Promise<api.PrRef> => {
@@ -120,7 +124,8 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
     const signedIn = auth.signedIn(c);
     const session: Session = {
       signedIn,
-      needsSetup: auth.needsSetup(),
+      signIn,
+      needsSetup: signIn === 'passkey' && auth.needsSetup(),
       me: signedIn
         ? await api.whoAmI().then(
             ({ id, name }) => ({ id, name }),
@@ -136,7 +141,7 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
   app.post('/api/passkey/register-options', async (c) => {
     const { code } = await c.req.json<{ code?: string }>();
     if (!auth.mayRegister(c, code)) return c.json({ error: 'That setup link is no longer valid' }, 403);
-    return c.json(await auth.registrationOptions());
+    return c.json(await auth.registrationOptions(c));
   });
   app.post('/api/passkey/register', async (c) => {
     const { code, response } = await c.req.json<{ code?: string; response: RegistrationResponseJSON }>();
@@ -144,10 +149,16 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
     if (!(await auth.register(c, response))) return c.json({ error: 'The passkey was not accepted' }, 400);
     return c.json({ ok: true });
   });
-  app.post('/api/passkey/sign-in-options', async (c) => c.json(await auth.signInOptions()));
+  app.post('/api/passkey/sign-in-options', async (c) => c.json(await auth.signInOptions(c)));
   app.post('/api/passkey/sign-in', async (c) => {
     const ok = await auth.signIn(c, await c.req.json()).catch(() => false);
     return ok ? c.json({ ok }) : c.json({ error: 'The passkey was not accepted' }, 401);
+  });
+
+  app.post('/api/join', async (c) => {
+    const { code } = await c.req.json<{ code?: string }>();
+    const next = signIn === 'code' && code ? auth.join(c, code) : null;
+    return next ? c.json({ next }) : c.json({ error: 'That code is wrong or has expired' }, 403);
   });
 
   app.post('/api/connect/token', async (c) => {
@@ -170,7 +181,7 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
   });
   app.post('/api/azure/sign-in', async (c) =>
     c.json(
-      await startAzureLogin(() => {
+      await signInAgain(c.env.local === true, () => {
         events.emit({ type: 'azure' });
         watcher.refresh().catch(() => {});
         runs.refresh().catch(() => {});
@@ -567,18 +578,37 @@ export function createApp({ store, push, events, watcher, runs, distDir }: Deps)
     const sessionHash = auth.sessionHash(c);
     if (!sessionHash || !endpoint?.startsWith('https://')) throw bad('That is not a push subscription');
     const target = { endpoint, ...keys, sessionHash };
-    const known = store.pushTargets().some((t) => t.endpoint === endpoint);
-    store.savePushTarget(target);
+    const known = access.pushTargets().some((t) => t.endpoint === endpoint);
+    access.savePushTarget(target);
     if (!known) await push.confirm(target);
     return c.json({ ok: true });
   });
   app.delete('/api/push', async (c) => {
     const { endpoint } = await c.req.json<{ endpoint: string }>();
-    store.removePushTarget(endpoint);
+    access.removePushTarget(endpoint);
     return c.json({ ok: true });
   });
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+
+  // A Home Screen app shares no cookies with the browser it was added from, so its icon carries a code of its own.
+  app.get('/manifest.webmanifest', async (c, next) => {
+    const code = c.req.query('join');
+    if (!code || !JOIN_CODE.test(code)) return next();
+    const manifest = await Bun.file(join(distDir, 'manifest.webmanifest')).json();
+    return c.json({ ...manifest, start_url: `/?join=${code}` }, 200, {
+      'Content-Type': 'application/manifest+json',
+      'Cache-Control': 'no-store',
+    });
+  });
+  app.get('/install', async (c, next) => {
+    const code = c.req.query('join');
+    if (!code || !JOIN_CODE.test(code)) return next();
+    const page = await Bun.file(join(distDir, 'index.html')).text();
+    return c.html(page.replace('/manifest.webmanifest', `/manifest.webmanifest?join=${code}`), 200, {
+      'Cache-Control': 'no-store',
+    });
+  });
 
   app.get('*', async (c) => {
     const { pathname } = new URL(c.req.url);

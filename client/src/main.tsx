@@ -3,6 +3,7 @@ import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client
 import { del, get, set } from 'idb-keyval';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { Session } from '../../shared/types';
 import { App } from './App';
 import { queryClient } from './api';
 import { applyTheme } from './prefs';
@@ -24,6 +25,7 @@ const persisted = new Set([
   'environments',
   'pipelines',
 ]);
+const signedOut = (data: unknown) => (data as Session | undefined)?.signedIn === false;
 const persister = createAsyncStoragePersister({
   storage: { getItem: (k) => get(k), setItem: (k, v) => set(k, v), removeItem: (k) => del(k) },
   throttleTime: 2000,
@@ -51,7 +53,8 @@ if (root) {
           maxAge: 7 * DAY,
           buster: '1',
           dehydrateOptions: {
-            shouldDehydrateQuery: (q) => q.state.status === 'success' && persisted.has(String(q.queryKey[0])),
+            shouldDehydrateQuery: ({ queryKey, state }) =>
+              state.status === 'success' && persisted.has(String(queryKey[0])) && !signedOut(state.data),
           },
         }}
       >

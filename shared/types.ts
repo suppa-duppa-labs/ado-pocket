@@ -128,6 +128,7 @@ export type NewComment = { anchor: ThreadAnchor | null; content: string };
 
 export type Session = {
   signedIn: boolean;
+  signIn: 'passkey' | 'code';
   needsSetup: boolean;
   me: Person | null;
   azure: 'ok' | 'expired';
@@ -203,3 +204,18 @@ export type Deployment = {
   latest: { run: number; number: string; state: RunState } | null;
 };
 export type Environment = { id: number; name: string; deployments: Deployment[] };
+
+export type AzureOrganization = {
+  name: string;
+  tenant: string | null;
+  signIn: boolean;
+  projects: { id: string; name: string }[];
+};
+export type DesktopState = { cli: boolean; git: boolean };
+export type PhoneWay = 'tailscale' | 'wifi';
+export type PhoneAccess = {
+  way: PhoneWay | null;
+  address: string;
+  tailscale: 'ready' | 'app' | 'connection' | 'https';
+  devices: { id: string; name: string; seenAt: number }[];
+};

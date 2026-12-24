@@ -1,46 +1,20 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { join } from 'node:path';
 import { forgetPermissions } from '../server/ado/permissions';
-import type { Alert } from '../server/alerts';
-import { createApp } from '../server/app';
-import { config } from '../server/config';
-import { createEvents } from '../server/events';
-import { createRuns } from '../server/pipelines/service';
-import { createPush } from '../server/push';
-import { openStore } from '../server/store';
-import { createWatcher } from '../server/watcher';
 import type { ChangedFile, FileDiff, PrDetail, PrSummary, Token } from '../shared/types';
-import { ado, origin, root } from './env';
+import { ado, origin } from './env';
 import { ana, me } from './fake-ado';
-import { signIn } from './session';
+import { harness } from './harness';
 
-if (config.adoBase !== ado.url || config.adoToken !== 'fake')
-  throw new Error('Tests must use the fake server');
+const { alerts, watcher, cookie, request, close } = harness('data');
 
-const store = openStore(config.dataDir);
-const alerts: Alert[] = [];
-const notify = async (a: Alert[]) => void alerts.push(...a);
-const events = createEvents();
-const watcher = createWatcher(store, notify, events);
-const runs = createRuns(store, notify, events);
-const app = createApp({
-  store,
-  push: createPush(store),
-  events,
-  watcher,
-  runs,
-  distDir: join(root, 'dist'),
-});
-const cookie = signIn(store);
-
-afterAll(() => store.close());
+afterAll(close);
 beforeEach(() => {
   ado.state.writes.length = 0;
   alerts.length = 0;
 });
 
 async function send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
-  return app.request(`/api${path}`, {
+  return request(`/api${path}`, {
     method,
     headers: { cookie, origin, 'content-type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -61,8 +35,8 @@ async function permissionsAs(denied: number[]) {
 const merge = { strategy: 'noFastForward', deleteSource: true, transitionWorkItems: false };
 
 test('nothing is readable without a session, and nothing writable from another origin', async () => {
-  expect((await app.request('/api/prs')).status).toBe(401);
-  expect((await app.request('/api/prs', { headers: { cookie: 'ado_pocket=guess' } })).status).toBe(401);
+  expect((await request('/api/prs')).status).toBe(401);
+  expect((await request('/api/prs', { headers: { cookie: 'ado_pocket=guess' } })).status).toBe(401);
   expect((await send('PUT', '/prs/101/vote', { vote: 10 }, { origin: 'https://evil.example' })).status).toBe(
     403,
   );
@@ -302,7 +276,7 @@ test('creates pull requests, reverts and explains a failed cherry-pick', async (
 });
 
 test('uploads an image and serves it back', async () => {
-  const res = await app.request('/api/prs/101/attachments?name=my shot.png', {
+  const res = await request('/api/prs/101/attachments?name=my shot.png', {
     method: 'POST',
     headers: { cookie, origin },
     body: new Uint8Array([1, 2, 3]),

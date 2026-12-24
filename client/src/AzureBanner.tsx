@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { call } from './api';
+import { copyText } from './plain';
 import { toast } from './ui/Toast';
 
 export function AzureBanner() {
@@ -22,7 +23,7 @@ export function AzureBanner() {
           type="button"
           className="button"
           onClick={() => {
-            navigator.clipboard.writeText(prompt.code).catch(() => {});
+            copyText(prompt.code).catch(() => {});
             window.open(prompt.url, '_blank', 'noreferrer');
           }}
         >

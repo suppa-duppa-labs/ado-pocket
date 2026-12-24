@@ -490,7 +490,9 @@ svg {
   background: var(--accent);
 }
 .sign-in h1 {
+  max-width: 16em;
   font-size: 22px;
+  text-wrap: balance;
 }
 .sign-in .button {
   min-width: 220px;
@@ -498,6 +500,76 @@ svg {
 .sign-in .tone-bad {
   min-height: 1.5em;
   color: #ff9ba0;
+}
+
+.sign-in .link-button {
+  min-height: 44px;
+  padding: 0 12px;
+  color: rgb(255 255 255 / 0.72);
+}
+.sign-in .link-button:hover {
+  color: #fff;
+}
+.join {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+.join input {
+  width: 220px;
+  height: 48px;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.08);
+  font: 600 20px / 1 var(--mono);
+  letter-spacing: 0.12em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.join input:focus {
+  border-color: var(--accent);
+}
+.steps {
+  display: grid;
+  gap: 14px;
+  width: fit-content;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font-size: 17px;
+  text-align: left;
+}
+.steps li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.steps li::before {
+  content: counter(step);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.14);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.steps b {
+  white-space: nowrap;
+}
+.steps svg {
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  vertical-align: -4px;
+}
+.steps .upright {
+  transform: rotate(90deg);
 }
 
 /* Desktop shell */

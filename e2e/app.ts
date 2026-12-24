@@ -10,6 +10,8 @@ type App = {
   open: (path: string) => Promise<Page>;
 };
 
+type MacApp = { url: string; code: () => Promise<string> };
+
 const FIRST_PORT = 21_000;
 const PORTS_PER_WORKER = 200;
 const WORKERS_PER_PROJECT = 16;
@@ -21,7 +23,18 @@ const nextPorts = ({ parallelIndex, project, config }: TestInfo) => {
   return [first, first + 1] as const;
 };
 
-export const test = base.extend<{ app: App; problems: string[] }>({
+async function answering(ask: () => Promise<unknown>) {
+  for (let i = 0; i < 100; i++) {
+    const up = await ask().then(
+      () => true,
+      () => false,
+    );
+    if (up) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+export const test = base.extend<{ app: App; macApp: MacApp; problems: string[] }>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = [];
@@ -39,16 +52,7 @@ export const test = base.extend<{ app: App; problems: string[] }>({
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const ask = (path: string) => fetch(`http://127.0.0.1:${control}${path}`);
-    for (let i = 0; i < 100; i++) {
-      if (
-        await ask('/').then(
-          () => true,
-          () => false,
-        )
-      )
-        break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    await answering(() => ask('/'));
     await use({
       url,
       setupLink: async () => (await ask('/setup-link')).text(),
@@ -61,6 +65,18 @@ export const test = base.extend<{ app: App; problems: string[] }>({
         return page;
       },
     });
+    server.kill();
+  },
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from here
+  macApp: async ({}, use, info) => {
+    const [, control] = nextPorts(info);
+    const server = spawn('bun', ['e2e/phone-server.ts'], {
+      env: { ...process.env, CONTROL_PORT: String(control) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const ask = async (path: string) => (await fetch(`http://127.0.0.1:${control}${path}`)).text();
+    await answering(() => ask('/'));
+    await use({ url: await ask('/address'), code: () => ask('/code') });
     server.kill();
   },
 });

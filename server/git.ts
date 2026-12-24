@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChangedFile, FileStatus } from '../shared/types';
-import { AdoError, adoToken } from './ado/client';
+import { AdoError, adoAuthorization } from './ado/client';
 import { config } from './config';
 
 const reposDir = join(config.dataDir, 'repos');
@@ -21,11 +21,11 @@ async function authEnv(): Promise<Record<string, string>> {
     ...base,
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraheader',
-    GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${await adoToken()}`,
+    GIT_CONFIG_VALUE_0: `Authorization: ${await adoAuthorization()}`,
   };
 }
 
-async function git(args: string[], env?: Record<string, string>): Promise<string> {
+async function git(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const proc = Bun.spawn(['git', ...args], { stdout: 'pipe', stderr: 'pipe', env, timeout: 180_000 });
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -62,6 +62,7 @@ async function ensureClone(repoId: string): Promise<void> {
 
 async function hasCommit(repoId: string, sha: string): Promise<boolean> {
   const proc = Bun.spawn(['git', '-C', gitDir(repoId), 'cat-file', '-e', `${sha}^{commit}`], {
+    env: process.env,
     stdout: 'ignore',
     stderr: 'ignore',
   });
@@ -148,6 +149,7 @@ export async function parentOf(repoId: string, sha: string): Promise<string> {
 export async function readBlob(repoId: string, sha: string): Promise<ArrayBuffer> {
   await ensureClone(repoId);
   const proc = Bun.spawn(['git', '-C', gitDir(repoId), 'cat-file', 'blob', sha], {
+    env: process.env,
     stdout: 'pipe',
     stderr: 'ignore',
   });

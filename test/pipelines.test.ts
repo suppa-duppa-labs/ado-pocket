@@ -1,15 +1,6 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { join } from 'node:path';
 import { forgetPermissions } from '../server/ado/permissions';
-import type { Alert } from '../server/alerts';
-import { createApp } from '../server/app';
-import { config } from '../server/config';
-import { createEvents } from '../server/events';
 import { parseLog, parseParameters } from '../server/pipelines/map';
-import { createRuns } from '../server/pipelines/service';
-import { createPush } from '../server/push';
-import { openStore } from '../server/store';
-import { createWatcher } from '../server/watcher';
 import type {
   Environment,
   Parameter,
@@ -20,33 +11,17 @@ import type {
   ServerEvent,
   StepLog,
 } from '../shared/types';
-import { ado, origin, root } from './env';
+import { ado, origin } from './env';
 import { API_REPO, me, REPO } from './fake-ado';
 import { API_PIPELINE, APP_PIPELINE, longLog } from './fake-pipelines';
-import { signIn } from './session';
+import { harness } from './harness';
 
-if (config.adoBase !== ado.url || config.adoToken !== 'fake')
-  throw new Error('Tests must use the fake server');
-
-const store = openStore(join(root, 'pipelines-data'));
-const alerts: Alert[] = [];
-const notify = async (a: Alert[]) => void alerts.push(...a);
-const events = createEvents();
+const { store, alerts, events, runs, cookie, request, close } = harness('pipelines-data');
 const seen: ServerEvent[] = [];
 events.subscribe((e) => seen.push(e));
-const runs = createRuns(store, notify, events);
-const app = createApp({
-  store,
-  push: createPush(store),
-  events,
-  watcher: createWatcher(store, notify, events),
-  runs,
-  distDir: join(root, 'dist'),
-});
-const cookie = signIn(store);
 const { pipelines } = ado;
 
-afterAll(() => store.close());
+afterAll(close);
 beforeEach(() => {
   ado.state.writes.length = 0;
   alerts.length = 0;
@@ -54,7 +29,7 @@ beforeEach(() => {
 });
 
 const send = async (method: string, path: string, body?: unknown) =>
-  app.request(`/api${path}`, {
+  request(`/api${path}`, {
     method,
     headers: { cookie, origin, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),

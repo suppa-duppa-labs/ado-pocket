@@ -9,6 +9,7 @@ import { useState } from 'react';
 import type { Job, RunDetail, Stage, Step } from '../../../shared/types';
 import { isActive } from '../api';
 import { fullDate, runLabel, since, took } from '../format';
+import { copyText } from '../plain';
 import { Section } from '../pr/Details';
 import { paths } from '../router';
 import { Avatar, RunIcon } from '../ui/bits';
@@ -48,7 +49,7 @@ export function RunMenu({ run, onDialog, onRunAgain }: MenuProps) {
     ...(again.length > 0 || done.length > 0 ? (['divider'] as const) : []),
     {
       label: 'Copy link',
-      onSelect: () => navigator.clipboard.writeText(run.url).then(() => toast.success('Copied')),
+      onSelect: () => copyText(run.url).then(() => toast.success('Copied')),
     },
     { label: 'Open in Azure DevOps', onSelect: () => window.open(run.url, '_blank', 'noreferrer') },
     ...(isActive(run.state) && run.canCancel

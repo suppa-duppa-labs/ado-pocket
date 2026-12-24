@@ -6,7 +6,8 @@ const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'No
 export const installed =
   window.matchMedia('(display-mode: standalone)').matches ||
   (navigator as { standalone?: boolean }).standalone === true;
-export const needsInstall = !supported && /iPhone|iPad/.test(navigator.userAgent) && !installed;
+export const needsInstall =
+  window.isSecureContext && !supported && /iPhone|iPad/.test(navigator.userAgent) && !installed;
 
 const toBytes = (key: string) =>
   Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));

@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { Store } from '../server/store';
+import type { Access } from '../server/access';
 
-export function signIn(store: Store): string {
+export function signIn(access: Access): string {
   const token = randomBytes(32).toString('base64url');
-  store.addSession(createHash('sha256').update(token).digest('hex'));
+  access.addSession(createHash('sha256').update(token).digest('hex'), 'Test');
   return `ado_pocket=${token}`;
 }

@@ -1,16 +1,9 @@
-import { adoToken, forgetToken } from './ado/client';
+import { AdoError, adoAuthorization, forgetToken } from './ado/client';
+import { currentTenant, signInWithBrowser } from './azure-cli';
+import { config } from './config';
 
 type Prompt = { url: string; code: string };
-let current: { prompt: Promise<Prompt>; process: Bun.Subprocess } | null = null;
-
-async function tenant(): Promise<string | null> {
-  const proc = Bun.spawn(['az', 'account', 'show', '--query', 'tenantId', '-o', 'tsv'], {
-    stdout: 'pipe',
-    stderr: 'ignore',
-  });
-  const id = (await new Response(proc.stdout).text()).trim();
-  return (await proc.exited) === 0 && id ? id : null;
-}
+const waiting = new Map<boolean, Promise<Prompt>>();
 
 async function readPrompt(stream: ReadableStream<Uint8Array>): Promise<Prompt> {
   const decoder = new TextDecoder();
@@ -23,23 +16,33 @@ async function readPrompt(stream: ReadableStream<Uint8Array>): Promise<Prompt> {
   throw new Error('Azure did not offer a sign-in code');
 }
 
-export async function startAzureLogin(onDone: () => void): Promise<Prompt> {
-  if (current) return current.prompt;
-  const id = await tenant();
+async function withCode(tenant: string | null): Promise<{ prompt: Promise<Prompt>; done: Promise<unknown> }> {
   const args = ['az', 'login', '--use-device-code', '--allow-no-subscriptions', '-o', 'none'];
-  const process = Bun.spawn(id ? [...args, '--tenant', id] : args, {
+  const login = Bun.spawn(tenant ? [...args, '--tenant', tenant] : args, {
+    env: process.env,
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'pipe',
     timeout: 15 * 60_000,
   });
-  const prompt = readPrompt(process.stderr);
-  current = { prompt, process };
+  return { prompt: readPrompt(login.stderr), done: login.exited };
+}
+
+/** `here` signs in with the browser of this computer; otherwise the answer is a code to enter on another device. */
+export async function signInAgain(here: boolean, onDone: () => void): Promise<Prompt> {
+  if (config.adoPat) throw new AdoError('Azure DevOps no longer accepts the access token', 409);
+  const underway = waiting.get(here);
+  if (underway) return underway;
+  const tenant = config.tenant ?? (await currentTenant());
+  const { prompt, done } = here
+    ? { prompt: Promise.resolve({ url: '', code: '' }), done: signInWithBrowser(tenant).catch(() => {}) }
+    : await withCode(tenant);
+  waiting.set(here, prompt);
   prompt.catch(() => {});
-  process.exited.then(async () => {
-    current = null;
+  done.then(async () => {
+    waiting.delete(here);
     forgetToken();
-    await adoToken().catch(() => {});
+    await adoAuthorization().catch(() => {});
     onDone();
   });
   return prompt;

@@ -13,6 +13,7 @@ import { call, fetchLines, queryClient, useFiles, usePrAction } from './api';
 import { Composer, toNames } from './Composer';
 import { ago, fullDate, plural, splitPath, threadLabel } from './format';
 import { Markdown } from './Markdown';
+import { newId } from './plain';
 import { Tokens } from './pr/Tokens';
 import { everything, navigate, paths } from './router';
 import { Avatar } from './ui/bits';
@@ -391,7 +392,7 @@ export function NewCommentBox({
               disabled={!text || busy}
               onClick={() =>
                 submit(async (content) => {
-                  await call('PUT', `/prs/${pr.id}/drafts/${crypto.randomUUID()}`, {
+                  await call('PUT', `/prs/${pr.id}/drafts/${newId()}`, {
                     anchor: draft.anchor,
                     content,
                   }).catch(guard);

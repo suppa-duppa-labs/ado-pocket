@@ -63,3 +63,20 @@ test('pinching one of the compared pictures zooms them all', async ({ app }) => 
   }).toPass();
   expect(await zoom(page)).toBe(1);
 });
+
+test('a phone that was signed out before joins once and stays on the steps', async ({ page, macApp }) => {
+  let joins = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/join')) joins++;
+  });
+  await page.goto(macApp.url);
+  await expect(page.getByLabel('Code from the Mac app')).toBeVisible();
+  await page.waitForTimeout(2500);
+  await page.getByLabel('Code from the Mac app').fill(await macApp.code());
+  await page.getByRole('button', { name: 'Continue' }).tap();
+  await expect(page.getByRole('listitem')).toHaveCount(3);
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(page.getByRole('listitem')).toHaveCount(3);
+  expect(joins).toBe(1);
+});

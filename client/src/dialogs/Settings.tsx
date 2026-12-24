@@ -42,21 +42,23 @@ export function Settings({ session, onClose }: { session: Session; onClose: () =
   };
   return (
     <Sheet title="Settings" onClose={onClose}>
-      <div className="rows">
-        {needsInstall ? (
-          <div className="row">
-            <span>Notifications</span>
-            <span className="tone-muted">Add to Home Screen first</span>
-          </div>
-        ) : (
-          <Switch
-            label="Notifications"
-            checked={push.on}
-            disabled={!push.supported || !push.ready || busy}
-            onChange={toggle}
-          />
-        )}
-      </div>
+      {(needsInstall || push.supported) && (
+        <div className="rows">
+          {needsInstall ? (
+            <div className="row">
+              <span>Notifications</span>
+              <span className="tone-muted">Add to Home Screen first</span>
+            </div>
+          ) : (
+            <Switch
+              label="Notifications"
+              checked={push.on}
+              disabled={!push.ready || busy}
+              onChange={toggle}
+            />
+          )}
+        </div>
+      )}
       <div className="rows">
         <div className="row">
           <span>Appearance</span>
@@ -91,9 +93,11 @@ export function Settings({ session, onClose }: { session: Session; onClose: () =
         )}
       </div>
       <div className="rows">
-        <button type="button" className="row link" onClick={passkey}>
-          Add a passkey
-        </button>
+        {session.signIn === 'passkey' && (
+          <button type="button" className="row link" onClick={passkey}>
+            Add a passkey
+          </button>
+        )}
         <button type="button" className="row link danger" onClick={signOut}>
           Sign out
         </button>

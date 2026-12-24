@@ -24,7 +24,7 @@ type Source = { lines: string[]; tokens: Promise<Token[][]> | null };
 const sources = new Map<string, Promise<Source>>();
 
 async function run(args: string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const proc = Bun.spawn(['git', ...args], { env: process.env, stdout: 'pipe', stderr: 'pipe' });
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),

@@ -29,6 +29,7 @@ import {
 import { EditPr, NewPr, type NewPrSeed } from './dialogs/PrForms';
 import { Settings } from './dialogs/Settings';
 import { ago, plural, since } from './format';
+import { Install } from './Install';
 import { inRepos, refreshLists, SectionTabs, useRepoFilter } from './ListFrame';
 import { useLiveUpdates } from './live';
 import { clearNotifications, installed, useNotifications } from './notifications';
@@ -63,7 +64,7 @@ import {
   type Tab,
   useNavigation,
 } from './router';
-import { Connect, Connected, SignIn } from './SignIn';
+import { Connect, Connected, Join, SignIn } from './SignIn';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
 import { useMinuteTick, usePhone, useRoomy } from './ui/hooks';
 import { Menu } from './ui/Menu';
@@ -77,7 +78,11 @@ export function App() {
   if (session.isError && !session.data) return <Failure error={session.error} onRetry={session.refetch} />;
   if (route.connect === 'done') return <Connected />;
   if (!session.data) return <div className="splash" />;
-  if (!session.data.signedIn) return <SignIn session={session.data} setup={route.setup} />;
+  if (!session.data.signedIn) {
+    return session.data.signIn === 'code' ? <Join /> : <SignIn session={session.data} setup={route.setup} />;
+  }
+  if (route.phone === 'join') return <Join />;
+  if (route.phone === 'install' && !installed) return <Install />;
   if (route.connect === 'ask') return <Connect />;
   return (
     <>
@@ -128,8 +133,8 @@ function Workspace({ session, me }: { session: Session; me: Person }) {
   const waiting = useWaiting();
 
   useEffect(() => {
-    if (route.setup) navigate('/', { replace: true, animate: false });
-  }, [route.setup]);
+    if (route.setup || route.join || route.phone) navigate('/', { replace: true, animate: false });
+  }, [route.setup, route.join, route.phone]);
 
   const shell = {
     route,

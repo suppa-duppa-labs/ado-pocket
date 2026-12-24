@@ -1,6 +1,5 @@
+import { accessToken, basic, SignInNeeded } from '../azure-cli';
 import { config } from '../config';
-
-const RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 
 export class AdoError extends Error {
   constructor(
@@ -32,36 +31,30 @@ function setExpired(value: boolean) {
 }
 
 async function requestToken(): Promise<string> {
-  const proc = Bun.spawn(['az', 'account', 'get-access-token', '--resource', RESOURCE, '-o', 'json'], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: 45_000,
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) {
-    if (/az login|AADSTS|refresh token/i.test(err)) {
+  try {
+    cached = await accessToken(config.tenant);
+  } catch (e) {
+    if (e instanceof SignInNeeded) {
       setExpired(true);
       throw new AzureSignInExpired();
     }
-    throw new AdoError('Could not get an Azure access token', 503);
+    throw new AdoError((e as Error).message, 503);
   }
-  const token = JSON.parse(out) as { accessToken: string; expires_on: number };
-  cached = { value: token.accessToken, expiresAt: Number(token.expires_on) * 1000 };
   setExpired(false);
   return cached.value;
 }
 
-export async function adoToken(force = false): Promise<string> {
-  if (config.adoToken) return config.adoToken;
+async function bearer(force: boolean): Promise<string> {
   if (!force && cached && cached.expiresAt - Date.now() > 5 * 60_000) return cached.value;
   pending ??= requestToken().finally(() => {
     pending = null;
   });
   return pending;
+}
+
+export async function adoAuthorization(force = false): Promise<string> {
+  if (config.adoPat) return basic(config.adoPat);
+  return `Bearer ${config.adoToken ?? (await bearer(force))}`;
 }
 
 export function forgetToken() {
@@ -97,13 +90,13 @@ function readableMessage(text: string, status: number): string {
 
 export async function adoFetch(path: string, options: Options = {}): Promise<Response> {
   const url = buildUrl(path, options);
-  const send = async (token: string) =>
+  const send = async (authorization: string) =>
     fetch(url, {
       method: options.method ?? 'GET',
       redirect: 'manual',
       signal: AbortSignal.timeout(60_000),
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: authorization,
         Accept: options.accept ?? 'application/json',
         'X-TFS-FedAuthRedirect': 'Suppress',
         ...(options.body !== undefined || options.raw !== undefined
@@ -114,8 +107,8 @@ export async function adoFetch(path: string, options: Options = {}): Promise<Res
     });
 
   const signedOut = (r: Response) => r.status === 401 || r.status === 203 || r.status === 302;
-  let res = await send(await adoToken());
-  if (signedOut(res)) res = await send(await adoToken(true));
+  let res = await send(await adoAuthorization());
+  if (signedOut(res)) res = await send(await adoAuthorization(true));
   if (signedOut(res)) {
     setExpired(true);
     throw new AzureSignInExpired();

@@ -1,9 +1,11 @@
 import { GitPullRequestIcon } from '@primer/octicons-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { Session } from '../../shared/types';
-import { call } from './api';
+import { call, queryClient } from './api';
 import { addPasskey, signIn } from './auth';
-import { navigate } from './router';
+import { onPhone } from './Install';
+import { installed } from './notifications';
+import { navigate, useRoute } from './router';
 
 export function SignIn({ session, setup }: { session: Session; setup: boolean }) {
   const [error, setError] = useState('');
@@ -34,7 +36,7 @@ export function SignIn({ session, setup }: { session: Session; setup: boolean })
   );
 }
 
-function Front({ title, error, children }: { title: string; error?: string; children?: ReactNode }) {
+export function Front({ title, error, children }: { title: string; error?: string; children?: ReactNode }) {
   return (
     <main className="sign-in">
       <span className="sign-in-mark">
@@ -46,6 +48,63 @@ function Front({ title, error, children }: { title: string; error?: string; chil
         {error}
       </p>
     </main>
+  );
+}
+
+// Read before anything else, because the app drops it from the address while an old session is still remembered.
+const { pathname, search } = window.location;
+let carried = (pathname === '/' && new URLSearchParams(search).get('join')) || '';
+
+/** Lets this device in with a code from the Mac app: scanned, carried by the Home Screen icon, or typed. */
+export function Join() {
+  const { phone } = useRoute();
+  const [given] = useState(() => (phone === 'join' ? window.location.hash.slice(1) : carried));
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(given !== '');
+  const enter = async (value: string) => {
+    carried = '';
+    setBusy(true);
+    setError('');
+    try {
+      const { next } = await call<{ next: string }>('POST', '/join', { code: value });
+      if (onPhone && !installed) return window.location.replace(`/install?join=${next}`);
+      navigate('/', { replace: true, animate: false });
+      await queryClient.invalidateQueries();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (given) enter(given);
+  }, []);
+  if (busy && given && !code) return <div className="splash" />;
+  return (
+    <Front title="ADO Pocket" error={error}>
+      <form
+        className="join"
+        onSubmit={(e) => {
+          e.preventDefault();
+          enter(code);
+        }}
+      >
+        <label htmlFor="join-code">Code from the Mac app</label>
+        <input
+          id="join-code"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          autoCapitalize="characters"
+          autoComplete="one-time-code"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={12}
+        />
+        <button type="submit" className="button primary big" disabled={busy || code.trim().length < 8}>
+          Continue
+        </button>
+      </form>
+    </Front>
   );
 }
 

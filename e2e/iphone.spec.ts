@@ -241,3 +241,37 @@ test('follows a pull request to its deployment and returns to it', async ({ app 
     'true',
   );
 });
+
+test('joins a Mac app by scanning, then shows how to add it to the Home Screen', async ({ page, macApp }) => {
+  await page.goto(`${macApp.url}/join#${await macApp.code()}`);
+  await expect(page.getByRole('heading', { name: 'Put ADO Pocket on your Home Screen' })).toBeVisible();
+  await expect(page.getByRole('listitem')).toHaveCount(3);
+  const manifest = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    return (await fetch(link?.href ?? '')).json();
+  });
+  await page.getByRole('button', { name: 'Continue in the browser' }).tap();
+  await expect(page.getByText('Spell out one hundred and select the email')).toBeVisible();
+  await expect(page).toHaveURL(`${macApp.url}/`);
+
+  await page.context().clearCookies();
+  await page.goto(macApp.url + manifest.start_url);
+  await page.waitForURL(/\/install/);
+  await page.getByRole('button', { name: 'Continue in the browser' }).tap();
+  await page.getByText('Spell out one hundred and select the email').tap();
+  await expect(here(page).getByRole('heading', { level: 1 })).toBeVisible();
+});
+
+test('joins a Mac app by typing the code, and works without a secure address', async ({ page, macApp }) => {
+  await page.goto(macApp.url);
+  await page.getByLabel('Code from the Mac app').fill('wrong234');
+  await page.getByRole('button', { name: 'Continue' }).tap();
+  await expect(page.getByRole('alert')).toHaveText('That code is wrong or has expired');
+  await page.getByLabel('Code from the Mac app').fill((await macApp.code()).toLowerCase());
+  await page.getByRole('button', { name: 'Continue' }).tap();
+  await page.getByRole('button', { name: 'Continue in the browser' }).tap();
+  await page.getByRole('button', { name: 'Settings' }).first().tap();
+  await expect(page.getByText('Appearance').first()).toBeVisible();
+  await expect(page.getByText('Notifications')).toHaveCount(0);
+  await expect(page.getByText('Add a passkey')).toHaveCount(0);
+});

@@ -1,6 +1,7 @@
 import { KebabHorizontalIcon } from '@primer/octicons-react';
 import type { PrDetail } from '../../../shared/types';
 import { usePrAction } from '../api';
+import { copyText } from '../plain';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { toast } from '../ui/Toast';
 
@@ -56,7 +57,7 @@ export function PrMenu({ pr, onDialog, onNewFrom }: Props) {
     'divider',
     {
       label: 'Copy link',
-      onSelect: () => navigator.clipboard.writeText(pr.url).then(() => toast.success('Copied')),
+      onSelect: () => copyText(pr.url).then(() => toast.success('Copied')),
     },
     { label: 'Open in Azure DevOps', onSelect: () => window.open(pr.url, '_blank', 'noreferrer') },
     ...(pr.status === 'completed' || !pr.canEdit
