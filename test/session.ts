@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { Access } from '../server/access';
+import type { Access } from '../server/front/access';
 
 export function signIn(access: Access): string {
   const token = randomBytes(32).toString('base64url');

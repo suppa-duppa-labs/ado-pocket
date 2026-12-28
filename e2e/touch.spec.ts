@@ -341,7 +341,7 @@ test('a card in the air stays there while the board changes', async ({ app }) =>
   await touch.down(await middle(cardOf(page, 4331)));
   await expect(page.locator('.card-air')).toBeVisible();
   await app.addTicket(4329, 'Came in meanwhile');
-  const fresh = page.waitForResponse(/\/api\/board/);
+  const fresh = page.waitForResponse(/\/api\/s\/\w+\/board/);
   await page.evaluate(async () => {
     await fetch('/api/refresh', { method: 'POST' });
     window.dispatchEvent(new Event('focus'));

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { startEngine } from '../test/engine';
+import { signInOn, startEngine } from '../test/engine';
 import { ado, root } from '../test/env';
 import { PROJECT_NAME } from '../test/fake-ado';
 import { createFakeMicrosoft, networkAddress, TENANT } from '../test/fake-microsoft';
@@ -15,12 +15,10 @@ const engine = await startEngine({
     WATCH: 'off',
   },
   settings: {
-    account: { kind: 'microsoft' },
-    project: { organization: 'acme', tenant: TENANT, id: 'shop', name: PROJECT_NAME },
+    former: { kind: 'microsoft', organization: 'acme', tenant: TENANT, id: 'shop', name: PROJECT_NAME },
   },
 });
-await engine.ok('POST', '/desktop/sign-in', {});
-await engine.ok('GET', '/desktop/sign-in');
+await signInOn(engine, { account: 'first' });
 const { address } = await engine.ok<{ address: string }>('PUT', '/desktop/phone', { way: 'wifi' });
 const url = `http://${networkAddress()}:${new URL(address).port}`;
 

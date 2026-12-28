@@ -1,15 +1,17 @@
 import { ado, origin } from '../test/env';
 import { ana } from '../test/fake-ado';
-import '../server/index';
-import { openAccess } from '../server/access';
-import { forgetPermissions } from '../server/ado/permissions';
-import { config } from '../server/config';
 import { signIn } from '../test/session';
 
-if (config.adoBase !== ado.url || config.adoToken !== 'fake')
+// The server reads its settings as it loads, and without those of the tests it would open the real data.
+const { front } = await import('../server/index');
+const { settings } = await import('../server/settings');
+const { openAccess } = await import('../server/front/access');
+
+const [home] = front.spaces.list();
+if (home?.adoUrl !== ado.url || process.env.ADO_TOKEN !== 'fake')
   throw new Error('Tests must use the fake server');
 
-const access = openAccess(config.dataDir);
+const access = openAccess(settings.dataDir);
 Bun.serve({
   hostname: '127.0.0.1',
   port: Number(process.env.CONTROL_PORT),
@@ -20,7 +22,7 @@ Bun.serve({
       return new Response(`${origin}/setup#${access.get('setupCode') ?? ''}`);
     if (url.pathname === '/deny') {
       ado.state.denied = new Set(url.searchParams.getAll('permission').map(Number));
-      forgetPermissions();
+      await front.spaces.restart(home.account);
     }
     if (url.pathname === '/boards') ado.boards.state.access = url.searchParams.get('access') as 'refused';
     if (url.pathname === '/lose') ado.boards.state.loseAnswers = url.searchParams.get('answers') === 'true';

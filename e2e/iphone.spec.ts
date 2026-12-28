@@ -220,8 +220,8 @@ test.describe('with a sprint that has a long name', () => {
     });
 
   test('shows the name of the board and of the sprint whole on a large phone', async ({ app, page }) => {
-    await rename(page, /\/api\/boards$/, 'Checkout', 'Order Processing Team');
-    await rename(page, /\/api\/board\?/, 'Sprint 24', 'Supplyline Sprint 24');
+    await rename(page, /\/api\/s\/\w+\/boards$/, 'Checkout', 'Order Processing Team');
+    await rename(page, /\/api\/s\/\w+\/board\?/, 'Sprint 24', 'Supplyline Sprint 24');
     await page.setViewportSize({ width: 440, height: 956 });
     await app.open('/board');
     const sprint = here(page).getByRole('button', { name: 'Choose a sprint' });
@@ -245,7 +245,7 @@ test.describe('with a sprint that has a long name', () => {
         const prefs = JSON.parse(localStorage.getItem('prefs') ?? '{}');
         localStorage.setItem('prefs', JSON.stringify({ ...prefs, size }));
       }, size);
-      await rename(page, /\/api\/board\?/, 'Sprint 24', 'Northwind Platform Sprint 24');
+      await rename(page, /\/api\/s\/\w+\/board\?/, 'Sprint 24', 'Northwind Platform Sprint 24');
       await app.open('/board');
       const sprint = here(page).getByRole('button', { name: 'Choose a sprint' });
       await sprint.tap();

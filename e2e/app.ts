@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
+import type { Space } from '../shared/types';
 
 type Write = { method: string; path: string; body: Record<string, unknown> };
 type App = {
@@ -16,6 +17,21 @@ type App = {
   addThread: (pr: number, says?: string, hoursAgo?: number) => Promise<number>;
   addReply: (pr: number, thread: number, says: string) => Promise<unknown>;
   addComment: (ticket: number, says: string) => Promise<unknown>;
+  open: (path: string) => Promise<Page>;
+};
+
+type Controls = {
+  url: string;
+  /** Adds the project of that organization as a person, or with an access token. */
+  add: (organization: string, as: { person: string } | { token: string }) => Promise<Space>;
+  spaces: () => Promise<Space[]>;
+  /** Finishes the sign-in with that code as a person, or refuses it. */
+  answer: (code: string, person?: string) => Promise<unknown>;
+  expire: (organization: string, who: { person: string } | { token: string }) => Promise<unknown>;
+  /** Ana comments on a pull request there, and its space hears about it. */
+  comment: (organization: string, pr?: number) => Promise<unknown>;
+  /** Turns the pull request there into a draft, and has the next change to it refused for that reason. */
+  draft: (organization: string, pr: number, refusal?: string) => Promise<unknown>;
   open: (path: string) => Promise<Page>;
 };
 
@@ -66,7 +82,13 @@ async function answering(ask: () => Promise<unknown>) {
   }
 }
 
-export const test = base.extend<{ app: App; macApp: MacApp; problems: string[] }>({
+export const test = base.extend<{
+  app: App;
+  several: Controls;
+  many: boolean;
+  macApp: MacApp;
+  problems: string[];
+}>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = [];
@@ -111,6 +133,44 @@ export const test = base.extend<{ app: App; macApp: MacApp; problems: string[] }
       },
     });
     server.kill();
+  },
+  /** Eight organizations to add spaces from, some with long names. */
+  many: [false, { option: true }],
+  /** A server in a world with several people and organizations, which starts with one space, in northwind. */
+  several: async ({ page, context, many }, use, info) => {
+    const [port, control] = nextPorts(info);
+    const url = `http://localhost:${port}`;
+    const server = spawn('bun', ['e2e/spaces-server.ts'], {
+      env: {
+        ...process.env,
+        ...{ PORT: String(port), CONTROL_PORT: String(control), ORIGIN: url, MANY: many ? '1' : '' },
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const ask = async (path: string, query: Record<string, string> = {}) => {
+      const res = await fetch(`http://127.0.0.1:${control}${path}?${new URLSearchParams(query)}`);
+      if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+      return res.text();
+    };
+    await answering(() => ask('/'));
+    await use({
+      url,
+      add: async (organization, as) => JSON.parse(await ask('/add', { organization, ...as })) as Space,
+      spaces: async () => JSON.parse(await ask('/spaces')) as Space[],
+      answer: (code, person) => ask('/answer', { code, ...(person ? { person } : {}) }),
+      expire: (organization, who) => ask('/expire', { organization, ...who }),
+      comment: (organization, pr = 102) => ask('/comment', { organization, pr: `${pr}` }),
+      draft: (organization, pr, refusal = '') => ask('/draft', { organization, pr: `${pr}`, refusal }),
+      open: async (path) => {
+        const [name = '', value = ''] = (await ask('/session')).split('=');
+        await context.addCookies([{ name, value, url }]);
+        await page.goto(url + path);
+        return page;
+      },
+    });
+    const gone = new Promise((resolve) => server.once('exit', resolve));
+    server.kill();
+    await gone;
   },
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from here
   macApp: async ({}, use, info) => {

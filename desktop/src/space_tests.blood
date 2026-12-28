@@ -332,3 +332,25 @@ test "a new name is saved when its sheet closes, and an empty one is not" {
     handle(mut s, .Close)
     assert s.net.out.is_empty()
 }
+
+test "a comment on a ticket stays with the space it was written in" {
+    let s = in_two()
+    for id in ["a", "b"] {
+        handle(mut s, .GoSpace { id: id.clone() })
+        comes(mut s, .Teams, 200, TEAMS)
+        handle(mut s, .OpenTicket { id: 11 })
+        comes(mut s, .Ticket { path: "/api/tickets/11" }, 200, a_ticket(11).replace("\"comments\":[]", "\"comments\":[],\"canComment\":true"))
+        write_in(mut s, "ticket:11", "Said in $id")
+    }
+    assert s.unsent() == [Unsent { area: "ticket:11", text: "Said in b" }]
+    handle(mut s, .GoSpace { id: "a" })
+    assert s.area("ticket:11") == "Said in a"
+    s.net.out = []
+    send(mut s, "ticket:11", .Now)
+    assert sent_to(s, "a", "/api/tickets/11/comments") && !sent_to(s, "b", "/api/tickets/11/comments")
+    handle(mut s, .GoSpace { id: "b" })
+    answers_to(mut s, "a", "/api/tickets/11/comments", 200, "{\"comment\":${a_comment(2, SAM, "Said in a", MINE)},\"mentions\":{}}")
+    assert s.area("ticket:11") == "Said in b" && comments_of(s).is_empty()
+    handle(mut s, .GoSpace { id: "a" })
+    assert s.area("ticket:11").is_empty() && [c.id for c in comments_of(s)] == [2]
+}

@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { SignInAnswer, SignInPrompt } from '../shared/types';
 
 const command = process.env.ENGINE
   ? [process.env.ENGINE]
@@ -14,7 +15,7 @@ export async function startEngine({ home, web, env, settings }: Options) {
     stderr: 'inherit',
     env,
   });
-  const first = { home, web, session: 'secret', account: null, project: null, phone: null, ...settings };
+  const first = { home, web, session: 'secret', former: null, tokens: {}, phone: null, ...settings };
   engine.stdin.write(`${JSON.stringify(first)}\n`);
   engine.stdin.flush();
   const line = new TextDecoder().decode((await engine.stdout.getReader().read()).value);
@@ -38,6 +39,14 @@ export async function startEngine({ home, web, env, settings }: Options) {
       return engine.exited;
     },
   };
+}
+
+/** Signs in with Microsoft and answers the account. */
+export async function signInOn(engine: Engine, body: object = {}): Promise<string> {
+  const { id } = await engine.ok<SignInPrompt>('POST', '/accounts/sign-in', body);
+  const answer = await engine.ok<SignInAnswer>('GET', `/accounts/sign-in/${id}`);
+  if (answer.state !== 'done') throw new Error(`The sign-in ended as ${answer.state}`);
+  return answer.account;
 }
 
 export type Engine = Awaited<ReturnType<typeof startEngine>>;

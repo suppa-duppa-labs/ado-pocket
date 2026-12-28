@@ -145,7 +145,7 @@ test('the name of a repository moves things to a second line before it is cut to
 }) => {
   await hold(page, island);
   await choose(page, { size: 85 });
-  await page.route('**/api/prs?*', async (route) => {
+  await page.route('**/api/s/*/prs?*', async (route) => {
     const answer = await route.fetch();
     const body = await answer.json();
     for (const pr of body.prs) {

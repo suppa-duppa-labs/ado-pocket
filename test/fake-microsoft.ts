@@ -3,6 +3,8 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { ASKED_AT, PROJECT_NAME } from './fake-ado';
 
+export const GOOD_TOKEN = 'made-up-token-of-acme';
+
 export const TENANT = '99999999-9999-4999-8999-999999999999';
 
 const AZ = `#!/bin/sh
@@ -50,7 +52,7 @@ export function createFakeMicrosoft(dir: string, ado: string) {
     async fetch(request) {
       const url = new URL(request.url);
       const authorization = request.headers.get('authorization');
-      const known = authorization === 'Bearer fake' || authorization === `Basic ${btoa(':good')}`;
+      const known = authorization === 'Bearer fake' || authorization === `Basic ${btoa(`:${GOOD_TOKEN}`)}`;
       if (url.pathname === '/_apis/profile/profiles/me') return Response.json({ id: 'sam' });
       if (url.pathname === '/_apis/accounts') {
         return Response.json({ value: [{ accountName: 'acme' }, { accountName: 'other' }] });

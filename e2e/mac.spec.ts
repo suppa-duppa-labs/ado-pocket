@@ -74,7 +74,7 @@ test('keeps the answer to what was typed last, and says so while it still collec
   const filter = page.getByLabel('Filter pull requests');
   let complete = false;
   const release = Promise.withResolvers<void>();
-  await page.route('**/api/prs/search?*', async (route) => {
+  await page.route('**/api/s/*/prs/search?*', async (route) => {
     const q = new URL(route.request().url()).searchParams.get('q');
     if (q === 'orders') await release.promise;
     const response = await route.fetch();
@@ -373,8 +373,8 @@ test('opens a failed test with its pictures, and every one of hundreds', async (
 });
 
 test('a run whose test results are refused looks as before', async ({ app, page }) => {
-  await page.route('**/api/runs/9002/tests', (r) => r.fulfill({ status: 403, json: { error: 'No' } }));
-  const refused = page.waitForResponse('**/api/runs/9002/tests');
+  await page.route('**/api/s/*/runs/9002/tests', (r) => r.fulfill({ status: 403, json: { error: 'No' } }));
+  const refused = page.waitForResponse('**/api/s/*/runs/9002/tests');
   await app.open('/runs/9002');
   await refused;
   await expect(page.locator('.run-error')).toHaveCount(1);
@@ -633,16 +633,18 @@ test('reads code around a diff and returns to the same place in it', async ({ ap
 test('refreshing the lists does not run an open search again', async ({ app }) => {
   const page = await app.open('/pr/101/changes/src/values.ts');
   const asked: string[] = [];
-  page.on('request', (r) => asked.push(new URL(r.url()).pathname.replace(/^\/api\/repos\/[^/]+/, '')));
+  page.on('request', (r) =>
+    asked.push(new URL(r.url()).pathname.replace(/^\/api\/s\/\w+(\/repos\/[^/]+)?/, '')),
+  );
   const count = (path: string) => asked.filter((a) => a === path).length;
   await page.getByRole('button', { name: 'Search files and code' }).click();
   await page.getByRole('region', { name: 'Search' }).getByRole('searchbox').fill('table');
   await expect(page.getByRole('link', { name: /2500/ })).toBeVisible();
   const before = [count('/search'), count('/files')];
   expect(before).toEqual([1, 1]);
-  const lists = count('/api/prs');
+  const lists = count('/prs');
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect.poll(() => count('/api/prs')).toBeGreaterThan(lists);
+  await expect.poll(() => count('/prs')).toBeGreaterThan(lists);
   await page.waitForTimeout(500);
   expect([count('/search'), count('/files')]).toEqual(before);
 });
@@ -727,7 +729,7 @@ test('publishes a draft from its row at once, also in the pull request beside it
   const answered = new Promise<void>((resolve) => {
     answer = resolve;
   });
-  await page.route('**/api/prs/103', async (route) => {
+  await page.route('**/api/s/*/prs/103', async (route) => {
     if (route.request().method() === 'PATCH') await answered;
     await route.continue();
   });
@@ -739,7 +741,7 @@ test('publishes a draft from its row at once, also in the pull request beside it
   await expect(row.getByText('Draft')).toHaveCount(0);
   await expect(state).toHaveText('Open');
 
-  const listed = page.waitForResponse(/\/api\/prs\?status=active/);
+  const listed = page.waitForResponse(/\/api\/s\/\w+\/prs\?status=active/);
   await app.addThread(101);
   await page.request.post(`${app.url}/api/refresh`, { headers: { origin: app.url } });
   expect(await (await listed).json()).toMatchObject({
