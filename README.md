@@ -34,6 +34,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - Follow a run until it finishes, or a pull request until it is in production, and be told once.
 - Notifications only for what needs you or what you follow, and one switch to turn them off.
 - Azure DevOps links open in the Mac app instead of the browser, with [Finicky](#open-links-in-the-mac-app).
+- Several projects, organizations and accounts at once, each as a [space](#spaces) of its own.
 - On your phone from the Mac app, or from a server of your own.
 - Six themes, each light and dark.
 - Text in five sizes, to fit more on the screen or to read it more easily.
@@ -85,8 +86,26 @@ export default {
 ```
 
 The `opener` part lets Open in Azure DevOps reach the browser.
-The app shows one project, and passes links to any other on to the browser.
+The app shows a link in the space of its project, and passes links to projects you have not added on to the browser.
 Without Finicky, an Azure DevOps address opens in the app when it starts with `ado-pocket://` instead of `https://`.
+
+## Spaces
+
+A space is one project, opened with one account.
+Settings has Add space, which offers the accounts already signed in, a new sign-in with Microsoft and an access token, and then the projects that account can open.
+Two spaces can share an account, and an organization can appear with two accounts.
+
+With more than one space, the current one is in the bar at the bottom on a phone and in the top bar on a computer.
+Tap it to switch, or press the number of a space in the browser and ⌃ with the number in the Mac app.
+It counts what waits in your spaces, and notifications come from all of them.
+
+Lists, the board, drafts, follows, unread marks and the copies of repositories belong to their space.
+Appearance, text size and reading preferences are shared.
+When a sign-in expires, only the spaces of that account ask for it again.
+Removing a space deletes what the app kept for it and changes nothing in Azure DevOps.
+Its account is signed out when no other space uses it.
+
+The Mac app shows either its own spaces or those of the server it is connected to.
 
 ## Put it on your phone
 
@@ -134,8 +153,8 @@ In a second terminal, print the link that adds your first passkey, and open it:
 bun run setup-link
 ```
 
-One install is for one person and one project.
-Everything done in the app is done as the account signed in to the Azure CLI, so only give a passkey to yourself.
+One install is for one person.
+Everything done in the app is done as the accounts signed in to it, so only give a passkey to yourself.
 
 A phone needs an HTTPS address.
 [Tailscale](https://tailscale.com) gives you one that only your own devices can open:
@@ -160,6 +179,24 @@ loginctl enable-linger
 
 To update, run `git pull && bun install && bun run build` and restart it.
 
+### More projects and accounts
+
+The project in `.env` is the first [space](#spaces) and uses the Azure CLI login of the server.
+Add the others in the app, which never changes that login.
+Everything they need is in `DATA_DIR`, readable only by the user the app runs as:
+
+| In `DATA_DIR`       | What it holds                                          |
+| ------------------- | ------------------------------------------------------ |
+| `app.sqlite`        | The first space, your devices and passkeys             |
+| `spaces/app.sqlite` | The list of spaces and accounts, and the access tokens |
+| `spaces/`           | A folder for each other space                          |
+| `accounts/`         | An Azure CLI folder for each Microsoft account you add |
+
+Access tokens are never sent back to a browser.
+Each space runs in a process of its own, which needs about 30 MB of memory with a small project and up to 100 MB with a busy one.
+
+A version from before spaces still opens the first space after an update is taken back, with everything in it, and leaves the other spaces alone until you update again.
+
 ### Settings
 
 | Name          | What it is                                                      | Default                     |
@@ -178,7 +215,6 @@ With `TRIM_NAMES="acme-shop-, - Acme"`, the repository `acme-shop-app` shows as 
 - `Deployments` lists the pipelines that have deployed to an environment, so a new one appears by itself.
 - Azure DevOps publishes the log of a step when the step finishes, so a running step has no log yet.
 - Changes are checked every 20 seconds while the app is open somewhere, and every minute otherwise.
-- When the Azure sign-in expires, the app asks you to sign in again.
 
 ## Develop
 
@@ -190,12 +226,25 @@ With `TRIM_NAMES="acme-shop-, - Acme"`, the repository `acme-shop-app` shows as 
 | `bun run check`      | Lint and types                             |
 | `bun run test`       | API tests against a stand-in Azure DevOps  |
 | `bun run e2e`        | Browser tests against the same stand-in    |
+| `bun run try`        | Runs the app with made-up data to try out  |
 
 Tests never reach the real Azure DevOps: Bun does not load `.env` by itself here, and `test/env.ts` starts the stand-in with a dummy token.
 The browser tests need `bun run build` and `bunx playwright install chromium webkit` first.
 Set `WEBKIT_PATH` when Playwright's own WebKit cannot start on the machine.
 
 Do not set `apple-mobile-web-app-status-bar-style` to `black-translucent`: iOS then leaves an empty strip below the app ([WebKit 313800](https://webkit.org/b/313800)).
+
+### Try it with made-up data
+
+`bun run try`, after `bun run build`, starts the app with three made-up organizations, two Microsoft accounts and an access token.
+It cannot reach Azure DevOps, Microsoft or your Azure CLI login, and refuses to start with the settings of a real server around it.
+It prints two addresses: the app, and a page with the code that opens it, the access token, and buttons to expire a sign-in, send a notification to a space and start over.
+
+| Name                           | What it is                                                     |
+| ------------------------------ | -------------------------------------------------------------- |
+| `TRY_PORT`, `TRY_CONTROL_PORT` | The ports of the app and of the page, 9470 and 9471 if not set |
+| `TRY_URL`, `TRY_CONTROL_URL`   | Their HTTPS addresses, to open them from another device        |
+| `TRY_DIR`                      | The folder it keeps everything in                              |
 
 ### The Mac app
 
@@ -213,6 +262,10 @@ Building needs a Mac with the Command Line Tools and that version of Blood.
 | `uv run scripts/icons.py`                    | Makes `assets/icons.ttf` and `src/icons.blood` from the Octicons |
 | `blood build pocket.stage.main -o out/stage` | Builds the app without a window, to run from a script            |
 | `scripts/package.sh 1.2.3`                   | Builds the app, the disk image and the archive for a release     |
+| `scripts/try-app.sh URL`                     | Builds `out/ADO Pocket Try.app` for the address of `bun run try` |
+
+The app from `scripts/try-app.sh` stands beside the released one, with its own settings, Keychain entries and orange icon.
+It opens no `ado-pocket://` links and never updates.
 
 To release, make a signing key once with `scripts/signing-key.sh KEY.p12 PASSWORD-FILE` and keep it safe: an installed app only accepts updates signed with the same key.
 Then run `bun run engine`, set `SIGNING_KEY` and `SIGNING_PASSWORD_FILE`, run `scripts/package.sh` with the new version, and attach the disk image and the archive to a GitHub release tagged with that version.
