@@ -154,6 +154,7 @@ pub fn State.banners_tall(s: State) -> f32 {
     let n: f32 = 0.0
     if s.upgrade is .Ready { .. } | .Installing { .. } | .Installed { .. } { n += 41.0 }
     if s.phase is .In { if s.session is .Some(x) { if x.azure != "ok" { n += 41.0 } } }
+    if s.tells_blocked() { n += 41.0 }
     n
 }
 
@@ -169,6 +170,12 @@ priv fn banners(look: Look, mut v: ui.View<Msg>, s: State) {
         .Failed { .. } => {}
     }
     if !(s.phase is .In) { return }
+    if s.tells_blocked() {
+        banner(look, mut v, "blocked", "macOS blocks notifications", { mut v =>
+            button(look, mut v, "go", "Open System Settings", .Primary, .PermissionSettings)
+            button(look, mut v, "skip", "Not now", .Plain, .Change { prefs: Prefs { toldBlocked: true, ..s.prefs.clone() } })
+        })
+    }
     let azure = match s.session { .Some(x) => x.azure != "ok", .None => false }
     let token: Option<Login> = match s.login() { .Some(a) => if a.kind == "token" { .Some(a) } else { .None }, .None => .None }
     if azure && token is .Some(_) {

@@ -897,6 +897,73 @@ test "following says so, and offers notifications where they are off" {
     assert s.prefs.notify && s.sheets.is_empty()
 }
 
+priv fn questions(mut s: State) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for o in std.mem.replace(mut s.orders, []) { if o is .Permission { ask } { out.push(ask) } }
+    out
+}
+
+test "macOS is asked for its permission once someone is signed in and looks at the app" {
+    let s = on_server()
+    handle(mut s, .Started)
+    assert questions(mut s) == [false]
+    handle(mut s, .Permission { now: .Unasked })
+    assert questions(mut s).is_empty()
+    handle(mut s, .Window { focused: false })
+    s.enter()
+    gets_in(mut s)
+    assert questions(mut s).is_empty()
+    handle(mut s, .Window { focused: true })
+    assert questions(mut s) == [false]
+    handle(mut s, .Permission { now: .Unasked })
+    assert questions(mut s) == [true]
+    handle(mut s, .Permission { now: .Unasked })
+    assert questions(mut s).is_empty()
+}
+
+test "macOS is not asked while notifications are off, but once they are turned on" {
+    let s = signed_in()
+    s.prefs.notify = false
+    handle(mut s, .Permission { now: .Unasked })
+    assert questions(mut s).is_empty()
+    handle(mut s, .Change { prefs: Prefs { notify: true, ..s.prefs.clone() } })
+    assert questions(mut s) == [true]
+}
+
+test "someone is told once that macOS blocks notifications, and again after it had allowed them" {
+    let s = signed_in()
+    let tall = s.banners_tall()
+    handle(mut s, .Permission { now: .Denied })
+    assert s.is_blocked() && s.tells_blocked() && s.banners_tall() == tall + 41.0
+    handle(mut s, .Change { prefs: Prefs { toldBlocked: true, ..s.prefs.clone() } })
+    handle(mut s, .Permission { now: .Denied })
+    assert s.is_blocked() && !s.tells_blocked() && s.banners_tall() == tall
+    handle(mut s, .Permission { now: .Granted })
+    assert !s.is_blocked()
+    handle(mut s, .Permission { now: .Denied })
+    assert s.tells_blocked()
+    handle(mut s, .PermissionSettings)
+    assert !s.tells_blocked() && s.orders[s.orders.len() - 1] is .PermissionSettings
+    s.prefs.notify = false
+    assert !s.is_blocked()
+}
+
+test "someone who refuses the question of macOS is not told that it blocks notifications" {
+    let s = signed_in()
+    handle(mut s, .Permission { now: .Unasked })
+    handle(mut s, .Permission { now: .Denied })
+    assert s.is_blocked() && !s.tells_blocked()
+}
+
+test "turning notifications on after following opens System Settings where macOS blocks them" {
+    let s = signed_in()
+    s.prefs.notify = false
+    handle(mut s, .Permission { now: .Denied })
+    s.sheets.push(.TurnOnNotifications)
+    handle(mut s, .Submit)
+    assert s.prefs.notify && s.sheets.is_empty() && s.orders[s.orders.len() - 1] is .PermissionSettings
+}
+
 test "a followed run shows it, and its alert opens it" {
     let s = signed_in()
     handle(mut s, .OpenRun { id: 30 })

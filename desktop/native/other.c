@@ -20,6 +20,8 @@ void pocket_drag_areas(float a, float b, float c, float d, float e) { (void)a, (
 int32_t pocket_info(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
 void pocket_update(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; }
 void pocket_relaunch(void) {}
+void pocket_permission(int32_t a) { (void)a; }
+void pocket_permission_settings(void) {}
 float pocket_measure(const uint8_t *a, uint64_t len, float size, uint32_t face) { (void)a; return (float)len * size * (face == 4 ? 0.6f : 0.52f); }
 void pocket_show(void) {}
 void pocket_stay(void) {}

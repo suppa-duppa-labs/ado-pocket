@@ -277,7 +277,15 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
     let was = s.prefs.clone()
     let all = themes()
     space_rows(look, mut v, s)
-    v.col("alerts", boxed(look, mut v)) { mut v => switch_row(look, mut v, "notify", "Notifications", was.notify, .Change { prefs: Prefs { notify: !was.notify, ..was.clone() } }) }
+    v.col("alerts", boxed(look, mut v)) { mut v =>
+        if s.is_blocked() {
+            v.row("blocked", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 8.0, align: .Center }) { mut v =>
+                symbol(mut v, "icon", "alert-fill", 13.0, p.warn)
+                fit(mut v, "label", "macOS blocks notifications", regular(BODY), p.text)
+                button(look, mut v, "open", "Open System Settings", .Plain, .PermissionSettings)
+            }
+        } else { switch_row(look, mut v, "notify", "Notifications", was.notify, .Change { prefs: Prefs { notify: !was.notify, ..was.clone() } }) }
+    }
     v.col("look", boxed(look, mut v)) { mut v =>
         v.row("text-size", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
             fit(mut v, "label", "Text size", regular(BODY), p.text)

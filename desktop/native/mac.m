@@ -3,6 +3,7 @@
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Security/Security.h>
+#import <UserNotifications/UserNotifications.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -10,7 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -613,6 +614,37 @@ void pocket_go_menu(int32_t back, int32_t forward) {
     go->able[0] = back != 0;
     go->able[1] = forward != 0;
 }
+
+void pocket_permission(int32_t ask) {
+    // Outside an app bundle asking for the notification center raises an exception.
+    if (!NSBundle.mainBundle.bundleIdentifier || ![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    void (^look)(void) = ^{
+        [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            post(EventPermission, 0, (int32_t)settings.authorizationStatus, nil);
+        }];
+    };
+    if (!ask) return look();
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound
+                          completionHandler:^(BOOL granted, NSError *error) {
+        look();
+    }];
+}
+
+void pocket_permission_settings(void) {
+    NSString *page = [@"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" stringByAppendingString:NSBundle.mainBundle.bundleIdentifier ?: @""];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:page]];
+}
+
+// The delegate of ui.desktop, which collects the clicks and puts itself back whenever another takes its place.
+@interface BloodDesktopNotifDelegate : NSObject <UNUserNotificationCenterDelegate>
+@end
+@implementation BloodDesktopNotifDelegate (Pocket)
+// Without an answer macOS shows nothing while the app is the active one.
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+    done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound);
+}
+@end
 
 void pocket_drag_areas(float left, float left_width, float right, float right_width, float height) {
     static PocketDrag *areas[2];

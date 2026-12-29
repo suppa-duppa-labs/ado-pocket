@@ -291,6 +291,16 @@ priv fn fn_notified(mut s: State, path: str) -> bool {
     false
 }
 
+test "what macOS said about notifications holds in every space and after signing out" {
+    let s = in_two()
+    handle(mut s, .Permission { now: .Unasked })
+    handle(mut s, .Permission { now: .Denied })
+    handle(mut s, .GoSpace { id: "b" })
+    assert s.net.space == "b" && s.is_blocked() && s.asked
+    s.leave("")
+    assert s.is_blocked() && s.asked
+}
+
 test "one account expires and is renewed without the others" {
     let s = in_two()
     comes(mut s, .Entrance, 200, entrance(BOTH, "${a_login("sam", "microsoft")},${a_login("n7", "token")}").replace("\"name\":\"n7\",\"organization\":null,\"fixed\":false,\"azure\":\"ok\"", "\"name\":\"n7\",\"organization\":\"globex\",\"fixed\":false,\"azure\":\"expired\""))

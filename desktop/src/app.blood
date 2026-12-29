@@ -100,6 +100,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .Resize { by } => post(mut r, mut s, .Resize { by, button: .None })
         .Travel { forward } => post(mut r, mut s, .Travel { forward })
         .CopyLink => post(mut r, mut s, .CopyLink { url: s.open_link() })
+        .Permission { now } => post(mut r, mut s, .Permission { now })
     }
 }
 
@@ -229,6 +230,8 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
         .ShowTalk => g.fit.reach = true
         .Show => if g.live { Mac.show() }
         .Look => if !g.feed.is_empty() { s.net.ask(.Feed, "GET", FEED) }
+        .Permission { ask } => if g.live { Mac.permission(if ask { 1 } else { 0 }) }
+        .PermissionSettings => if g.live { Mac.permission_settings() } else { g.opened.push("notification settings") }
     }
 }
 

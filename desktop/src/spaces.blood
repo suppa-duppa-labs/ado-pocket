@@ -125,6 +125,8 @@ priv fn lend(mut from: State, mut to: State) {
     std.mem.swap(mut from.live, mut to.live)
     std.mem.swap(mut from.focused, mut to.focused)
     std.mem.swap(mut from.over_list, mut to.over_list)
+    std.mem.swap(mut from.permission, mut to.permission)
+    std.mem.swap(mut from.asked, mut to.asked)
     std.mem.swap(mut from.link, mut to.link)
     std.mem.swap(mut from.link_tries, mut to.link_tries)
     std.mem.swap(mut from.browsed, mut to.browsed)
@@ -199,6 +201,7 @@ pub fn State.show_space(mut s: State, id: str) {
     s.unpark(id)
     s.phase = .In
     s.why = ""
+    s.ask_permission()
     if fresh { s.orders.push(.Restore { space: id.clone() }) }
     s.load_everything()
     s.orders.push(.Stream { on: true })

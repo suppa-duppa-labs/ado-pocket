@@ -78,6 +78,8 @@ pub struct Prefs {
     /// 0 until it is dragged.
     pub ticketWidth: u32 = 0
     pub skipped: str = ""
+    /// Someone was told that macOS blocks the notifications, or blocked them just then.
+    pub toldBlocked: bool = false
 }
 
 @derive(Eq)
@@ -325,6 +327,10 @@ pub enum Upgrade { None, Ready { version: str, url: str }, Installing { version:
 /// The view of a space that is not on screen, as it was left. What the app has only once stays with the one on screen.
 pub struct Shelved { pub id: str, pub view: State }
 
+/// Whether macOS lets the app notify. It stays unknown outside an app bundle.
+@derive(Copy, Eq)
+pub enum Permission { Unknown, Unasked, Granted, Denied }
+
 pub struct State {
     pub prefs: Prefs = Prefs {}
     pub saved: Prefs = Prefs {}
@@ -364,6 +370,8 @@ pub struct State {
     pub system_dark: bool = true
     pub live: bool = false
     pub focused: bool = true
+    pub permission: Permission = .Unknown
+    pub asked: bool = false
     /// A link that waits until someone is signed in, or a server has said which project it shows.
     pub link: Option<AzureLink> = .None
     /// The spaces that may still know the ticket `link` names.
@@ -490,6 +498,8 @@ pub enum Order {
     ShowTalk
     Show
     Look
+    Permission { ask: bool }
+    PermissionSettings
 }
 
 pub enum Msg {
@@ -504,6 +514,8 @@ pub enum Msg {
     Updated { ok: bool, why: str }
     Clicked { path: str }
     Window { focused: bool }
+    Permission { now: Permission }
+    PermissionSettings
     FocusAt { id: ui.Id }
 
     Engine { port: i32 }
@@ -680,6 +692,8 @@ pub fn State.me(s: State) -> Person {
     match s.session { .Some(x) => x.me.clone() ?? Person { id: "", name: "" }, .None => Person { id: "", name: "" } }
 }
 pub fn State.dark(s: State) -> bool { match s.prefs.appearance { .system => s.system_dark, .dark => true, .light => false } }
+pub fn State.is_blocked(s: State) -> bool { s.prefs.notify && s.permission is .Denied }
+pub fn State.tells_blocked(s: State) -> bool { s.phase is .In && s.is_blocked() && !s.prefs.toldBlocked }
 pub fn State.is_busy(s: State, path: str) -> bool { s.busy.contains(path) }
 pub fn State.text(s: State, name: str) -> str { s.texts.lookup_str(name) ?? "" }
 pub fn State.area(s: State, name: str) -> str { match s.areas.get_view_str(name) { .Some(a) => a.text.clone(), .None => "" } }

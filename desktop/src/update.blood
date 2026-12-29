@@ -46,6 +46,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Nothing => {}
         .Started => {
             s.net.ask(.Feed, "GET", FEED)
+            s.orders.push(.Permission { ask: false })
             s.start()
         }
         .Tick => s.tick()
@@ -70,7 +71,18 @@ pub fn handle(mut s: State, move m: Msg) {
         .SystemLook { dark } => s.system_dark = dark
         .Updated { ok, why } => updated(mut s, ok, why)
         .Clicked { path } => clicked(mut s, path)
-        .Window { focused } => { s.focused = focused; if !focused { s.let_go(.None) } }
+        .Window { focused } => {
+            if focused && !s.focused { s.orders.push(.Permission { ask: false }) }
+            s.focused = focused
+            if !focused { s.let_go(.None) }
+        }
+        .Permission { now } => {
+            if now is .Granted { s.prefs.toldBlocked = false }
+            if now is .Denied && s.permission is .Unasked { s.prefs.toldBlocked = true }
+            s.permission = now
+            s.ask_permission()
+        }
+        .PermissionSettings => { s.prefs.toldBlocked = true; s.orders.push(.PermissionSettings) }
         .FocusAt { .. } => {}
         .Say { text, bad } => s.say(text, bad)
 
@@ -198,6 +210,7 @@ pub fn handle(mut s: State, move m: Msg) {
             if before.boardTeam != s.prefs.boardTeam { s.sprints = [] }
             if moved || before.boardSprints != s.prefs.boardSprints { s.board = unloaded<Board>(); s.load_board() }
             if moved { s.load_ticket() }
+            s.ask_permission()
         }
         .Resize { by, button } => { s.prefs.size = next_size(s.prefs.size, by); s.pinned = button.clone() }
         .Repo { id } => {
@@ -272,6 +285,13 @@ pub fn handle(mut s: State, move m: Msg) {
 pub fn State.leap(mut s: State, to: Jump) { s.jump = to; s.jumps += 1; s.wheel.drag = .None }
 
 pub fn State.mark(mut s: State) { edit(mut s.pr, { mut p => p.marks += 1 }) }
+
+/// Asks once someone is signed in and looks at the app, and not again until the next start when they leave it open.
+pub fn State.ask_permission(mut s: State) {
+    if s.asked || !(s.permission is .Unasked) || !(s.phase is .In) || !s.focused || !s.prefs.notify { return }
+    s.asked = true
+    s.orders.push(.Permission { ask: true })
+}
 
 /// Goes back to the signed-out window. After a sign-in that ended by itself every space is found again as it was left.
 pub fn State.leave(mut s: State, why: str) {

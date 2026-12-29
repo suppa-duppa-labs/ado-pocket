@@ -72,6 +72,7 @@ pub fn main() -> u8 {
                 }
                 "theme" => { pocket.post(mut t.r, mut t.s, .Change { prefs: pocket.Prefs { theme: c[1].clone(), appearance: if c[2] == "light" { .light } else { .dark }, ..t.s.prefs.clone() } }); run_for(mut t, 60) }
                 "image" => pocket.post(mut t.r, mut t.s, .Image { area: c[1].clone(), name: "picture.png", data: std.sys.Fs.read(c[2]) ?? [] })
+                "permission" => { pocket.post(mut t.r, mut t.s, .Permission { now: match c[1].clone() { "unasked" => .Unasked, "denied" => .Denied, _ => .Granted } }); run_for(mut t, 60) }
                 "token" => pocket.post(mut t.r, mut t.s, .TokenPasted { text: rest })
                 "resize" => { pocket.post(mut t.r, mut t.s, .Resize { by: x, button: .None }); run_for(mut t, 60) }
                 "say" => for u in t.g.opened { std.sys.Stdio.eprintln(u) }
