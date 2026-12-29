@@ -231,6 +231,27 @@ test('keeps the menu of the spaces open while a space is still loading', async (
   await expect(spaceSwitch(page)).toHaveAccessibleName(`Space: ${NORTH}`);
 });
 
+for (const path of ['/', '/pr/101']) {
+  test(`opens the menu of the spaces when ${path} loads during the press`, async ({ several, page }) => {
+    await several.add('tailspin', AS_KIM);
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/s/*/session', async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+    await several.open(path);
+    await spaceSwitch(page).hover();
+    await page.mouse.down();
+    const answered = page.waitForResponse('**/api/s/*/session');
+    release.resolve();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+    await page.mouse.up();
+    await rowOf(page, TAIL).click();
+    await expect(spaceSwitch(page)).toHaveAccessibleName(`Space: ${TAIL}`);
+  });
+}
+
 test('opens the menu of the spaces again while it is still closing', async ({ several }) => {
   const { page } = await withTailspin(several);
   await expect(listed(page, NORTHWIND)).toBeVisible();

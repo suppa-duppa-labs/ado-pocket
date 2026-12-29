@@ -39,6 +39,35 @@ export function useRoomy(bar: RefObject<HTMLElement | null>) {
 }
 export const useTouch = () => useMedia('(hover: none)');
 
+const CLICK_MS = 400;
+
+/** Tells when a press begins, and when it is over: after its click, which on a phone comes well after the finger lifts. */
+export function usePresses(onPressed: (pressed: boolean) => void) {
+  useEffect(() => {
+    const listening = new AbortController();
+    const { signal } = listening;
+    let ending = 0;
+    const endIn = (ms: number) => () => {
+      window.clearTimeout(ending);
+      ending = window.setTimeout(onPressed, ms, false);
+    };
+    const begin = (e: PointerEvent) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      window.clearTimeout(ending);
+      onPressed(true);
+    };
+    window.addEventListener('pointerdown', begin, { signal });
+    window.addEventListener('pointerup', endIn(CLICK_MS), { signal });
+    for (const last of ['click', 'pointercancel', 'contextmenu'])
+      window.addEventListener(last, endIn(0), { signal });
+    return () => {
+      listening.abort();
+      window.clearTimeout(ending);
+      onPressed(false);
+    };
+  }, [onPressed]);
+}
+
 export function useTick(running: boolean, everyMs = 1000) {
   const [, tick] = useState(0);
   useEffect(() => {

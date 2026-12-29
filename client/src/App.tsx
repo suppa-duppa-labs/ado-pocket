@@ -101,7 +101,7 @@ import { keepPlace, pagesOf, settleSpaces, spaceClient } from './spaces';
 import { isFirstNew } from './storage';
 import { takeKept, useKept, useKeptPlace, useKeptRef } from './turning';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
-import { useLow, useMinuteTick, usePhone, useRoomy } from './ui/hooks';
+import { useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
 import { Menu, RowMenu } from './ui/Menu';
 import { NavBar } from './ui/NavBar';
 import { PullRefresh } from './ui/PullRefresh';
@@ -192,7 +192,11 @@ function SpaceFrame({ space }: { space: Space }) {
 }
 
 function Inside() {
-  const session = useSession();
+  const latest = useSession();
+  const [pressed, setPressed] = useState(false);
+  const shown = useRef(latest);
+  if (!pressed) shown.current = latest;
+  const session = shown.current;
   const signedOut = session.data?.signedIn === false;
   useEffect(() => {
     if (signedOut) refreshEntrance();
@@ -208,7 +212,7 @@ function Inside() {
       {me ? (
         <Workspace me={me} />
       ) : (
-        <OnlySwitch>
+        <OnlySwitch onPressed={setPressed}>
           {failure && !signedOut && <Failure error={failure} onRetry={session.refetch} />}
         </OnlySwitch>
       )}
@@ -216,9 +220,12 @@ function Inside() {
   );
 }
 
-/** What stays at hand while a space has nothing else to show. */
-function OnlySwitch({ children }: { children: ReactNode }) {
+type OnlySwitchProps = { onPressed: (pressed: boolean) => void; children: ReactNode };
+
+/** What stays at hand while a space has nothing else to show. Replacing it during a press would lose the click. */
+function OnlySwitch({ onPressed, children }: OnlySwitchProps) {
   const phone = usePhone();
+  usePresses(onPressed);
   return (
     <>
       {!phone && (
