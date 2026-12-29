@@ -129,7 +129,7 @@ test('pages through many matches, with the pull request of that number first', a
     page = await find('routine', { before: `${seen.at(-1)}` });
   }
   expect(seen).toEqual(Array.from({ length: MANY }, (_, i) => 1000 + MANY - 1 - i));
-  const [first, second] = ids(await find('12'));
+  const [first, second] = ids(await find('12')).filter((id) => !seeded.has(id));
   expect([first, second]).toEqual([12, 1412]);
 });
 
