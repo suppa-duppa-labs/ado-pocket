@@ -73,6 +73,11 @@ Bun.serve({
         ado.state.failNext = { path, status: 403, message: refusal };
       }
     }
+    if (url.pathname === '/fail') {
+      const { pr, minutesAgo } = Object.fromEntries(url.searchParams);
+      const found = ado.state.prs.get(Number(pr));
+      if (found) return new Response(`${ado.pipelines.failOn(found, Number(minutesAgo ?? 5)).build.id}`);
+    }
     if (url.pathname === '/many') addManyPrs(ado);
     if (url.pathname === '/folders') addManyFiles(ado);
     if (url.pathname === '/writes') return Response.json(ado.state.writes);

@@ -37,6 +37,7 @@ import {
   runSummary,
   stagesOf,
 } from './map';
+import { branchesOf, prOf } from './pr';
 import { createWaiting } from './waiting';
 
 const PAGE = 40;
@@ -150,8 +151,10 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
       { permission: 'queueRuns', token },
       { permission: 'stopRuns', token },
     ]);
+    const pr = prOf(build, store, repos?.get(build.repository.id)?.defaultBranch);
     return {
       ...runSummary(build, subjects.get(build.sourceVersion) ?? '', outline(stages), needsMe),
+      pr: pr && { id: pr.pullRequestId, title: pr.title },
       stages,
       canRun,
       canCancel,
@@ -227,8 +230,9 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
         b.sourceVersion === pr.lastMergeCommit?.commitId || Date.parse(b.queueTime) >= closed;
       builds = after.filter(carries);
     } else {
-      const branches = [pr.sourceRefName, `refs/pull/${pr.pullRequestId}/merge`];
-      const found = await Promise.all(branches.map((branch) => ado.listBuilds({ repoId, branch, top: 20 })));
+      const found = await Promise.all(
+        branchesOf(pr).map((branch) => ado.listBuilds({ repoId, branch, top: 20 })),
+      );
       const head = pr.lastMergeSourceCommit?.commitId ?? '';
       const all = found.flat().sort((a, b) => b.id - a.id);
       const current = await Promise.all(all.map((b) => ado.hasBuilt(b, head)));

@@ -40,6 +40,7 @@ const kept = (pr: RawPr): RawPr => ({
   status: pr.status,
   isDraft: pr.isDraft,
   sourceRefName: pr.sourceRefName,
+  forkSource: pr.forkSource && { repository: { id: pr.forkSource.repository.id } },
   targetRefName: pr.targetRefName,
   mergeStatus: pr.mergeStatus,
   lastMergeSourceCommit: commit(pr.lastMergeSourceCommit),

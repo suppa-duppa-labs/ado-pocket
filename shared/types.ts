@@ -286,6 +286,7 @@ export type RunChange = {
   link: string | null;
 };
 export type RunDetail = Omit<RunSummary, 'stages'> & {
+  pr: { id: number; title: string } | null;
   stages: Stage[];
   canRun: boolean;
   canCancel: boolean;

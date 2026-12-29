@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { RawIdentity } from '../server/ado/raw';
+import type { RawIdentity, RawPr } from '../server/ado/raw';
 import type { RawApproval, RawBuild, RawDefinition, RawDeployment, RawRecord } from '../server/pipelines/ado';
 import type { RawTestResult, RawTestRun } from '../server/pipelines/tests';
 
@@ -350,6 +350,30 @@ export function createFakePipelines(o: {
     ],
   });
 
+  const broken: StageSpec[] = [
+    {
+      name: 'Build',
+      result: 'failed',
+      jobs: [
+        {
+          name: 'Build and test',
+          steps: [
+            { name: 'Checkout', result: 'succeeded' },
+            {
+              name: 'Run the tests',
+              result: 'failed',
+              log: longLog,
+              errors: ['Expected 12 rows but found 11 <b>in orders</b>', 'Bash exited with code 1.'],
+            },
+            { name: 'Publish the results', result: 'skipped' },
+          ],
+        },
+      ],
+    },
+    { name: 'Deploy to dev', result: 'skipped' },
+    { name: 'Deploy to test', result: 'skipped' },
+  ];
+
   const live: Record<number, string> = { 8030: o.api.prod, 8040: o.api.test, 8044: o.api.dev };
   for (let i = 0; i < 45; i++) {
     const id = 8000 + i;
@@ -390,29 +414,7 @@ export function createFakePipelines(o: {
       subject: 'Count the rows in orders',
       requestedFor: me,
     },
-    [
-      {
-        name: 'Build',
-        result: 'failed',
-        jobs: [
-          {
-            name: 'Build and test',
-            steps: [
-              { name: 'Checkout', result: 'succeeded' },
-              {
-                name: 'Run the tests',
-                result: 'failed',
-                log: longLog,
-                errors: ['Expected 12 rows but found 11 <b>in orders</b>', 'Bash exited with code 1.'],
-              },
-              { name: 'Publish the results', result: 'skipped' },
-            ],
-          },
-        ],
-      },
-      { name: 'Deploy to dev', result: 'skipped' },
-      { name: 'Deploy to test', result: 'skipped' },
-    ],
+    broken,
     ['Count the rows in orders'],
   );
   addTests(9002, orderTests);
@@ -514,6 +516,21 @@ export function createFakePipelines(o: {
     [passed('Deploy to dev'), { name: 'Deploy to prod', approval: 'approval-disk' }],
   );
   askApproval('approval-disk', 7990, false);
+
+  function failOn(pr: RawPr, minutesAgo = 5) {
+    const id = nextBuild++;
+    const pipeline = definitions.find((d) => d.repository.id === pr.repository.id)?.id ?? APP_PIPELINE;
+    const held = addBuild(
+      {
+        ...{ id, pipeline, minutesAgo, result: 'failed', requestedFor: me },
+        ...{ sourceBranch: pr.sourceRefName, sourceVersion: pr.lastMergeSourceCommit?.commitId },
+        subject: 'Count the rows in orders',
+      },
+      broken,
+    );
+    addTests(id, orderTests);
+    return held;
+  }
 
   const api = new Hono().basePath(`/${o.project}/_apis`);
   const gone = { message: 'The requested build was not found.' };
@@ -696,6 +713,7 @@ export function createFakePipelines(o: {
     environments,
     deployments,
     addBuild,
+    failOn,
     askApproval,
     deploy,
     finish,

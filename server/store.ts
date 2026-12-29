@@ -20,6 +20,7 @@ export function openStore(dataDir: string) {
     CREATE TABLE IF NOT EXISTS prs (
       id INTEGER PRIMARY KEY, repo_id TEXT NOT NULL, text TEXT NOT NULL, pr TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS prs_source ON prs (repo_id, json_extract(pr, '$.sourceRefName'));
     CREATE TABLE IF NOT EXISTS follows (kind TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (kind, id));
   `);
 
@@ -114,6 +115,14 @@ export function openStore(dataDir: string) {
     pr(id: number): RawPr | null {
       const row = db.query<{ pr: string }, [number]>('SELECT pr FROM prs WHERE id = ?').get(id);
       return row ? (JSON.parse(row.pr) as RawPr) : null;
+    },
+    prsFrom(repoId: string, sourceRefName: string): RawPr[] {
+      return db
+        .query<{ pr: string }, [string, string]>(
+          "SELECT pr FROM prs WHERE repo_id = ? AND json_extract(pr, '$.sourceRefName') = ? ORDER BY id DESC",
+        )
+        .all(repoId, sourceRefName)
+        .map((r) => JSON.parse(r.pr) as RawPr);
     },
     findPrs(words: string[], repoIds: string[], before: number, limit: number): RawPr[] {
       return db
