@@ -107,7 +107,13 @@ export type RawStatus = {
   context: { name: string; genre?: string };
 };
 
-export type RawRef = { name: string; objectId: string; isLocked?: boolean; isLockedBy?: RawIdentity };
+export type RawRef = {
+  name: string;
+  objectId: string;
+  peeledObjectId?: string;
+  isLocked?: boolean;
+  isLockedBy?: RawIdentity;
+};
 
 export type RawPolicy = {
   isEnabled: boolean;

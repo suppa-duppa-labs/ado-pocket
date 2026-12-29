@@ -85,8 +85,18 @@ pub struct Prefs {
 }
 
 @derive(Eq)
-pub struct Compare { pub commit: str = "", pub since: Option<u64> = .None }
-pub fn Compare.is_whole(c: Compare) -> bool { c.commit.is_empty() && c.since is .None }
+pub struct Compare {
+    pub commit: str = ""
+    pub since: Option<u64> = .None
+    /// The update a comparison ends at, when that is not the latest.
+    pub until: Option<u64> = .None
+}
+pub fn Compare.is_whole(c: Compare) -> bool { c == Compare {} }
+/// The same comparison, without an end that is the latest update anyway.
+pub fn Compare.in_pr(c: Compare, d: PrDetail) -> Compare {
+    let latest = if d.updates.is_empty() { 0 } else { d.updates[d.updates.len() - 1].id }
+    Compare { until: if c.until == .Some(latest) { .None } else { c.until }, ..c.clone() }
+}
 
 pub enum Ask {
     Token
@@ -140,6 +150,7 @@ pub enum Ask {
     Linked
     LinkedTicket { id: u64 }
     LinkedHome { ticket: u64 }
+    Placed { address: str }
     Silent
     Done { call: Call }
 }
@@ -219,8 +230,12 @@ pub struct Found {
 /// Text being selected in one row of the code `on`, measured from where that row's code starts.
 pub struct Swipe { pub on: str, pub row: u64, pub half: u64, pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub held: bool, pub word: bool }
 
+pub struct Seek { pub address: str, pub wanted: Wanted, pub from: Stop }
+
 pub struct PrView {
     pub id: u64
+    /// The address in Azure DevOps that led here.
+    pub link: str = ""
     pub detail: Loaded<PrDetail> = unloaded<PrDetail>()
     pub runs: Vec<RunSummary> = []
     pub following: Following = Following {}
@@ -251,6 +266,7 @@ pub struct PrView {
 
 pub struct RunView {
     pub id: u64
+    pub link: str = ""
     pub detail: Loaded<RunDetail> = unloaded<RunDetail>()
     pub open: Map<str, bool> = std.Map.new<str, bool>()
     pub step: Option<str> = .None
@@ -261,7 +277,7 @@ pub struct RunView {
     pub failures: Map<str, Loaded<TestFailure>> = std.Map.new<str, Loaded<TestFailure>>()
 }
 
-pub struct TicketView { pub id: u64, pub detail: Loaded<Ticket> = unloaded<Ticket>() }
+pub struct TicketView { pub id: u64, pub link: str = "", pub detail: Loaded<Ticket> = unloaded<Ticket>() }
 
 pub enum Phase { SignedOut, Waiting, Entering, In }
 /// What the signed-out window leads to: a space of the app's own, or a server.
@@ -320,7 +336,8 @@ pub enum Sheet {
 @derive(Copy, Eq)
 pub enum PeopleFor { Reviewer { pr: u64 }, NewPr }
 
-pub struct Toast { pub text: str, pub bad: bool = false, pub at: i64 = 0, pub undo: bool = false }
+pub struct Toast { pub text: str, pub bad: bool = false, pub at: i64 = 0, pub undo: bool = false, pub link: str = "" }
+pub fn Toast.acts(t: Toast) -> bool { t.undo || !t.link.is_empty() }
 
 @derive(Eq, std.Json)
 pub struct Unsent { pub area: str, pub text: str }
@@ -379,6 +396,8 @@ pub struct State {
     pub link: Option<AzureLink> = .None
     /// The spaces that may still know the ticket `link` names.
     pub link_tries: Vec<str> = []
+    /// The commit or file a link names, while the server looks for its pull request.
+    pub seeks: Option<Seek> = .None
     /// The organization and project of a server that does not name its spaces; empty until it has said so.
     pub home: str = ""
     pub browsed: str = ""

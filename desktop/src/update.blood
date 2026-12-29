@@ -38,7 +38,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         c.after(std.time.millis(400), .Overdue { search: s.searches })
     }
     if wanted is .Some(text) { c.after(std.time.millis(200), .FindNow { text: text.clone() }) }
-    if s.toasts.len() > toasts { c.after(std.time.seconds(if s.toasts[s.toasts.len() - 1].undo { 9 } else { 5 }), .Later) }
+    if s.toasts.len() > toasts { c.after(std.time.seconds(if s.toasts[s.toasts.len() - 1].acts() { 9 } else { 5 }), .Later) }
 }
 
 pub fn handle(mut s: State, move m: Msg) {
@@ -50,10 +50,11 @@ pub fn handle(mut s: State, move m: Msg) {
             s.start()
         }
         .Tick => s.tick()
-        .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < (if t.undo { UNDO } else { TOAST }) }); if s.toasts.find_index({ t => t.undo }) is .None { s.undo = .None } }
+        .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < (if t.acts() { UNDO } else { TOAST }) }); if s.toasts.find_index({ t => t.undo }) is .None { s.undo = .None } }
         .Answer { space, ask, status, body } => {
             if status == 401 && !(ask is .Token | .Feed) { if s.phase is .In | .Entering { s.leave("You were signed out") }; return }
             if ask is .LinkedHome { ticket } { linked_home(mut s, ticket, status, body); return }
+            if ask is .Placed { address } { placed(mut s, space, address, status, body); return }
             s.visit(space, { mut s => answer(mut s, ask, status, body) })
         }
         .Push { body } => push(mut s, body)
@@ -435,10 +436,12 @@ pub fn open_file(mut s: State, path: str, jump: Jump) {
     load_shown(mut s)
 }
 
-priv fn compare_all(mut s: State) {
-    let back = false
-    edit(mut s.pr, { mut p => if !p.compare.is_whole() { p.compare = Compare {}; back = true } })
-    if back { s.load_files() }
+priv fn compare_all(mut s: State) { compare_with(mut s, Compare {}) }
+
+priv fn compare_with(mut s: State, to: Compare) {
+    let other = false
+    edit(mut s.pr, { mut p => if p.compare != to { p.compare = to.clone(); other = true } })
+    if other { s.load_files() }
 }
 
 pub fn load_shown(mut s: State) {
@@ -493,13 +496,23 @@ pub fn open_path(mut s: State, path: str) {
     }
     if parts[0] != "pr" { return }
     open_pr(mut s, id)
-    if parts.len() > 3 || query.contains("thread=") { compare_all(mut s) }
-    for q in query.split("&") { if q.starts_with("thread=") { let thread = std.text.parse_u64(q[7..]) ?? 0; edit(mut s.pr, { mut p => p.focus = .Some(thread); p.file = .None }) } }
-    if parts.len() > 3 {
-        let file = parts[3].clone()
-        for i in 4..parts.len() { file.push("/"); file.push(parts[i]) }
-        open_file(mut s, decode_path(file), .Top)
-    } else { handle(mut s, .Conversation) }
+    let part = parts.get(2) ?? ""
+    let thread = count_in(query, "thread")
+    let file = ""
+    for i in 3..parts.len() { if i > 3 { file.push("/") }; file.push(parts[i]) }
+    file = decode_path(file)
+    if part == "code" && !file.is_empty() { handle(mut s, .Read { to: Reading { path: file, commit: param(query, "at"), line: some_number(query, "line") } }); return }
+    if thread > 0 { edit(mut s.pr, { mut p => p.focus = .Some(thread); p.file = .None }) }
+    if part == "changes" {
+        let compare = Compare { commit: param(query, "commit"), since: some_number(query, "since"), until: some_number(query, "until") }
+        edit(mut s.pr, { mut p => p.tab = .changes })
+        if file.is_empty() { handle(mut s, .Compare { to: compare }) }
+        else { compare_with(mut s, compare); open_file(mut s, file, .Top) }
+    } else {
+        if thread > 0 { compare_all(mut s) }
+        if part == "commits" { edit(mut s.pr, { mut p => p.tab = .commits }) }
+        handle(mut s, .Conversation)
+    }
     follow_focus(mut s)
 }
 

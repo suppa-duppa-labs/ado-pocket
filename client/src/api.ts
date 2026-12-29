@@ -170,10 +170,11 @@ export const useSuggestions = (id: number, enabled: boolean) => {
 
 export type FileSet = { base: string; head: string; files: ChangedFile[] };
 
-function filesQuery(pr: PrDetail, { commit, since }: Compare): string | null {
+function filesQuery(pr: PrDetail, { commit, since, until }: Compare): string | null {
   if (commit) return `commit=${commit}`;
   if (!pr.baseSha || !pr.headSha) return null;
-  const range = `base=${pr.baseSha}&head=${pr.headSha}`;
+  const to = pr.updates.find((u) => u.id === until);
+  const range = `base=${to?.base ?? pr.baseSha}&head=${to?.head ?? pr.headSha}`;
   const from = since === null ? undefined : pr.updates.find((u) => u.id === since);
   return from ? `${range}&sinceHead=${from.head}&sinceBase=${from.base}` : range;
 }

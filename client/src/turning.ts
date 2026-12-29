@@ -1,4 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import type { Navigation } from './router';
+import { onNavigation } from './router';
 import { firstShown, holdWhile } from './size';
 import { useSpace } from './space';
 import { isPhone } from './ui/hooks';
@@ -150,6 +152,16 @@ function goTo(place: Place, root: Element, scroller: Element) {
   if (Math.abs(by) >= 1) scroller.scrollTop += by;
 }
 
+const texts = new WeakMap<Element, string>();
+
+/** Notes where the text around `el` is, for when Back returns to it. */
+export function leavePlace(el: Element, { leave }: Navigation) {
+  let root: Element | null = el;
+  while (root && !texts.has(root)) root = root.parentElement;
+  const scroller = root?.closest('.scroll, .diff-scroll');
+  if (root && scroller) leave({ key: texts.get(root) ?? '', place: placeIn(root, scroller) });
+}
+
 type Move = () => void;
 
 /**
@@ -157,14 +169,18 @@ type Move = () => void;
  * A move to another place goes through the ref it returns, or a turn just before would undo it.
  */
 export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, ready = true) {
-  const { kept } = useSpace();
+  const { kept, navigation } = useSpace();
   const [onPhone] = useState(isPhone);
   const mover = useRef((move: Move) => move());
   useLayoutEffect(() => {
     const content = ready ? root.current : null;
     const scroller = content?.closest<HTMLElement>('.scroll, .diff-scroll');
     if (!content || !scroller) return;
-    let place = takeKept<Place>(kept, key) ?? null;
+    const left = () => {
+      const found = navigation.left();
+      return found?.key === key ? (found.place as Place) : null;
+    };
+    let place = takeKept<Place>(kept, key) ?? left();
     let due = place !== null;
     let { clientWidth: width } = scroller;
     let { innerWidth: across } = window;
@@ -194,6 +210,13 @@ export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, r
       if (width > 0 && place && (due || turned)) hold();
     });
     if (due && width > 0) hold();
+    texts.set(content, key);
+    const unsubscribe = onNavigation(() => {
+      const back = left();
+      if (!back || width === 0) return;
+      place = back;
+      hold();
+    });
     observer.observe(scroller);
     mover.current = (move) => {
       release();
@@ -214,11 +237,13 @@ export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, r
     return () => {
       mover.current = (move) => move();
       release();
+      unsubscribe();
+      texts.delete(content);
       quiet.abort();
       observer.disconnect();
       window.clearTimeout(settled);
       if (place && isPhone() !== onPhone) kept.set(key, { onPhone, held: { current: place } });
     };
-  }, [kept, key, onPhone, root, ready]);
+  }, [kept, navigation, key, onPhone, root, ready]);
   return mover;
 }

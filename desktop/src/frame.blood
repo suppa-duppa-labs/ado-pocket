@@ -298,12 +298,13 @@ priv fn toasts(look: Look, mut v: ui.View<Msg>, s: State) {
             v.row_ix((t.at % 1_000_000_000).to_u64() + i, ui.Box { w: .Hug, max_w: 520.0, h: .Hug, align: .Center, gap: 9.0, pad: ui.Insets.xy(14.0, 9.0), style: v.style(ui.Style { bg: .Some(p.toolbar), border: .Some(p.field_line), border_w: 1.0, radius: 10.0, shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.3 }) }) { mut v =>
                 symbol(mut v, "icon", if t.bad { "alert-fill" } else { "check-circle-fill" }, 13.0, if t.bad { p.bad } else { p.good })
                 v.text_box("text", t.text, .Hug, .Hug, v.style(ui.Style { font: medium(BODY), color: .Some(p.text) }))
-                if t.undo {
-                    v.row("undo", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), radius: 5.0 }) }) { mut v =>
-                        v.on_click(.UndoMove)
-                        say(mut v, "label", "Undo", semibold(BODY), p.link)
+                if t.acts() {
+                    let label = if t.undo { "Undo" } else { "Open in Azure DevOps" }
+                    v.row("act", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), radius: 5.0 }) }) { mut v =>
+                        v.on_click(if t.undo { .UndoMove } else { .Do { order: .Browse { url: t.link.clone() } } })
+                        say(mut v, "label", label, semibold(BODY), p.link)
                     }
-                    v.describe(0u8, "Undo")
+                    v.describe(0u8, label)
                 }
             }
         }

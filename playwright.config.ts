@@ -19,6 +19,7 @@ export default defineConfig({
         'conversation.spec.ts',
         'comments.spec.ts',
         'spaces.spec.ts',
+        'links.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },
@@ -29,7 +30,7 @@ export default defineConfig({
     },
     {
       name: 'iphone',
-      testMatch: ['iphone.spec.ts', 'conversation.spec.ts', 'spaces.spec.ts'],
+      testMatch: ['iphone.spec.ts', 'conversation.spec.ts', 'spaces.spec.ts', 'links.spec.ts'],
       use: {
         ...devices['iPhone 15 Pro'],
         launchOptions: { executablePath: process.env.WEBKIT_PATH || undefined },

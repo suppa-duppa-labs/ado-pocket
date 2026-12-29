@@ -162,6 +162,9 @@ export type Suggestion = {
   canApply: boolean;
 };
 
+/** Where the app shows a commit, or a file as it is in one; `pr` is null when no pull request has the commit. */
+export type Place = { pr: number | null; commit: string };
+
 export type Draft = { id: string; prId: number; anchor: ThreadAnchor | null; content: string };
 
 export type NewComment = { anchor: ThreadAnchor | null; content: string };

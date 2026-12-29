@@ -140,6 +140,30 @@ export async function findPr(id: number): Promise<RawPr> {
   return ado<RawPr>(`${git}/pullrequests/${id}`);
 }
 
+/** The commit a branch or tag is at, or null when there is none of that name. */
+export async function commitAt(repoId: string, ref: string): Promise<string | null> {
+  const { value } = await ado<List<RawRef>>(`${git}/repositories/${repoId}/refs`, {
+    query: { filter: ref.replace('refs/', ''), peelTags: true },
+  });
+  const found = value.find((r) => r.name === ref);
+  return found ? (found.peeledObjectId ?? found.objectId) : null;
+}
+
+export const rawCommit = (repoId: string, sha: string) =>
+  ado<RawCommit>(`${git}/repositories/${repoId}/commits/${sha}`);
+
+/** The pull requests that made a commit, then those that merged it. Open ones are not among them. */
+export async function prsThatMerged(repoId: string, sha: string): Promise<RawPr[]> {
+  const { results } = await ado<{ results: Record<string, RawPr[]>[] }>(
+    `${git}/repositories/${repoId}/pullrequestquery`,
+    {
+      method: 'POST',
+      body: { queries: ['lastMergeCommit', 'commit'].map((type) => ({ type, items: [sha] })) },
+    },
+  );
+  return results.flatMap((found) => found[sha] ?? []);
+}
+
 export const rawThreads = async (pr: PrRef, iteration?: number) =>
   (
     await ado<List<RawThread>>(`${prPath(pr)}/threads`, {

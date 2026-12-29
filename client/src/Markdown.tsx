@@ -5,13 +5,12 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import type { PrDetail } from '../../shared/types';
 import { useSession } from './api';
-import { TicketLink } from './board/bits';
 import { openPictures, pictureUrl } from './images';
-import { paths } from './router';
 import { CodeBlock } from './Suggestion';
 import { useSpace } from './space';
-import { Link } from './ui/Link';
+import { TextLink, TextOf } from './TextLink';
 
 const MENTION = /@<([0-9A-F-]{36})>/gi;
 const REFERENCES = /(?<![\w&/])!(\d{3,})\b|(?<![\w&/])#(\d{3,})\b|\n/g;
@@ -72,15 +71,7 @@ function Picture({ src, alt }: { src: string; alt: string }) {
 const components: Components = {
   a({ node, href = '', children }) {
     if (onlyPictures(node)) return children;
-    const internal = /^\/pr\/(\d+)$/.exec(href)?.[1] ?? /\/pullrequest\/(\d+)$/i.exec(href)?.[1];
-    if (internal) {
-      return (
-        <Link to={paths.pr(Number(internal))} over>
-          {children}
-        </Link>
-      );
-    }
-    return <TicketLink href={href}>{children}</TicketLink>;
+    return <TextLink href={href}>{children}</TextLink>;
   },
   img: ({ src, alt = '' }) => <Picture src={String(src ?? '')} alt={alt} />,
   pre({ node, children }) {
@@ -95,7 +86,7 @@ const components: Components = {
   },
 };
 
-type Props = { text: string; mentions?: Record<string, string> };
+type Props = { text: string; mentions?: Record<string, string>; pr?: PrDetail };
 
 const noMentions: Record<string, string> = {};
 
@@ -104,7 +95,7 @@ const columnOf = (el: globalThis.Element) => {
   return cell?.closest('table')?.tHead?.rows[0]?.cells[cell.cellIndex]?.textContent?.trim();
 };
 
-export const Markdown = memo(function Markdown({ text, mentions = noMentions }: Props) {
+export const Markdown = memo(function Markdown({ text, mentions = noMentions, pr }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const adoUrl = useSession().data?.adoUrl ?? '';
   const source = useMemo(
@@ -127,13 +118,15 @@ export const Markdown = memo(function Markdown({ text, mentions = noMentions }: 
   };
   return (
     <div className="markdown" ref={root} onClick={open}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, [references, adoUrl]]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, schema]]}
-        components={components}
-      >
-        {source}
-      </ReactMarkdown>
+      <TextOf value={pr}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, [references, adoUrl]]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, schema]]}
+          components={components}
+        >
+          {source}
+        </ReactMarkdown>
+      </TextOf>
     </div>
   );
 });

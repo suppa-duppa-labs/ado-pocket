@@ -223,6 +223,12 @@ function Inside() {
 
 type OnlySwitchProps = { onPressed: (pressed: boolean) => void; children: ReactNode };
 
+/** Says why a page did not open, with the way to the one in Azure DevOps when a link led here. */
+function Unopened(props: { error: Error; onRetry: () => void }) {
+  const { link } = useNavigation();
+  return <Failure {...props} link={link} />;
+}
+
 /** What stays at hand while a space has nothing else to show. Replacing it during a press would lose the click. */
 function OnlySwitch({ onPressed, children }: OnlySwitchProps) {
   const phone = usePhone();
@@ -345,7 +351,7 @@ function useSearchOver(id: number) {
   return (text: string) => navigate(paths.search(id, text), { over: true });
 }
 
-const compareOf = ({ commit, since }: Route): Compare => ({ commit, since });
+const compareOf = ({ commit, since, until }: Route): Compare => ({ commit, since, until });
 
 type ListsProps = Omit<ShellProps, 'route' | 'onDialog'> & {
   section: Section;
@@ -454,7 +460,7 @@ function TicketScreen({ id }: { id: number }) {
         {ticket && <TicketTalkButton ticket={ticket} />}
         {ticket && <TicketMenu ticket={ticket} />}
       </NavBar>
-      {query.isError && !ticket && <Failure error={query.error} onRetry={query.refetch} />}
+      {query.isError && !ticket && <Unopened error={query.error} onRetry={query.refetch} />}
       {!ticket && !query.isError && <Bones rows={14} />}
       {ticket && (
         <PullRefresh onRefresh={query.refetch}>
@@ -477,7 +483,7 @@ function RunScreen({ id, here, onRun }: { id: number; here: boolean; onRun: Shel
         {run && <FollowRun run={run} />}
         {run && <RunMenu run={run} onDialog={setDialog} onRunAgain={onRun} />}
       </NavBar>
-      {query.isError && !run && <Failure error={query.error} onRetry={query.refetch} />}
+      {query.isError && !run && <Unopened error={query.error} onRetry={query.refetch} />}
       {!run && !query.isError && <Bones rows={14} />}
       {run && (
         <>
@@ -507,7 +513,7 @@ function LogScreen({ id, step, here }: { id: number; step: string; here: boolean
   return (
     <>
       <NavBar title={found?.step.name} detail={found?.stage.name || run?.pipeline.name} />
-      {query.isError && !run && <Failure error={query.error} onRetry={query.refetch} />}
+      {query.isError && !run && <Unopened error={query.error} onRetry={query.refetch} />}
       {!run && !query.isError && <Bones rows={18} />}
       {run && <StepLog run={run} step={step} />}
     </>
@@ -567,7 +573,7 @@ function PrScreen({ id, route, me, onNew, onDialog }: PrScreenProps) {
           />
         )}
       </NavBar>
-      {query.isError && !pr && <Failure error={query.error} onRetry={query.refetch} />}
+      {query.isError && !pr && <Unopened error={query.error} onRetry={query.refetch} />}
       {!pr && !query.isError && <Bones rows={14} />}
       {pr && (
         <div className="tab-panels">
@@ -660,7 +666,7 @@ function FileScreen({ id, file, compare, onDialog }: FileScreenProps) {
     return (
       <>
         <LeavingScreen />
-        {set.isError ? <Failure error={set.error} onRetry={set.refetch} /> : <Bones rows={16} />}
+        {set.isError ? <Unopened error={set.error} onRetry={set.refetch} /> : <Bones rows={16} />}
       </>
     );
   }
@@ -692,7 +698,7 @@ function ReadingScreen({ id, reading, here }: { id: number; reading: Reading; he
     return (
       <>
         <LeavingScreen />
-        {query.isError ? <Failure error={query.error} onRetry={query.refetch} /> : <Bones rows={16} />}
+        {query.isError ? <Unopened error={query.error} onRetry={query.refetch} /> : <Bones rows={16} />}
       </>
     );
   }
@@ -959,7 +965,7 @@ function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
           </div>
         )}
         {opened !== null && !onBoard && query.isError && !query.data && (
-          <Failure error={query.error} onRetry={query.refetch} />
+          <Unopened error={query.error} onRetry={query.refetch} />
         )}
         {opened !== null && !onBoard && !query.data && !query.isError && <Bones rows={14} />}
         {pr && (
@@ -1053,7 +1059,7 @@ function TicketPane({ query }: { query: ReturnType<typeof useTicket> }) {
           </button>
         </div>
       </header>
-      {query.isError && !ticket && <Failure error={query.error} onRetry={query.refetch} />}
+      {query.isError && !ticket && <Unopened error={query.error} onRetry={query.refetch} />}
       {!ticket && !query.isError && <Bones rows={14} />}
       {ticket && (
         <div className="scroll">
@@ -1258,7 +1264,7 @@ function MainPane({ pr, route, covered, onDialog, onNew, onSearch }: MainProps) 
       </div>
     );
   }
-  if (set.isError && !set.data) return <Failure error={set.error} onRetry={set.refetch} />;
+  if (set.isError && !set.data) return <Unopened error={set.error} onRetry={set.refetch} />;
   if (!set.data) return <Bones rows={16} />;
   const file = set.data.files.find((f) => f.path === route.file);
   if (!file) {

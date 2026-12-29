@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { inOrganization, prInAddress } from '../server/ado/address';
+import { prInAddress } from '../server/ado/address';
+import { inOrganization } from '../shared/address';
 
 const path = 'Shop/_apis/git/repositories/1/pullRequests/2/attachments/a%20b.png?fileName=c';
 const address = (url: string, base: string) => inOrganization(url, base)?.href ?? null;

@@ -125,7 +125,7 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         }
         .Linked => linked(mut s, status, body)
         .LinkedTicket { id } => linked_ticket(mut s, id, status, body)
-        .LinkedHome { .. } | .Picture { .. } | .Silent => {}
+        .LinkedHome { .. } | .Placed { .. } | .Picture { .. } | .Silent => {}
         .Done { call } => done(mut s, call, status, body)
     }
     s.show_publishing()
@@ -211,6 +211,7 @@ priv fn pr_came(mut s: State, id: u64, status: i32, body: [u8]) {
         stale = was != now || p.files.value is .None
         p.detail = Loaded<PrDetail> { value: come.value.clone(), rev: p.detail.rev + 1 }
         p.place_threads(reading || shown && p.touched)
+        if p.detail.value is .Some(d) { edit(mut p.reading, { mut r => if r.commit.is_empty() { r.commit = d.headSha.clone() } }) }
         p.marks += 1
         if !p.voted { p.vote = first_vote(p, "") }
     })
@@ -218,6 +219,7 @@ priv fn pr_came(mut s: State, id: u64, status: i32, body: [u8]) {
     let me = s.me().id
     edit(mut s.pr, { mut p => if !p.voted { p.vote = first_vote(p, me) } })
     if stale { s.load_files() } else { s.load_snippets() }
+    s.load_code()
     s.load_suggestions()
     follow_focus(mut s)
 }

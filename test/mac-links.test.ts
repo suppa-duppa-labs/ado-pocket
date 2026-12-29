@@ -23,6 +23,7 @@ const shop = 'https://dev.azure.com/acme/Web%20Shop';
 test('the settings in the README send what the app shows to the app', async () => {
   for (const address of [
     `${shop}/_git/app/pullrequest/101?_a=files`,
+    `${shop}/_git/app/commit/${'ab'.repeat(20)}?refName=refs%2Fheads%2Fmain`,
     `${shop}/_build/results?buildId=9002`,
     `${shop}/_workitems/edit/12`,
     `${shop}/_workitems/edit/12/`,
@@ -60,6 +61,7 @@ test('the settings in the README leave every other link to the browser', async (
     `${shop}/_backlogs/backlog/Checkout/Stories?showParents=true`,
     `${shop}/_sprints/taskboard/Checkout/Web%20Shop/Sprint%2024`,
     `${shop}/_queries/query/0a1b/`,
+    `${shop}/_git/app/commit/main`,
     `${shop}/_git/app?path=/_workitems/edit/12`,
     'https://dev.azure.com/other/Web%20Shop/_workitems/edit/12',
     'https://dev.azure.com/acmeother/_workitems/edit/12',

@@ -96,7 +96,7 @@ priv fn run_footer(mut look: Look, mut v: ui.View<Msg>, s: State, d: RunDetail) 
 pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(r) = s.run else { return }
     let .Some(d) = r.detail.value else {
-        if r.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", r.detail.why) }
+        if r.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", r.detail.why, r.link) }
         return
     }
     if r.failed is .Some(_) { draw_test(mut look, mut v, s, wide); return }

@@ -49,8 +49,8 @@ const controls: Record<string, (q: Record<string, string>) => unknown> = {
     if (token) world.expireToken(token);
     await server.send('POST', `/s/${(await spaceIn(organization)).id}/refresh`);
   },
-  '/comment': async ({ organization = '', pr = '102' }) => {
-    world.adoOf(organization).addThread(Number(pr), ana, 'One more thing');
+  '/comment': async ({ organization = '', pr = '102', says = 'One more thing' }) => {
+    world.adoOf(organization).addThread(Number(pr), ana, says);
     await server.ok('POST', `/s/${(await spaceIn(organization)).id}/refresh`);
   },
   '/draft': async ({ organization = '', pr = '', refusal }) => {

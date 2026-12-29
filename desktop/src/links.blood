@@ -11,12 +11,29 @@ pub struct AzureLink {
     /// Where the app shows it, and the request that reads it; empty when the app has no screen for it.
     pub path: str = ""
     pub api: str = ""
+    /// What only the server knows the place of; `.None` when `path` says it all.
+    pub wanted: Option<Wanted> = .None
+}
+
+pub fn AzureLink.is_shown(link: AzureLink) -> bool { !link.path.is_empty() || link.wanted is .Some(_) }
+
+/// A commit, or a file as it is in one. Both are shown in a pull request.
+@derive(Eq)
+pub struct Wanted {
+    pub repo: str
+    /// As Azure DevOps writes it: GC and a commit, GB and a branch, GT and a tag, or empty for the default branch.
+    pub version: str
+    pub file: str
+    pub line: u64 = 0
+    /// Shows the file as a whole; otherwise what the commit changed.
+    pub whole: bool = false
 }
 
 priv const OWN: str = "ado-pocket"
 priv const FORMER: str = ".visualstudio.com"
 /// The pages that open a ticket over themselves.
 priv const LISTS: Vec<str> = ["_boards/board", "_backlogs/backlog", "_sprints/taskboard", "_sprints/backlog"]
+priv const TESTS: str = "ms.vss-test-web.build-test-results-tab"
 /// How soon an address given to the browser counts as having been handed straight back.
 priv const BOUNCE: i64 = 3_000
 
@@ -50,9 +67,11 @@ pub fn azure_link(typed: str) -> Option<AzureLink> {
         let id = std.text.parse_u64(steps[4]) ?? 0
         if id > 0 { link.path = pr_path(id, query); link.api = "/api/prs/$id" }
     }
+    if kind == "_git" && (steps.len() == 3 || steps.len() == 5 && steps[3].lower() == "commit") { link.wanted = wanted_in(steps, query) }
     if kind == "_build" && (steps.len() == 2 || steps.len() == 3 && (steps[2].lower() == "results" || steps[2].lower() == "index")) {
         let id = std.text.parse_u64(param(query, "buildId")) ?? 0
-        if id > 0 { link.path = run_path(id, param(query, "t").lower()); link.api = "/api/runs/$id" }
+        let path = run_path(id, query)
+        if id > 0 && !path.is_empty() { link.path = path; link.api = "/api/runs/$id" }
     }
     .Some(link)
 }
@@ -92,21 +111,64 @@ pub fn State.ticket_in(s: State, url: str) -> u64 {
     match steps_of([p.clone() for p in route.split("/")], 0) { .Some(steps) => ticket_at(steps, query), .None => 0 }
 }
 
-priv fn param(query: str, name: str) -> str { std.url.query_param(query, name) ?? "" }
+pub fn param(query: str, name: str) -> str {
+    for q in query.split("&") {
+        let key = q[0..q.find("=") ?? q.len()].clone()
+        if std.text.eq_fold(key, name) { return std.url.query_param(query, key) ?? "" }
+    }
+    ""
+}
 
-priv fn pr_path(id: u64, query: str) -> str {
+pub fn count_in(query: str, name: str) -> u64 { std.text.parse_u64(param(query, name)) ?? 0 }
+
+pub fn some_number(query: str, name: str) -> Option<u64> { let n = count_in(query, name); if n > 0 { .Some(n) } else { .None } }
+
+priv fn file_in(query: str) -> str {
     let file = param(query, "path")
     while file.starts_with("/") { file = file[1..].clone() }
-    let thread = std.text.parse_u64(param(query, "discussionId")) ?? 0
+    file
+}
+
+priv fn is_hex(text: str) -> bool {
+    for i in 0..text.len() { let c = text.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    !text.is_empty()
+}
+
+priv fn wanted_in(steps: Vec<str>, query: str) -> Option<Wanted> {
+    let file = file_in(query)
+    if steps.len() == 5 {
+        let sha = steps[4].lower()
+        if !is_hex(sha) || sha.len() < 7 || sha.len() > 40 { return .None }
+        return .Some(Wanted { repo: steps[2].clone(), version: "GC$sha", file })
+    }
+    let (version, view) = (param(query, "version"), param(query, "_a").lower())
+    let kind = version[0..std.num.min(version.len(), 2)].upper()
+    let known = version.is_empty() || version.len() > 2 && (kind == "GC" || kind == "GB" || kind == "GT")
+    if file.is_empty() || file.ends_with("/") || !known || !(view.is_empty() || view == "contents" || view == "preview") { return .None }
+    .Some(Wanted { repo: steps[2].clone(), version, file, line: count_in(query, "line"), whole: true })
+}
+
+priv fn pr_path(id: u64, query: str) -> str {
+    let (file, view) = (file_in(query), param(query, "_a").lower())
+    let (thread, line, until, since) = (count_in(query, "discussionId"), count_in(query, "line"), count_in(query, "iteration"), count_in(query, "base"))
     let path = "/pr/$id"
-    if !file.is_empty() { path.push("/changes/${encode(file)}") }
-    if thread > 0 { path.push("?thread=$thread") }
+    if thread > 0 { return if file.is_empty() { "$path?thread=$thread" } else { "$path/changes/${encode(file)}?thread=$thread" } }
+    if !file.is_empty() && line > 0 && until == 0 { return "$path/code/${encode(file)}?line=$line" }
+    if file.is_empty() && until == 0 { return if view == "files" { "$path/changes" } else if view == "commits" { "$path/commits" } else { path } }
+    path.push("/changes")
+    if !file.is_empty() { path.push("/${encode(file)}") }
+    if until > 0 { path.push("?until=$until"); if since > 0 { path.push("&since=$since") } }
     path
 }
 
-priv fn run_path(id: u64, step: str) -> str {
-    for i in 0..step.len() { let c = step.byte(i); if !(c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return "/runs/$id" } }
-    if step.is_empty() { "/runs/$id" } else { "/runs/$id/log/$step" }
+priv fn run_path(id: u64, query: str) -> str {
+    let (view, step) = (param(query, "view").lower(), param(query, "t").lower())
+    if view == TESTS {
+        let (run, result) = (count_in(query, "runId"), count_in(query, "resultId"))
+        return if run > 0 && result > 0 { "/runs/$id/test/$run/$result" } else { "/runs/$id" }
+    }
+    if !(view.is_empty() || view == "results" || view == "logs") { return "" }
+    if is_hex(step.replace("-", "")) { "/runs/$id/log/$step" } else { "/runs/$id" }
 }
 
 /// The addresses of a space's project; an empty one while a server has yet to say which project it shows.
@@ -142,7 +204,7 @@ priv fn State.named_home(s: State) -> str { match azure_link(s.project_url()) { 
 pub fn arrive(mut s: State, url: str) {
     let .Some(link) = azure_link(url) else { return }
     if link.address == s.browsed && s.clock.now - s.browsed_at < BOUNCE { s.browsed = ""; s.orders.push(.BrowseElsewhere { url: link.address.clone() }); return }
-    if link.path.is_empty() { s.browse(link.address); return }
+    if !link.is_shown() { s.browse(link.address); return }
     s.link = .Some(link)
     if s.phase is .In { s.follow_link() } else { s.orders.push(.Show) }
 }
@@ -156,8 +218,68 @@ pub fn State.follow_link(mut s: State) {
     let found = s.spaces_of(link)
     if found.is_empty() { s.browse(link.address); return }
     s.orders.push(.Show)
-    s.show_space(found[0])
+    s.open_azure(found[0], link)
+}
+
+/// Opens what a link names in a space. A way to the browser stays with it in case it cannot be loaded.
+priv fn State.open_azure(mut s: State, space: str, link: AzureLink) {
+    if link.wanted is .Some(w) { s.find_place(space, link, w); return }
+    s.show_space(space)
     open_path(mut s, link.path)
+    s.came_by(link.address)
+}
+
+priv fn State.came_by(mut s: State, address: str) {
+    match s.section {
+        .prs => edit(mut s.pr, { mut p => p.link = address.clone() }),
+        .pipelines => edit(mut s.run, { mut r => r.link = address.clone() }),
+        .board => edit(mut s.ticket, { mut t => t.link = address.clone() })
+    }
+}
+
+/// A commit or a file opens in the pull request on screen when it has it, and otherwise in the one the server finds.
+priv fn State.find_place(mut s: State, space: str, link: AzureLink, w: Wanted) {
+    let near: u64 = 0
+    let has = ""
+    if space == s.net.space && s.section is .prs { if s.pr is .Some(p) { if p.detail.value is .Some(d) {
+        if std.text.eq_fold(w.repo, d.repo.name) || std.text.eq_fold(w.repo, d.repo.id) {
+            near = p.id
+            for c in d.commits { if has.is_empty() && c.sha.starts_with(w.version[2..]) { has = c.sha.clone() } }
+        }
+    } } }
+    if !w.whole && !has.is_empty() { s.open_place(space, link.address, w, near, has); return }
+    let named = w.version.len() == 42 && w.version[0..2].upper() == "GC"
+    if !named && (!w.whole || near == 0) { s.browse(link.address); return }
+    let path = "/api/place?repo=${encode(w.repo)}&version=${encode(w.version)}"
+    if w.whole { path.push("&path=${encode(w.file)}"); if near > 0 { path.push("&pr=$near") } }
+    s.seeks = .Some(Seek { address: link.address.clone(), wanted: w.clone(), from: s.stop() })
+    let here = std.mem.replace(mut s.net.space, space.clone())
+    s.net.ask(.Placed { address: link.address.clone() }, "GET", path)
+    s.net.space = here
+}
+
+priv fn State.open_place(mut s: State, space: str, address: str, w: Wanted, pr: u64, commit: str) {
+    s.show_space(space)
+    let file = if w.file.is_empty() { "" } else { "/${encode(w.file)}" }
+    open_path(mut s, if w.whole { "/pr/$pr/code$file?at=$commit&line=${w.line}" } else { "/pr/$pr/changes$file?commit=$commit" })
+    s.came_by(address)
+}
+
+pub fn placed(mut s: State, space: str, address: str, status: i32, body: [u8]) {
+    let .Some(seek) = s.seeks.clone() else { return }
+    if seek.address != address { return }
+    s.seeks = .None
+    if !(s.phase is .In) || !s.stop().is_same(seek.from) { return }
+    if read<PrPlace>(status, body) is .Some(at) {
+        if at.pr is .Some(id) { s.open_place(space, address, seek.wanted, id, at.commit) } else { s.refuse("No pull request has this commit", address) }
+        return
+    }
+    s.refuse(problem(status, body), address)
+}
+
+priv fn State.refuse(mut s: State, why: str, address: str) {
+    s.say(why, true)
+    s.toasts[s.toasts.len() - 1].link = address.clone()
 }
 
 /// A ticket opens only once its answer says that it exists, may be read and is of the project of a space.
@@ -231,11 +353,13 @@ pub fn linked(mut s: State, status: i32, body: [u8]) {
 
 pub fn follow_in_app(mut s: State, url: str) {
     let ticket = s.ticket_in(url)
-    if ticket > 0 && s.has_board() { open_ticket(mut s, ticket); return }
-    if url.starts_with("/") { if s.session is .Some(x) { s.browse("${x.adoUrl}$url") }; return }
+    let own = match s.session { .Some(x) => x.adoUrl.clone(), .None => "" }
+    let whole = if url.starts_with("/") { "$own$url" } else { url.clone() }
+    if ticket > 0 && s.has_board() { open_ticket(mut s, ticket); s.came_by(whole); return }
+    if url.starts_with("/") { if !own.is_empty() { s.browse(whole) }; return }
     if azure_link(url) is .Some(link) {
-        if link.ticket == 0 && !link.path.is_empty() && s.is_home(link) == .Some(true) { open_path(mut s, link.path); return }
-        if s.has_spaces() && !link.path.is_empty() && !s.spaces_of(link).is_empty() { s.link = .Some(link); s.follow_link(); return }
+        if link.ticket == 0 && link.is_shown() && s.is_home(link) == .Some(true) { s.open_azure(s.net.space.clone(), link); return }
+        if s.has_spaces() && link.is_shown() && !s.spaces_of(link).is_empty() { s.link = .Some(link); s.follow_link(); return }
     }
     s.browse(url)
 }

@@ -2,9 +2,9 @@ import { AlertIcon, KebabHorizontalIcon, PlusIcon, SyncIcon, XIcon } from '@prim
 import { type FormEvent, type ReactNode, useState } from 'react';
 import type { MergeState, Person, PrDetail } from '../../../shared/types';
 import { usePeople, usePrAction, usePrRuns } from '../api';
-import { TicketLink } from '../board/bits';
 import { StageIcons } from '../pipelines/RunList';
 import { paths } from '../router';
+import { TextLink } from '../TextLink';
 import { useKept } from '../turning';
 import { Avatar, CheckIconFor, RunIcon, VoteIcon } from '../ui/bits';
 import { Link } from '../ui/Link';
@@ -157,9 +157,9 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
         <ul>
           {pr.workItems.map((w) => (
             <li key={w.id}>
-              <TicketLink className="clamp" href={w.url}>
+              <TextLink className="clamp" href={w.url}>
                 #{w.id} {w.title}
-              </TicketLink>
+              </TextLink>
               {pr.canEdit && (
                 <button
                   type="button"

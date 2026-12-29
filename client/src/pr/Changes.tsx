@@ -62,22 +62,26 @@ const icons: Record<FileStatus, typeof DiffAddedIcon> = {
   renamed: DiffRenamedIcon,
 };
 
+const endsAtLatest = (pr: PrDetail, { until }: Compare) => until === null || until === pr.updates.at(-1)?.id;
+
 export function compareItems(pr: PrDetail, compare: Compare, { navigate }: Navigation): MenuItem[] {
   const pick = (next: Compare) => () => navigate(paths.changes(pr.id, next), { replace: true });
+  const isSince = (id: number | null) =>
+    compare.commit === null && compare.since === id && endsAtLatest(pr, compare);
   const older = pr.updates.slice(0, -1).reverse();
   const reviewed = older.find((u) => u.id === pr.lastVotedUpdate);
   return [
     {
       label: 'All changes',
-      checked: compare.commit === null && compare.since === null,
+      checked: isSince(null),
       onSelect: pick(everything),
     },
     ...(reviewed
       ? [
           {
             label: 'Since my last review',
-            checked: compare.since === reviewed.id,
-            onSelect: pick({ commit: null, since: reviewed.id }),
+            checked: isSince(reviewed.id),
+            onSelect: pick({ ...everything, since: reviewed.id }),
           },
         ]
       : []),
@@ -85,16 +89,19 @@ export function compareItems(pr: PrDetail, compare: Compare, { navigate }: Navig
       .filter((u) => u !== reviewed)
       .map((u) => ({
         label: `Since update ${u.id}`,
-        checked: compare.since === u.id,
-        onSelect: pick({ commit: null, since: u.id }),
+        checked: isSince(u.id),
+        onSelect: pick({ ...everything, since: u.id }),
       })),
   ];
 }
 
 const sum = (files: ChangedFile[], what: keyof LineTotal) => files.reduce((n, f) => n + f[what], 0);
 
-function compareLabel(pr: PrDetail, { commit, since }: Compare): string {
+function compareLabel(pr: PrDetail, compare: Compare): string {
+  const { commit, since, until } = compare;
   if (commit) return commit.slice(0, 7);
+  if (!endsAtLatest(pr, compare))
+    return since === null ? `Up to update ${until}` : `Updates ${since} to ${until}`;
   if (since === null) return 'All changes';
   return since === pr.lastVotedUpdate ? 'Since my last review' : `Since update ${since}`;
 }
@@ -547,7 +554,7 @@ export function CommitList({ pr, selected }: { pr: PrDetail; selected: string | 
   return (
     <ul className="commits" ref={list}>
       {pr.commits.map((c) => {
-        const to = paths.changes(pr.id, { commit: c.sha, since: null });
+        const to = paths.changes(pr.id, { ...everything, commit: c.sha });
         return (
           <li key={c.sha} aria-current={c.sha === selected || undefined}>
             <a

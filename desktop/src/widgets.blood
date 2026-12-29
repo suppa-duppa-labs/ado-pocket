@@ -239,9 +239,10 @@ pub fn bones(look: Look, mut v: ui.View<Msg>, key: str, rows: u64) {
     }
 }
 
-pub fn failure(look: Look, mut v: ui.View<Msg>, key: str, why: str) {
+pub fn failure(look: Look, mut v: ui.View<Msg>, key: str, why: str, link: str = "") {
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 40.0) }) { mut v =>
         v.text_box("why", why, .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), color: .Some(look.p.text) }))
         button(look, mut v, "again", "Try again", .Plain, .Refresh)
+        if !link.is_empty() { button(look, mut v, "browse", "Open in Azure DevOps", .Plain, .Do { order: .Browse { url: link.clone() } }) }
     }
 }

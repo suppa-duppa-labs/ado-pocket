@@ -11,7 +11,7 @@ type App = {
   commit: (branch: string, paths: string | string[], lines?: number) => Promise<unknown>;
   editPr: (
     pr: number,
-    how: { draft?: string; status?: string; merge?: string; refusal?: string },
+    how: { draft?: string; status?: string; merge?: string; refusal?: string; description?: string },
   ) => Promise<unknown>;
   boardAccess: (access: 'refused' | 'off' | 'reader') => Promise<unknown>;
   loseAnswers: (lost: boolean) => Promise<unknown>;
@@ -33,7 +33,7 @@ type Controls = {
   answer: (code: string, person?: string) => Promise<unknown>;
   expire: (organization: string, who: { person: string } | { token: string }) => Promise<unknown>;
   /** Ana comments on a pull request there, and its space hears about it. */
-  comment: (organization: string, pr?: number) => Promise<unknown>;
+  comment: (organization: string, pr?: number, says?: string) => Promise<unknown>;
   /** Turns the pull request there into a draft, and has the next change to it refused for that reason. */
   draft: (organization: string, pr: number, refusal?: string) => Promise<unknown>;
   open: (path: string) => Promise<Page>;
@@ -173,7 +173,8 @@ export const test = base.extend<{
       spaces: async () => JSON.parse(await ask('/spaces')) as Space[],
       answer: (code, person) => ask('/answer', { code, ...(person ? { person } : {}) }),
       expire: (organization, who) => ask('/expire', { organization, ...who }),
-      comment: (organization, pr = 102) => ask('/comment', { organization, pr: `${pr}` }),
+      comment: (organization, pr = 102, says = 'One more thing') =>
+        ask('/comment', { organization, pr: `${pr}`, says }),
       draft: (organization, pr, refusal = '') => ask('/draft', { organization, pr: `${pr}`, refusal }),
       open: async (path) => {
         const [name = '', value = ''] = (await ask('/session')).split('=');

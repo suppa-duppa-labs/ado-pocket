@@ -22,7 +22,7 @@ function show(text: string, tone: Message['tone'], action?: Action) {
 }
 
 export const toast = {
-  error: (text: string) => show(text, 'error'),
+  error: (text: string, action?: Action) => show(text, 'error', action),
   success: (text: string, action?: Action) => show(text, 'success', action),
   dismiss: () => set(null),
   act: () => message?.action?.onSelect(),

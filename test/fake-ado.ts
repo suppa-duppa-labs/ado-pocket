@@ -60,7 +60,7 @@ type State = {
   failNext: { path: RegExp; status: number; message: string } | null;
 };
 
-const QUESTIONS = /IdentityPicker|permissionevaluationbatch|wiql|workitemsbatch/;
+const QUESTIONS = /IdentityPicker|pullrequestquery|permissionevaluationbatch|wiql|workitemsbatch/;
 const now = () => new Date().toISOString();
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 const approverPolicy = (status: RawEvaluation['status']): RawEvaluation => ({
@@ -512,6 +512,32 @@ export function createFakeAdo(root: string, port = 0) {
       [fixture.mineHead],
     );
     return c.json(pr, 201);
+  });
+
+  git.get('/repositories/:repo/commits/:sha', async (c, next) => {
+    const { repo, sha } = c.req.param();
+    const found = Bun.spawnSync(['git', '-C', join(root, repo), 'cat-file', '-e', `${sha}^{commit}`]);
+    if (found.exitCode === 0 || pipelines.parents.has(sha)) return next();
+    return c.json(missing(`The commit '${sha}' does not exist.`), 404);
+  });
+  git.post('/repositories/:repo/pullrequestquery', async (c) => {
+    const { queries } = await c.req.json<{ queries: { type: string; items: string[] }[] }>();
+    const done = [...state.prs.values()].filter(
+      (p) => p.repository.id === c.req.param('repo') && p.status === 'completed',
+    );
+    const has = (p: RawPr, type: string, sha: string) =>
+      type === 'lastMergeCommit'
+        ? p.lastMergeCommit?.commitId === sha
+        : state.iterations.get(p.pullRequestId)?.some((i) => i.sourceRefCommit.commitId === sha);
+    const results = queries.map(({ type, items }) =>
+      Object.fromEntries(
+        items.flatMap((sha) => {
+          const prs = done.filter((p) => has(p, type, sha));
+          return prs.length > 0 ? [[sha, prs]] : [];
+        }),
+      ),
+    );
+    return c.json({ queries, results });
   });
 
   const pr = new Hono<{ Variables: { pr: RawPr } }>().basePath('/repositories/:repo/pullRequests/:pr');

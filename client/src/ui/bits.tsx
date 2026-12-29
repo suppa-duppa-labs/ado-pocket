@@ -200,13 +200,20 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Failure({ error, onRetry }: { error: Error; onRetry: () => void }) {
+type FailureProps = { error: Error; onRetry: () => void; link?: string };
+
+export function Failure({ error, onRetry, link }: FailureProps) {
   return (
     <div className="failure" role="alert">
       <p>{error.message}</p>
       <button type="button" className="button" onClick={onRetry}>
         Try again
       </button>
+      {link && (
+        <a className="button" href={link} target="_blank" rel="noreferrer">
+          Open in Azure DevOps
+        </a>
+      )}
     </div>
   );
 }

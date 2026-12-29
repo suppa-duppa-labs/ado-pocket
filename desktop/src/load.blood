@@ -115,6 +115,7 @@ pub fn files_query(pr: PrDetail, c: Compare) -> str {
     if !c.commit.is_empty() { return "commit=${c.commit}" }
     if pr.baseSha.is_empty() || pr.headSha.is_empty() { return "" }
     let range = "base=${pr.baseSha}&head=${pr.headSha}"
+    if c.until is .Some(id) { for u in pr.updates { if u.id == id { range = "base=${u.base}&head=${u.head}" } } }
     if c.since is .Some(id) { for u in pr.updates { if u.id == id { return "$range&sinceHead=${u.head}&sinceBase=${u.base}" } } }
     range
 }
@@ -199,7 +200,7 @@ pub fn snippet_of(p: PrView, t: Thread) -> Option<(str, str)> {
 pub fn State.load_snippets(mut s: State) {
     let .Some(p) = s.pr else { return }
     let .Some(d) = p.detail.value else { return }
-    if !p.compare.commit.is_empty() || !(p.compare.since is .None) { return }
+    if !p.compare.is_whole() { return }
     let asks: Vec<(str, str)> = []
     for t in d.threads { if snippet_of(p, t) is .Some(want) { if !s.snippets.contains_str(want.0) && !s.net.asking(want.1) { asks.push(want) } } }
     for a in asks { s.net.ask(.Snippet { key: a.0.clone() }, "GET", a.1) }

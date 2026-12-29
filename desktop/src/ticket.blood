@@ -62,7 +62,7 @@ pub fn draw_ticket(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) nee
             let page = std.num.min(wide - 2.0 * INSET, PAGE_WIDE)
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v => story(mut look, mut v, d, page) { mut look, mut v => if talks is .Some(_) { v.spacer("talk-gap", .Fill, .Fixed(20.0)); rule(look, mut v, "talk-line"); v.spacer("talk-room", .Fill, .Fixed(14.0)); ticket_talk(mut look, mut v, s, d, page) } } }
         }
-        .None => if t.detail.why.is_empty() { bones(look, mut v, "bones", 14) } else { failure(look, mut v, "why", t.detail.why) }
+        .None => if t.detail.why.is_empty() { bones(look, mut v, "bones", 14) } else { failure(look, mut v, "why", t.detail.why, t.link) }
     }
 }
 

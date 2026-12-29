@@ -305,7 +305,7 @@ function CommentView({ pr, thread, comment, own, onApplied }: CommentProps) {
           />
         ) : (
           <SuggestedIn.Provider value={{ pr: pr.id, found, onApplied }}>
-            <Markdown text={comment.content} mentions={pr.mentions} />
+            <Markdown text={comment.content} mentions={pr.mentions} pr={pr} />
           </SuggestedIn.Provider>
         )}
       </div>
@@ -370,7 +370,7 @@ export function DraftCard({ draft, pr }: { draft: Draft; pr: PrDetail }) {
               <KebabHorizontalIcon />
             </Menu>
           </div>
-          <Markdown text={draft.content} mentions={pr.mentions} />
+          <Markdown text={draft.content} mentions={pr.mentions} pr={pr} />
         </div>
       </div>
     </article>

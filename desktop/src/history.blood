@@ -30,7 +30,7 @@ pub struct Trail {
 @derive(Copy, Eq)
 pub enum Course { Went, Stepped, Settled }
 
-pub fn course_of(m: Msg) -> Course { match m { .Step { .. } => .Stepped, .Answer { .. } | .Push { .. } | .Travel { .. } => .Settled, _ => .Went } }
+pub fn course_of(m: Msg) -> Course { match m { .Step { .. } => .Stepped, .Answer { ask: .Placed { .. }, .. } => .Went, .Answer { .. } | .Push { .. } | .Travel { .. } => .Settled, _ => .Went } }
 
 priv fn same_code(a: Option<Reading>, b: Option<Reading>) -> bool {
     match a { .Some(x) => match b { .Some(y) => x.key() == y.key() && x.line == y.line, .None => false }, .None => b is .None }

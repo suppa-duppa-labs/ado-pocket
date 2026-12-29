@@ -89,12 +89,13 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
         .Compare => {
             let .Some(p) = s.pr else { return Menu { at, items: [] } }
             let .Some(d) = p.detail.value else { return Menu { at, items: [] } }
-            items.push(mark("All changes", p.compare == Compare {}, .Compare { to: Compare {} }))
+            let compare = p.compare.in_pr(d)
+            items.push(mark("All changes", compare.is_whole(), .Compare { to: Compare {} }))
             let last = if d.updates.is_empty() { 0 } else { d.updates[d.updates.len() - 1].id }
-            if d.lastVotedUpdate is .Some(v) { if v < last { items.push(mark("Since my last review", p.compare.since == .Some(v), .Compare { to: Compare { since: .Some(v) } })) } }
+            if d.lastVotedUpdate is .Some(v) { if v < last { items.push(mark("Since my last review", compare == Compare { since: .Some(v) }, .Compare { to: Compare { since: .Some(v) } })) } }
             if d.updates.len() > 1 {
                 items.push(.Line)
-                for i in 1..d.updates.len() { let u = d.updates[d.updates.len() - 1 - i]; items.push(mark("Since update ${u.id}, ${s.clock.age(u.at)}", p.compare.since == .Some(u.id) && d.lastVotedUpdate != .Some(u.id), .Compare { to: Compare { since: .Some(u.id) } })) }
+                for i in 1..d.updates.len() { let u = d.updates[d.updates.len() - 1 - i]; items.push(mark("Since update ${u.id}, ${s.clock.age(u.at)}", compare == Compare { since: .Some(u.id) } && d.lastVotedUpdate != .Some(u.id), .Compare { to: Compare { since: .Some(u.id) } })) }
             }
         }
         .DiffOptions => {

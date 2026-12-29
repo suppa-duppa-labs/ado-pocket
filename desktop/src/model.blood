@@ -455,6 +455,9 @@ pub struct Problem { pub error: str = "" }
 pub struct NewId { pub id: u64 }
 @derive(std.Json)
 pub struct Linked { pub url: str }
+
+@derive(std.Json)
+pub struct PrPlace { pub pr: Option<u64>, pub commit: str }
 @derive(std.Json)
 pub struct NewBranch { pub branch: str }
 @derive(std.Json)

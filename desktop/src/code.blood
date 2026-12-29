@@ -11,7 +11,10 @@ pub fn State.reading(s: State) -> bool { s.section is .prs && match s.pr { .Some
 pub fn State.searching(s: State) -> bool { s.section is .prs && match s.pr { .Some(p) => p.searching, .None => false } }
 
 pub fn read_code(mut s: State, to: Reading) {
-    edit(mut s.pr, { mut p => p.reading = .Some(to.clone()) })
+    edit(mut s.pr, { mut p =>
+        let head = match p.detail.value { .Some(d) => d.headSha.clone(), .None => "" }
+        p.reading = .Some(Reading { commit: if to.commit.is_empty() { head } else { to.commit.clone() }, ..to.clone() })
+    })
     s.swipe = .None
     s.over = .None
     s.wheel.drag = .None
@@ -147,7 +150,7 @@ pub fn draw_code(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
     rule(look, mut v, "code-head-line")
     let key = r.key()
     let .Some(open) = p.code.get_view_str(key) else { bones(look, mut v, "bones", 16); return }
-    let .Some(file) = open.file.value else { if open.file.why.is_empty() { bones(look, mut v, "bones", 16) } else { failure(look, mut v, "why", open.file.why) }; return }
+    let .Some(file) = open.file.value else { if open.file.why.is_empty() { bones(look, mut v, "bones", 16) } else { failure(look, mut v, "why", open.file.why, p.link) }; return }
     if file.kind == "image" { v.scroll("image", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v => picture(mut look, mut v, 0, "", blob_path(d, file.sha, r.path), wide - 40.0) }; return }
     if file.kind == "binary" { empty(look, mut v, "binary", "Binary file"); return }
     if file.kind == "submodule" { empty(look, mut v, "submodule", "Submodule at ${file.sha[0..std.num.min(file.sha.len(), 7)]}"); return }

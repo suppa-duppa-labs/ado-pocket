@@ -276,6 +276,9 @@ svg {
     background-color 120ms,
     opacity 120ms;
 }
+a.button {
+  color: var(--text);
+}
 .button:hover {
   background: var(--selected);
 }

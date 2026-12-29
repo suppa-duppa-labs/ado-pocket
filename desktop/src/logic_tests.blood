@@ -465,6 +465,13 @@ test "an Azure DevOps address says which screen shows it" {
     assert leads("$SHOP/_git/app/pullrequest/101?_a=files&path=%2Fsrc%2Fa%20b%2B1.ts") == "/pr/101/changes/${encode("src/a b+1.ts")}"
     assert leads("$SHOP/_git/app/pullrequest/101?discussionId=7") == "/pr/101?thread=7"
     assert leads("$SHOP/_git/app/pullrequest/101?_a=files&path=/a.ts&discussionId=7") == "/pr/101/changes/a.ts?thread=7"
+    assert leads("$SHOP/_git/app/pullrequest/101?_a=files") == "/pr/101/changes"
+    assert leads("$SHOP/_git/app/pullrequest/101?_a=commits") == "/pr/101/commits"
+    assert leads("$SHOP/_git/app/pullrequest/101?path=/a.ts&line=12") == "/pr/101/code/a.ts?line=12"
+    assert leads("$SHOP/_git/app/pullrequest/101?_a=files&iteration=3&base=2") == "/pr/101/changes?until=3&since=2"
+    assert leads("$SHOP/_git/app/pullrequest/101?_a=files&iteration=3&base=0&path=/a.ts") == "/pr/101/changes/a.ts?until=3"
+    assert leads("$SHOP/_build/results?buildId=9002&view=ms.vss-test-web.build-test-results-tab&runId=5&resultId=100001") == "/runs/9002/test/5/100001"
+    assert leads("$SHOP/_build/results?buildId=9002&view=artifacts") == ""
     assert leads("$SHOP/_build/results?buildId=9002&view=results") == "/runs/9002"
     assert leads("$SHOP/_build/results?view=logs&buildId=9002&j=12f1170f-54f2-53f3-20dd-22fc7dff55f9&t=2A3B1170-0000-53f3-20dd-22fc7dff55f9&l=12") == "/runs/9002/log/2a3b1170-0000-53f3-20dd-22fc7dff55f9"
     assert leads("https://acme.visualstudio.com/Web%20Shop/_git/app/pullrequest/101") == "/pr/101"
@@ -600,6 +607,95 @@ test "a link in a comment opens here only when it is of this project" {
     handle(mut s, follow("https://example.com/a"))
     assert s.shows_pr(7) && browsed(s) == ["https://dev.azure.com/acme/Archive/_git/app/pullrequest/8", "https://example.com/a"]
     assert follow("javascript:alert(1)") is .Nothing
+}
+
+priv const SHA: str = "abcdef0123456789abcdef0123456789abcdef01"
+priv fn wants(url: str) -> Option<Wanted> { match azure_link(url) { .Some(x) => x.wanted.clone(), .None => .None } }
+
+test "an address of a commit or a file says which one" {
+    assert wants("$SHOP/_git/app/commit/${SHA.upper()}") == .Some(Wanted { repo: "app", version: "GC$SHA", file: "" })
+    assert wants("$SHOP/_git/app/commit/$SHA?path=/a%20b.ts") == .Some(Wanted { repo: "app", version: "GC$SHA", file: "a b.ts" })
+    assert wants("$SHOP/_git/app?path=/src/a.ts&version=GBfix%2Fmine&line=4&_a=contents") == .Some(Wanted { repo: "app", version: "GBfix/mine", file: "src/a.ts", line: 4, whole: true })
+    for rest in ["", "?path=/src/", "?path=/a.ts&version=main", "?path=/a.ts&_a=history", "/commits", "/commit/main", "/commit/$SHA/more"] { assert wants("$SHOP/_git/app$rest") is .None }
+}
+
+priv fn with_commit() -> State {
+    let s = in_shop()
+    handle(mut s, .OpenPr { id: 5 })
+    comes(mut s, .Pr { id: 5 }, 200, detail(5, APPROVED).replace("\"commits\":[]", "\"commits\":[{\"sha\":\"$SHA\",\"subject\":\"First part\",\"body\":\"\",\"author\":\"Ana\",\"at\":\"2026-12-01T10:00:00Z\"}]"))
+    s.net.out = []
+    s.orders = []
+    s
+}
+
+test "a link to a commit opens it in the pull request that is read when that has it, and back returns" {
+    let s = with_commit()
+    goes(mut s, [.Nothing, follow("$SHOP/_git/APP/commit/${SHA[0..8]}")])
+    assert s.shows_pr(5) && s.pr is .Some(p) && p.compare.commit == SHA && browsed(s).is_empty()
+    assert asked(s, "/api/prs/5/files?commit=$SHA")
+    back(mut s)
+    assert s.pr is .Some(q) && q.compare.is_whole() && q.file is .None
+}
+
+test "the pull request of another commit is looked for, and there is a way to the browser when none has it" {
+    let other = SHA.replace("a", "b")
+    let url = "$SHOP/_git/app/commit/$other"
+    let path = "/api/place?repo=app&version=GC$other"
+    let s = with_commit()
+    handle(mut s, follow(url))
+    assert asked(s, path) && s.shows_pr(5)
+    comes(mut s, .Placed { address: url.clone() }, 200, "{\"pr\":9,\"commit\":\"$other\"}")
+    assert s.shows_pr(9) && s.pr is .Some(p) && p.compare.commit == other && p.link == url
+
+    let none = with_commit()
+    handle(mut none, follow(url))
+    comes(mut none, .Placed { address: url.clone() }, 200, "{\"pr\":null,\"commit\":\"$other\"}")
+    assert none.shows_pr(5) && browsed(none).is_empty() && none.toasts[0].link == url
+
+    let gone = with_commit()
+    handle(mut gone, follow(url))
+    comes(mut gone, .Placed { address: url.clone() }, 404, "{\"error\":\"Gone\"}")
+    assert gone.shows_pr(5) && gone.toasts[0].text == "Gone" && gone.toasts[0].link == url
+
+    let left = with_commit()
+    handle(mut left, follow(url))
+    handle(mut left, .OpenPr { id: 6 })
+    comes(mut left, .Placed { address: url.clone() }, 200, "{\"pr\":9,\"commit\":\"$other\"}")
+    assert left.shows_pr(6)
+
+    let short = with_commit()
+    handle(mut short, follow("$SHOP/_git/app/commit/1234567"))
+    assert browsed(short) == ["$SHOP/_git/app/commit/1234567"]
+}
+
+test "a link to a file at a branch is read in the pull request on screen" {
+    let url = "$SHOP/_git/app?path=/src/a.ts&version=GBmain&line=4"
+    let s = with_commit()
+    goes(mut s, [.Nothing, follow(url)])
+    assert asked(s, "/api/place?repo=app&version=GBmain&path=${encode("src/a.ts")}&pr=5")
+    came(mut s, .Placed { address: url.clone() }, 200, "{\"pr\":5,\"commit\":\"$SHA\"}")
+    assert s.pr is .Some(p) && p.reading is .Some(r) && r.path == "src/a.ts" && r.commit == SHA && r.line == .Some(4)
+    back(mut s)
+    assert stopped_at(s) == "prs 5"
+    let other = in_shop()
+    handle(mut other, follow(url))
+    assert browsed(other) == [url.clone()]
+}
+
+test "a line of a file in a pull request is read at its latest version once that is known" {
+    let s = in_shop()
+    handle(mut s, .Link { url: "$SHOP/_git/app/pullrequest/5?path=/a.ts&line=4" })
+    comes(mut s, .Pr { id: 5 }, 200, detail(5, APPROVED))
+    assert asked(s, "/api/repos/app/file?commit=abc&path=a.ts")
+}
+
+priv fn an_update(id: u64) -> str { "{\"id\":$id,\"at\":\"2026-12-01T10:00:00Z\",\"author\":$ANA,\"head\":\"h$id\",\"base\":\"b$id\"}" }
+
+test "updates that a link compares end where it says" {
+    let s = in_shop()
+    handle(mut s, .Link { url: "$SHOP/_git/app/pullrequest/5?_a=files&iteration=2&base=1" })
+    comes(mut s, .Pr { id: 5 }, 200, detail(5, APPROVED).replace("\"updates\":[]", "\"updates\":[${an_update(1)},${an_update(2)},${an_update(3)}]"))
+    assert asked(s, "/api/prs/5/files?base=b2&head=h2&sinceHead=h1&sinceBase=b1")
 }
 
 priv fn a_run(id: u64, state: str, queued: str) -> str { "{\"id\":$id,\"number\":\"$id\",\"pipeline\":{\"id\":1,\"name\":\"app\",\"repoId\":\"app\"},\"title\":\"Run $id\",\"sha\":\"abc\",\"queuedAt\":\"2026-12-${queued}T10:00:00Z\",\"stages\":[],\"needsMe\":false,\"state\":\"$state\"}" }

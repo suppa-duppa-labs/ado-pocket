@@ -16,6 +16,8 @@ priv fn compare_label(s: State, p: PrView, d: PrDetail) -> str {
         for c in d.commits { if c.sha == p.compare.commit { return c.subject.clone() } }
         return p.compare.commit[0..std.num.min(p.compare.commit.len(), 7)].clone()
     }
+    let compare = p.compare.in_pr(d)
+    if compare.until is .Some(last) { return match compare.since { .Some(id) => "Updates $id to $last", .None => "Up to update $last" } }
     let .Some(id) = p.compare.since else { return "All changes" }
     if d.lastVotedUpdate == .Some(id) { return "Since my last review" }
     "Since update $id"
@@ -54,7 +56,7 @@ priv fn conversation_row(look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail
 priv fn file_rows(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
     let q = look.p
     let .Some(set) = p.files.value else {
-        v.col("files-none", ui.Box { w: .Fill, h: .Fill }) { mut v => if p.files.why.is_empty() { bones(look, mut v, "bones", 8) } else { failure(look, mut v, "why", p.files.why) } }
+        v.col("files-none", ui.Box { w: .Fill, h: .Fill }) { mut v => if p.files.why.is_empty() { bones(look, mut v, "bones", 8) } else { failure(look, mut v, "why", p.files.why, p.link) } }
         return
     }
     let compares = d.updates.len() > 1 || !p.compare.commit.is_empty()
@@ -215,7 +217,7 @@ priv fn review_box(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: 
 pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(p) = s.pr else { return }
     let .Some(d) = p.detail.value else {
-        if p.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", p.detail.why) }
+        if p.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", p.detail.why, p.link) }
         return
     }
     if p.reading is .Some(r) { draw_code(mut look, mut v, s, p, d, r, wide); return }

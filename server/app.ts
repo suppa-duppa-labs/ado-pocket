@@ -1,6 +1,7 @@
 import { Hono, type HonoRequest } from 'hono';
 import { compress } from 'hono/compress';
 import { HTTPException } from 'hono/http-exception';
+import { inOrganization } from '../shared/address';
 import type {
   ChangedFile,
   CompletionDefaults,
@@ -10,6 +11,7 @@ import type {
   ListedPr,
   MergeStrategy,
   NewComment,
+  Place,
   PrStatus,
   Repo,
   RunKind,
@@ -18,7 +20,6 @@ import type {
   TicketMove,
   Vote,
 } from '../shared/types';
-import { inOrganization } from './ado/address';
 import * as api from './ado/api';
 import { AdoError, adoFetch } from './ado/client';
 import { type Me, summary, tagsOf } from './ado/map';
@@ -31,6 +32,7 @@ import type { Events } from './events';
 import { changedFiles, parentOf, readBlob, SHA } from './git';
 import type { Runs } from './pipelines/service';
 import { failedTests, testFailure, testPicture } from './pipelines/tests';
+import { findPlace } from './place';
 import type { PrSearch } from './pr-search';
 import type { Store } from './store';
 import { applySuggestion, suggestions } from './suggestions';
@@ -184,6 +186,12 @@ export function createApp(deps: Deps) {
 
   app.get('/api/repos', async (c) => c.json([...(await api.repositories()).values()]));
   app.get('/api/repos/:repo/branches', async (c) => c.json(await api.branches(c.req.param('repo'))));
+  app.get('/api/place', async (c) => {
+    const { repo = '', version = '', path = '', pr } = c.req.query();
+    if (path.includes('\0')) throw bad('Choose a file');
+    const place: Place = await findPlace({ repo, version, path, pr: pr ? (await prRef(pr)).id : null });
+    return c.json(place);
+  });
   app.get('/api/people', async (c) => {
     const q = (c.req.query('q') ?? '').trim();
     return c.json(q.length < 2 ? [] : await api.searchPeople(q));

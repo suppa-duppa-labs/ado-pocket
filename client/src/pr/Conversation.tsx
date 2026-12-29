@@ -144,7 +144,7 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
             <div>{pr.mergeError}</div>
           </div>
         )}
-        {pr.description && <Markdown text={pr.description} mentions={pr.mentions} />}
+        {pr.description && <Markdown text={pr.description} mentions={pr.mentions} pr={pr} />}
       </div>
       <Details
         pr={pr}
