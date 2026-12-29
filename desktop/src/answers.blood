@@ -90,6 +90,9 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         .Board { path } => board_came(mut s, path, status, body)
         .Ticket { path } => ticket_came(mut s, path, status, body)
         .Moved { n } => move_came(mut s, n, status, body)
+        .StepLook { n } => step_looked(mut s, n, status, body)
+        .Stepped { n } => step_came(mut s, n, status, body)
+        .Owned { ticket, was } => owned(mut s, ticket, was, status, body)
         .Run { id } => {
             let was = s.watches_run()
             with_run(mut s, id, { mut r => let _ = settle(mut r.detail, status, body) })
@@ -323,6 +326,12 @@ priv fn pr_of(path: str) -> u64 {
     if parts.len() > 3 && parts[2] == "prs" { std.text.parse_u64(parts[3]) ?? 0 } else { 0 }
 }
 
+priv fn ticket_of(path: str) -> Option<u64> {
+    let parts = [p.clone() for p in path.split("/")]
+    if parts.len() > 5 && parts[4] == "work-items" { return .Some(std.text.parse_u64(parts[5]) ?? 0) }
+    if parts.len() > 4 && parts[2] == "tickets" { .Some(std.text.parse_u64(parts[3]) ?? 0) } else { .None }
+}
+
 pub fn foresee(mut s: State, call: Call) {
     let id = pr_of(call.path)
     if id == 0 { return }
@@ -369,10 +378,13 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
     if status != 200 {
         s.say(problem(status, body), true)
         if call.then is .Published { s.show_draft(pr, true); s.load_prs(.active); s.load_found(); s.load_ticket() }
-        if pr > 0 && s.shows_pr(pr) { s.load_pr(pr) }
+        if pr > 0 && s.shows_pr(pr) { s.load_pr(pr); if call.path.ends_with("/viewed") { s.load_files() } }
+        s.settled(call.n, false)
         return
     }
-    if !call.toast.is_empty() { s.say(call.toast) }
+    if ticket_of(call.path) is .Some(id) { s.own(id) }
+    s.settled(call.n, true)
+    if !call.toast.is_empty() { s.offer(call.toast, call.n) }
     match call.then {
         .Stay | .Published => {}
         .CloseSheet => { let _ = s.sheets.try_pop() }
@@ -386,7 +398,7 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
         .Applied { pr: id, thread } => with_pr(mut s, id, { mut p => { let _ = p.folds.remove(thread) } })
         .OpenPr => if read<NewId>(status, body) is .Some(n) { s.sheets = []; let _ = s.areas.remove("description"); s.load_prs(.active); open_pr(mut s, n.id) }
         .OpenRun => if read<NewId>(status, body) is .Some(n) { s.sheets = []; s.load_runs(s.prefs.runsView); start_run(mut s, n.id) }
-        .Followed { toast } => if s.prefs.notify { s.say(toast) } else { s.sheets.push(.TurnOnNotifications) }
+        .Followed { toast } => if s.prefs.notify { s.offer(toast, call.n) } else { s.sheets.push(.TurnOnNotifications) }
         .Propose { repo, title } => if read<NewBranch>(status, body) is .Some(b) {
             let sheet = Sheet.NewPr { repo: repo.clone(), draft: false }
             prepare(mut s, sheet)

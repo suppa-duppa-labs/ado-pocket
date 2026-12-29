@@ -130,6 +130,12 @@ test('lists files, diffs them and remembers which were viewed', async () => {
   expect((await list()).files.filter((f) => f.viewed).map((f) => f.path)).toEqual(['src/values.ts']);
   await ok('PUT', '/prs/101/viewed', { files: [{ ...values, newSha: 'f'.repeat(40) }], viewed: true });
   expect((await list()).files.some((f) => f.viewed)).toBe(false);
+
+  await ok('PUT', '/prs/101/viewed', { files: [values], viewed: true, was: false });
+  const again = await send('PUT', '/prs/101/viewed', { files: [values], viewed: true, was: false });
+  expect(again.status).toBe(409);
+  await ok('PUT', '/prs/101/viewed', { files: [values], viewed: false, was: true });
+  expect((await list()).files.some((f) => f.viewed)).toBe(false);
 });
 
 test('compares since an earlier update and within one commit', async () => {

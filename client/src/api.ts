@@ -87,7 +87,7 @@ function usePublished<T>(publish: Publish<T>) {
 }
 
 export function usePublish() {
-  const { call, queryClient: client } = useSpace();
+  const { call, history, queryClient: client } = useSpace();
   const { mutate } = useMutation({
     mutationKey: PUBLISH,
     networkMode: 'always',
@@ -103,7 +103,7 @@ export function usePublish() {
         put({ queryKey: ['ticket'] }, inTicket),
         put({ queryKey: ['pr', id], exact: true }, inDetail),
       ]);
-      toast.success('Published');
+      toast.success('Published', history.offer(`/prs/${id}`));
     },
     onError: (e) => toast.error(e.message),
     onSettled: (_, _error, id) => {
@@ -484,7 +484,9 @@ export function useSetViewed(prId: number) {
   const call = useCall();
   const client = useQueryClient();
   return useCallback(
-    async (files: ChangedFile[], viewed: boolean) => {
+    async (all: ChangedFile[], viewed: boolean) => {
+      const files = all.filter((f) => f.viewed !== viewed);
+      if (files.length === 0) return;
       const changed = new Set(files.map((f) => f.path));
       client.setQueriesData<FileSet>(
         { queryKey: ['files', prId] },

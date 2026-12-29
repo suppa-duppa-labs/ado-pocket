@@ -491,9 +491,18 @@ export function createApp(deps: Deps) {
     return c.json({ base, head, files: result });
   });
   app.put('/api/prs/:id/viewed', async (c) => {
-    const { files, viewed } = await c.req.json<{ files: ChangedFile[]; viewed: boolean }>();
+    const { files, viewed, was } = await c.req.json<{
+      files: ChangedFile[];
+      viewed: boolean;
+      was?: boolean;
+    }>();
+    const id = Number(c.req.param('id'));
+    const now = store.viewed(id);
+    const isAsLeft = (f: ChangedFile) => (now.get(f.path) === contentVersion(f)) === was;
+    if (was !== undefined && !files.every(isAsLeft))
+      throw new AdoError('This was changed meanwhile, so it was left as it is', 409);
     store.setViewed(
-      Number(c.req.param('id')),
+      id,
       files.map((f) => ({ path: f.path, version: contentVersion(f) })),
       viewed,
     );

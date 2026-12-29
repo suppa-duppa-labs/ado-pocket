@@ -417,6 +417,7 @@ export type TicketPr = Pick<PrSummary, 'id' | 'title' | 'status' | 'isDraft'> & 
 export type TicketComment = Omit<Comment, 'likes'> & { editable: boolean };
 export type SavedTicketComment = { comment: TicketComment; mentions: Record<string, string> };
 export type Ticket = TicketRef & {
+  rev: number;
   column: string | null;
   assignee: Person | null;
   texts: { name: string; content: string }[];

@@ -12,7 +12,7 @@ import { toast } from './ui/Toast';
 type Props = { kind: 'run' | 'pr'; id: number; following: boolean; label: string; done: string };
 
 function Follow({ kind, id, following, label, done }: Props) {
-  const { call } = useSpace();
+  const { call, history } = useSpace();
   const client = useQueryClient();
   const push = useNotifications(useEntrance().data?.pushKey);
   const [busy, setBusy] = useState(false);
@@ -22,11 +22,12 @@ function Follow({ kind, id, following, label, done }: Props) {
   const toggle = async () => {
     setBusy(true);
     try {
-      await call(following ? 'DELETE' : 'PUT', `/${kind}s/${id}/follow`);
-      if (following) toast.success('No longer following');
-      else if (push.on || !push.ready) toast.success(done);
+      const path = `/${kind}s/${id}/follow`;
+      await call(following ? 'DELETE' : 'PUT', path);
+      if (following) toast.success('No longer following', history.offer(path));
+      else if (push.on || !push.ready) toast.success(done, history.offer(path));
       else if (push.supported) setAsking(true);
-      else toast.success(`${done}. Notifications are off on this device`);
+      else toast.success(`${done}. Notifications are off on this device`, history.offer(path));
     } catch (e) {
       toast.error((e as Error).message);
     }

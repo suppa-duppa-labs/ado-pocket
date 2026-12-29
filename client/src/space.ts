@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 import type { FurtherStore } from './board/further';
 import type { Moves } from './board/moves';
 import type { Folds } from './folds';
+import type { History } from './history';
 import type { SpacePrefsStore } from './prefs';
 import type { Call } from './request';
 import type { Navigation } from './router';
@@ -25,6 +26,7 @@ export type SpaceClient = {
   storage: SpaceStorage;
   prefs: SpacePrefsStore;
   navigation: Navigation;
+  history: History;
   moves: Moves;
   further: FurtherStore;
   kept: Kept;

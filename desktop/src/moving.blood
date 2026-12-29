@@ -24,11 +24,12 @@ pub struct Made {
     pub rev: Option<u64> = .None
     /// The same ticket is still being moved, so this one goes out once that is answered.
     pub waits: bool = false
-    /// The place an undone move goes back to, between tickets that the board may not show.
-    pub undoes: Option<Beside> = .None
+    /// The place a step of the history goes to, between tickets that the board may not show.
+    pub beside: Option<Beside> = .None
+    /// The revision it was asked with, and its place in the history.
+    pub sent: u64 = 0
+    pub doing: u64 = 0
 }
-
-pub struct Undo { pub id: u64, pub team: str, pub level: str, pub to: Place, pub from: Place, pub beside: Beside, pub rev: u64 }
 
 /// A card pressed with the mouse, in the air once it is `lifted`. Everything is measured in the window.
 pub struct Carry {
@@ -139,7 +140,8 @@ pub fn State.put_moves(mut s: State) {
 priv fn near(id: Option<u64>) -> str { match id { .Some(x) => "$x", .None => "null" } }
 
 priv fn State.send_move(mut s: State, m: Made, rev: u64) {
-    let beside = m.undoes.clone() ?? Beside { after: m.to.after, before: m.to.before }
+    if s.moves.find_index({ x => x.n == m.n }) is .Some(at) { s.moves[at].sent = rev }
+    let beside = m.beside.clone() ?? Beside { after: m.to.after, before: m.to.before }
     let body = object([("team", quoted(m.team)), ("level", quoted(m.level)), ("column", quoted(m.to.column)), ("lane", quoted(m.to.lane)), ("done", "${m.to.done}"), ("after", near(beside.after)), ("before", near(beside.before)), ("rev", "$rev")])
     s.net.ask(.Moved { n: m.n }, "POST", "/api/tickets/${m.id}/move", .Json { text: body })
 }
@@ -150,8 +152,8 @@ priv fn State.make(mut s: State, move m: Made, rev: u64) {
     let under_way = s.moves.find_index({ x => x.id == m.id && x.rev is .None }) is .Some(_)
     s.moves.retain({ x => x.id != m.id || (x.rev is .None && !x.waits) })
     m.waits = under_way
+    s.moves.push(m.clone())
     if !under_way { s.send_move(m, rev) }
-    s.moves.push(move m)
     s.put_moves()
 }
 
@@ -161,16 +163,18 @@ pub fn State.move_ticket(mut s: State, id: u64, to: Place) {
     if from == to || !b.canMove { return }
     let rev = card.rev
     for m in s.moves { if m.id == id { rev = std.num.max(rev, m.rev ?? 0) } }
-    s.forget_undo()
-    s.make(Made { n: 0, id, team: b.team.clone(), level: b.level.clone(), to: to.clone(), from }, rev)
+    let origin = from.clone()
+    let dropped: u64 = 0
+    for m in s.moves { if m.id == id && m.waits { origin = m.from.clone(); dropped = m.doing } }
+    if dropped != 0 { s.doings.past.retain({ x => x.n != dropped }) }
+    let way = Shift { id, team: b.team.clone(), level: b.level.clone(), was: origin.clone(), now: to.clone(), names: (s.place_name(origin), s.place_name(to)) }
+    let doing = s.did(.Move { way })
+    s.make(Made { n: 0, id, team: b.team.clone(), level: b.level.clone(), to: to.clone(), from: origin, doing }, rev)
 }
 
-pub fn State.forget_undo(mut s: State) { s.undo = .None; s.toasts.retain({ t => !t.undo }) }
-
-pub fn State.undo_move(mut s: State) {
-    let .Some(u) = s.undo.clone() else { return }
-    s.forget_undo()
-    s.make(Made { n: 0, id: u.id, team: u.team.clone(), level: u.level.clone(), to: u.to.clone(), from: u.from.clone(), undoes: .Some(u.beside.clone()) }, u.rev)
+pub fn State.step_move(mut s: State, n: u64, way: Shift, back: bool, rev: u64) {
+    let (to, from) = if back { (way.was.clone(), way.now.clone()) } else { (way.now.clone(), way.was.clone()) }
+    s.make(Made { n: 0, id: way.id, team: way.team.clone(), level: way.level.clone(), to, from, beside: .Some(way.beside.clone()), doing: n }, rev)
 }
 
 pub fn State.place_name(s: State, to: Place) -> str {
@@ -185,29 +189,26 @@ pub fn move_came(mut s: State, n: u64, status: i32, body: [u8]) {
     let next = s.moves.find_index({ x => x.id == m.id && x.waits })
     match read<MovedTicket>(status, body) {
         .Some(x) => {
+            let hold = s.hold(m.id, m.sent, x.rev)
             if next is .Some(i) {
                 s.moves[i].waits = false
                 let waiting = s.moves[i].clone()
                 s.moves.retain({ y => y.n != n })
                 s.send_move(waiting, x.rev)
-                return
-            }
-            s.moves[at].rev = .Some(x.rev)
-            if x.unordered is .Some(why) {
-                s.moves[at].to = Place { after: .None, before: .None, ..m.to.clone() }
-                s.say(why, true)
             } else {
-                let name = s.place_name(m.to)
-                if m.undoes is .Some(_) { s.say("Moved back to $name") } else {
-                    s.undo = .Some(Undo { id: m.id, team: m.team.clone(), level: m.level.clone(), to: m.from.clone(), from: m.to.clone(), beside: x.from.clone(), rev: x.rev })
-                    s.toasts.push(Toast { text: "Moved to $name", at: s.clock.now, undo: true })
-                }
+                s.moves[at].rev = .Some(x.rev)
+                if x.unordered is .Some(_) { s.moves[at].to = Place { after: .None, before: .None, ..m.to.clone() } }
             }
+            s.moved(m, x.from, hold, x.unordered)
+            if next is .Some(_) { return }
         }
         .None => {
+            let waiting: Vec<u64> = []
+            for y in s.moves { if y.id == m.id && y.waits { waiting.push(y.doing) } }
             s.moves.retain({ y => y.id != m.id })
             if s.board.value.clone() is .Some(b) { if b.team == m.team && b.level == m.level { put(mut b, m.id, m.from); s.board.value = .Some(move b); s.board.rev += 1 } }
-            s.say(problem(status, body), true)
+            for y in waiting { s.settled(y, false) }
+            if m.beside is .Some(_) { s.fail_step(problem(status, body), is_passing(status)) } else { s.settled(m.doing, false); s.say(problem(status, body), true) }
         }
     }
     s.load_board()

@@ -64,7 +64,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         Mac.drag_areas(look.bar.left * zoom, look.bar.left_w * zoom, look.bar.right * zoom, look.bar.right_w * zoom, BAR)
         Mac.view_menu(if s.prefs.size != SIZES[0] { 1 } else { 0 }, if s.prefs.size != USUAL { 1 } else { 0 }, if s.prefs.size != SIZES[SIZES.len() - 1] { 1 } else { 0 })
         Mac.go_menu(if s.can_travel(false) { 1 } else { 0 }, if s.can_travel(true) { 1 } else { 0 })
-        Mac.edit_menu(if s.can_copy() { 1 } else { 0 })
+        Mac.edit_menu(if s.can_copy() { 1 } else { 0 }, if s.can_step(true) { 1 } else { 0 }, if s.can_step(false) { 1 } else { 0 })
         if !g.staying { Mac.stay(); g.staying = true }
         while (try { ui.desktop.poll_notification_click()? } catch { _ => .None }) is .Some(path) { post(mut r, mut s, .Clicked { path }) }
         let n = if !s.prefs.notify { 0 } else if s.spaces.len() > 1 { s.waits_in_all() } else { s.waiting_review() + s.waiting_runs() }
@@ -115,6 +115,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .CopyLink => post(mut r, mut s, .CopyLink { url: s.open_link() })
         .Permission { now } => post(mut r, mut s, .Permission { now })
         .Copy => post(mut r, mut s, .CopySelected)
+        .Step { back } => post(mut r, mut s, if back { .Undo } else { .Redo })
         .Tray { act } => match act { "check" => post(mut r, mut s, .Refresh), "show" => Mac.show(), "quit" => r.request_quit(), _ => post(mut r, mut s, .Clicked { path: act.clone() }) }
         .Errand { step, ok, text } => post(mut r, mut s, .Errand { step, ok, text: text.clone() })
     }

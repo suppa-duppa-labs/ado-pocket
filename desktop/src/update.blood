@@ -13,6 +13,7 @@ pub fn State.call(mut s: State, move call: Call) {
     let key = "${call.method} ${call.path}"
     if s.busy.contains(key) { return }
     s.busy.push(key)
+    if s.deed_of(call) is .Some(deed) { call.n = s.did(deed.clone()) }
     let body = if call.body.is_empty() { "{}" } else { call.body.clone() }
     let (method, path) = (call.method.clone(), call.path.clone())
     s.net.ask(.Done { call: move call }, method, path, if method == "DELETE" { .Empty } else { .Json { text: body } })
@@ -51,7 +52,7 @@ pub fn handle(mut s: State, move m: Msg) {
             s.start()
         }
         .Tick => s.tick()
-        .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < (if t.acts() { UNDO } else { TOAST }) }); if s.toasts.find_index({ t => t.undo }) is .None { s.undo = .None } }
+        .Later => { let now = s.clock.now; s.toasts.retain({ t => now - t.at < (if t.acts() { UNDO } else { TOAST }) }) }
         .Answer { space, ask, status, body } => {
             if status == 401 && !(ask is .Token | .Feed) { if s.phase is .In | .Entering { s.leave("You were signed out") }; return }
             if ask is .LinkedHome { ticket } { linked_home(mut s, ticket, status, body); return }
@@ -137,7 +138,8 @@ pub fn handle(mut s: State, move m: Msg) {
         }
         .Haul => s.haul()
         .MoveTicket { id, to } => s.move_ticket(id, to)
-        .UndoMove => s.undo_move()
+        .Undo => s.step(true)
+        .Redo => s.step(false)
         .Status { to } => { s.status = to; s.load_prs(to) }
         .More => more(mut s)
         .MoreOf { column } => s.load_further(column)
@@ -212,26 +214,15 @@ pub fn handle(mut s: State, move m: Msg) {
         .CloseAll => while !s.sheets.is_empty() { s.shut() }
         .Escape => escape(mut s)
 
-        .Change { prefs } => {
-            let before = std.mem.replace(mut s.prefs, prefs.clone())
-            if !s.prefs.listOpen { s.over_list = false }
-            if before.repos != s.prefs.repos { s.search_anew() }
-            if before.runsView != s.prefs.runsView || before.repos != s.prefs.repos { s.load_runs(s.prefs.runsView) }
-            if before.ignoreSpace != s.prefs.ignoreSpace { load_shown(mut s) }
-            if s.prefs.hideTests && !before.hideTests && !s.reading() { if s.pr is .Some(p) { if p.beside(s.prefs) is .Some(path) { open_file(mut s, path, .Top) } } }
-            let moved = before.boardTeam != s.prefs.boardTeam || before.boardLevel != s.prefs.boardLevel
-            if before.boardTeam != s.prefs.boardTeam { s.sprints = [] }
-            if moved || before.boardSprints != s.prefs.boardSprints { s.board = unloaded<Board>(); s.board_cut = []; s.load_board() }
-            s.ask_board()
-            if moved { s.load_ticket() }
-            s.ask_permission()
-        }
+        .Change { prefs } => { let was = s.prefs.filters(); change_prefs(mut s, prefs.clone()); s.did_filter(was) }
         .Resize { by, button } => { s.prefs.size = next_size(s.prefs.size, by); s.pinned = button.clone() }
         .Repo { id } => {
+            let was = s.prefs.filters()
             if s.prefs.repos.find_index({ r => r == id }) is .Some(at) { let _ = s.prefs.repos.try_remove(at) } else { s.prefs.repos.push(id.clone()) }
             refilter(mut s)
+            s.did_filter(was)
         }
-        .AllRepos => { s.prefs.repos = []; refilter(mut s) }
+        .AllRepos => { let was = s.prefs.filters(); s.prefs.repos = []; refilter(mut s); s.did_filter(was) }
         .OverList { on } => { s.over_list = on; s.note_activity() }
         .Unfold { deployment } => if s.unfolded.find_index({ d => d == deployment }) is .Some(at) { let _ = s.unfolded.try_remove(at) } else { s.unfolded.push(deployment.clone()) }
         .Fold { group } => if s.prefs.collapsed.find_index({ g => g == group }) is .Some(at) { let _ = s.prefs.collapsed.try_remove(at) } else { s.prefs.collapsed.push(group.clone()) }
@@ -348,6 +339,7 @@ pub fn State.leave(mut s: State, why: str) {
     if server { s.orders.push(.Forget { name: s.prefs.server.clone() }) }
     s.orders.push(.Stream { on: false })
     if s.phase is .In { s.leave_view(); s.park() }
+    for x in mut s.shelf { x.view.doings = Doings {} }
     s.net.forget()
     if why.is_empty() { s.shelf = [] }
     s.spaces = []
@@ -423,6 +415,21 @@ pub fn State.unsent(s: State) -> Vec<Unsent> {
     s.areas.for_each { name, a => if (name.starts_with("new:") || name.starts_with("reply:") || name.starts_with("review:") || name.starts_with("general:") || name.starts_with("ticket:")) && !a.text.trim().is_empty() { all.push(Unsent { area: name.clone(), text: a.text.clone() }) } }
     all.sort_by({ a, b => a.area.cmp(b.area) })
     all
+}
+
+fn change_prefs(mut s: State, move prefs: Prefs) {
+    let before = std.mem.replace(mut s.prefs, move prefs)
+    if !s.prefs.listOpen { s.over_list = false }
+    if before.repos != s.prefs.repos { s.search_anew() }
+    if before.runsView != s.prefs.runsView || before.repos != s.prefs.repos { s.load_runs(s.prefs.runsView) }
+    if before.ignoreSpace != s.prefs.ignoreSpace { load_shown(mut s) }
+    if s.prefs.hideTests && !before.hideTests && !s.reading() { if s.pr is .Some(p) { if p.beside(s.prefs) is .Some(path) { open_file(mut s, path, .Top) } } }
+    let moved = before.boardTeam != s.prefs.boardTeam || before.boardLevel != s.prefs.boardLevel
+    if before.boardTeam != s.prefs.boardTeam { s.sprints = [] }
+    if moved || before.boardSprints != s.prefs.boardSprints { s.board = unloaded<Board>(); s.board_cut = []; s.load_board() }
+    s.ask_board()
+    if moved { s.load_ticket() }
+    s.ask_permission()
 }
 
 priv fn refilter(mut s: State) {
@@ -639,7 +646,8 @@ priv fn viewed(mut s: State, paths: Vec<str>, on: bool) {
         edit(mut p.files.value, { mut set => for f in mut set.files { if paths.contains(f.path) && f.viewed != on { f.viewed = on; files.push(f.clone()) } } })
     })
     if files.is_empty() { return }
-    s.net.ask(.Done { call: Call { method: "PUT", path: "/api/prs/$id/viewed" } }, "PUT", "/api/prs/$id/viewed", .Json { text: object([("files", std.json.encode<Vec<ChangedFile>>(files)), ("viewed", "$on")]) })
+    let n = s.did(.Viewed { pr: id, files: files.clone(), on })
+    s.net.ask(.Done { call: Call { method: "PUT", path: "/api/prs/$id/viewed", n } }, "PUT", "/api/prs/$id/viewed", .Json { text: object([("files", std.json.encode<Vec<ChangedFile>>(files)), ("viewed", "$on")]) })
 }
 
 priv fn expand(mut s: State, from: u64, to: u64, shift: i64) {

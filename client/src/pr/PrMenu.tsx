@@ -2,6 +2,7 @@ import { KebabHorizontalIcon } from '@primer/octicons-react';
 import type { PrDetail } from '../../../shared/types';
 import { usePrAction } from '../api';
 import { copyLink } from '../link';
+import { useSpace } from '../space';
 import { Menu, type MenuItem, rowMenu } from '../ui/Menu';
 import { toast } from '../ui/Toast';
 
@@ -36,9 +37,10 @@ export const prRowMenu = (title: string, url: string, publish?: () => void) =>
 
 export function PrMenu({ pr, onDialog, onNewFrom }: Props) {
   const act = usePrAction(pr.id);
+  const { history } = useSpace();
   const open = pr.status === 'active';
   const say = async (work: Promise<unknown>, done: string) => {
-    if ((await work) !== undefined) toast.success(done);
+    if ((await work) !== undefined) toast.success(done, history.offer(`/prs/${pr.id}`));
   };
   const branch = async (kind: 'revert' | 'cherry-pick', onto: string) => {
     const result = await act<{ branch: string }>('POST', `/${kind}`, { onto });

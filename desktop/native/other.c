@@ -27,7 +27,7 @@ void pocket_show(void) {}
 void pocket_stay(void) {}
 void pocket_view_menu(int32_t a, int32_t b, int32_t c) { (void)a, (void)b, (void)c; }
 void pocket_go_menu(int32_t a, int32_t b) { (void)a, (void)b; }
-void pocket_edit_menu(int32_t a) { (void)a; }
+void pocket_edit_menu(int32_t a, int32_t b, int32_t c) { (void)a; (void)b; (void)c; }
 void pocket_tray(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_browse(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_share(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, float e, float f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; }
