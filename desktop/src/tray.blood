@@ -11,6 +11,9 @@ pub enum TrayKind { head, item, rule }
 @derive(Eq, Show)
 pub struct TrayItem { pub kind: TrayKind = .item, pub text: str = "", pub act: str = "", pub key: str = "", pub news: bool = false }
 
+/// What waits for the user's review and fits the filters of the list.
+priv fn State.tray_review(s: State) -> Vec<PrSummary> { [pr.clone() for pr in s.to_review() if s.fits_open(pr)] }
+
 /// Pull requests show only once signed in to a space, and then those of the space on screen.
 priv fn State.lists_prs(s: State) -> bool { s.phase is .In && s.space() is .Some(_) }
 
@@ -20,9 +23,9 @@ pub fn State.tray(s: State) -> Vec<TrayItem> {
     if page is .Some(page) {
         checked = page.refreshedAt
         let at = if s.net.space.is_empty() { "" } else { "/s/${s.net.space}" }
-        let prs = [pr.clone() for pr in page.prs if s.in_repos(pr.repo.id)]
-        let review = [tray_line(at, pr, short_name(pr.author.name)) for pr in s.to_review()]
-        if review.is_empty() { out.push(TrayItem { kind: .head, text: "No reviews waiting" }) }
+        let prs = [pr.clone() for pr in page.prs if s.in_repos(pr.repo.id) && s.fits_open(pr)]
+        let review = [tray_line(at, pr, short_name(pr.author.name)) for pr in s.tray_review()]
+        if s.waiting_review() == 0 { out.push(TrayItem { kind: .head, text: "No reviews waiting" }) }
         tray_group(mut out, "Waiting for your review", review)
         tray_group(mut out, "Your open PRs", [tray_line(at, pr, standing(pr)) for pr in prs if pr.group is .mine])
         let fresh = [pr.clone() for pr in prs if pr.group is .other && !pr.isDraft && pr.reviewers.is_empty() && s.clock.now - time_of(pr.createdAt) < NEW_FOR]
@@ -40,7 +43,7 @@ pub fn State.tray(s: State) -> Vec<TrayItem> {
 /// Empty when the icon is switched off, which takes it away.
 pub fn State.tray_text(s: State) -> str {
     if !s.prefs.menuBar { return "" }
-    let n = if s.lists_prs() { s.waiting_review() } else { 0 }
+    let n = if s.lists_prs() { s.tray_review().len() } else { 0 }
     let items = s.tray()
     let news = items.find_index({ i => i.news }) is .Some(_)
     let lines: Vec<str> = ["${if n > 0 { "$n" } else { "" }}\t${if news { "new" } else { "" }}"]

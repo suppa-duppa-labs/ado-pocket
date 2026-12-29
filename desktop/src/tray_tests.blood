@@ -72,17 +72,64 @@ test "before the list loads, signed out or without a space the menu holds only i
     }
 }
 
-test "filters and the order of the list leave the menu and its number alone" {
-    let prs: Vec<PrSummary> = [made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]), PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) }, PrSummary { isDraft: true, ..made_up(106, "Footer links", "Sam Reid", .mine, []) }]
-    let s = tray_of([PrSummary { tags: .Some(["bug"]), ..pr.clone() } for pr in prs])
-    let before = s.tray_text()
-    s.prefs.prTags = ["release"]
-    assert s.shown_prs().is_empty() && s.tray_text() == before
-    s.prefs.prFilters = [.drafts, .approved]
-    s.prefs.prReviewer = .Some(Person { id: "lee", name: "Lee" })
+priv fn narrowed_to(mut s: State, filters: Vec<PrFilter>, who: str = "", tags: Vec<str> = []) {
+    let reviewer: Option<Person> = if who.is_empty() { .None } else { .Some(Person { id: who.clone(), name: who.clone() }) }
+    goes(mut s, [.Change { prefs: Prefs { prFilters: filters.clone(), prReviewer: reviewer, prTags: tags.clone(), ..s.prefs.clone() } }])
+}
+priv fn tray_ids(s: State) -> Vec<str> { [i.act["/s/a/pr/".len()..].clone() for i in s.tray() if i.act.starts_with("/s/a/pr/")] }
+
+priv fn one_of_each() -> State {
+    tray_of([
+        PrSummary { tags: .Some(["bug"]), ..made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]) },
+        PrSummary { tags: .Some([]), failedChecks: 1, ..made_up(102, "Gift cards", "Ana", .review, [by("sam", 0), by("lee", 10)]) },
+        PrSummary { tags: .Some(["Bug"]), unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, [by("lee", 10)]) },
+        PrSummary { tags: .Some([]), isDraft: true, activeThreads: 1, ..made_up(105, "Search box", "Sam Reid", .mine, []) },
+        PrSummary { tags: .Some(["bug"]), ..made_up(107, "Price labels", "Lee", .other, []) },
+        PrSummary { tags: .Some([]), conflicts: true, ..made_up(108, "Footer links", "Lee", .other, []) },
+    ])
+}
+
+test "the menu, its number and its dot follow the filters of the list, whatever status that shows" {
+    let s = one_of_each()
+    let all = s.tray_text()
+    assert tray_ids(s) == ["101", "102", "104", "105", "107", "108"] && top(s) == "2\tnew"
+    for status in [PrStatus.active, PrStatus.completed, PrStatus.abandoned] {
+        s.status = status
+        narrowed_to(mut s, [.ready])
+        assert tray_ids(s) == ["101", "102", "104", "107", "108"] && top(s) == "2\tnew"
+        narrowed_to(mut s, [.approved])
+        assert tray_ids(s) == ["102", "104"] && top(s) == "1\tnew"
+        narrowed_to(mut s, [.problems])
+        assert tray_ids(s) == ["102", "108"] && top(s) == "1\t"
+        narrowed_to(mut s, [.comments])
+        assert tray_ids(s) == ["105"] && top(s) == "\t"
+        narrowed_to(mut s, [.unread])
+        assert tray_ids(s) == ["104"] && top(s) == "\tnew"
+        narrowed_to(mut s, [], "sam")
+        assert tray_ids(s) == ["101", "102"] && top(s) == "2\t"
+        narrowed_to(mut s, [], "", ["bug"])
+        assert tray_ids(s) == ["101", "104", "107"] && top(s) == "1\tnew"
+        narrowed_to(mut s, [.approved], "lee", ["bug"])
+        assert tray_ids(s) == ["104"] && top(s) == "\tnew"
+        goes(mut s, [.Change { prefs: cleared(s.prefs) }])
+        assert s.tray_text() == all
+    }
+}
+
+test "the order of the list and what is searched for leave the menu alone, and filters leave the count of the tab alone" {
+    let s = one_of_each()
+    let all = s.tray_text()
     s.prefs.prOrder = .activity
-    assert s.shown_prs().is_empty()
-    assert s.tray_text() == before && before.starts_with("1\tnew\n")
+    s.texts.insert("prs", "nothing like it")
+    assert s.shown_prs().is_empty() && s.tray_text() == all
+    narrowed_to(mut s, [.drafts])
+    assert top(s) == "\t" && s.waiting_review() == 2
+}
+
+test "the menu does not say that no review waits when a filter hides one" {
+    let s = tray_of([made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])])
+    narrowed_to(mut s, [.approved])
+    assert shown_in(s) == ["Last updated 09:05", "Check now", "Open ADO Pocket", "Quit"]
 }
 
 test "the menu follows the space on screen, and its click opens the pull request there and can be gone back from" {
