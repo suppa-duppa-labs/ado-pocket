@@ -1,0 +1,94 @@
+namespace pocket
+
+priv const FILTERS: Vec<Vec<(PrFilter, str)>> = [
+    [(.ready, "Hide drafts"), (.drafts, "Only drafts")],
+    [(.approved, "Approved"), (.problems, "Failed checks or conflicts"), (.comments, "Open comments"), (.unread, "Unread")],
+]
+pub const ORDERS: Vec<(PrOrder, str)> = [(.newest, "Newest first"), (.activity, "Latest activity first")]
+
+/// Whether a filter can tell the pull requests of a status apart: the rest is not known of closed ones, or the same for all.
+priv fn is_useful(f: PrFilter, status: PrStatus) -> bool { match status { .active => true, .abandoned => f is .ready | .drafts, .completed => false } }
+
+pub fn State.filters(s: State) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, s.status)] }
+/// How many filters narrow the list on screen.
+pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) }
+
+pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prReviewer: .None, ..prefs.clone() } }
+
+pub fn toggled(filters: Vec<PrFilter>, f: PrFilter) -> Vec<PrFilter> {
+    let other: PrFilter = match f { .ready => .drafts, .drafts => .ready, _ => f }
+    let rest = [x for x in filters if x != f && x != other]
+    if !filters.contains(f) { rest.push(f) }
+    rest
+}
+
+pub fn State.filter_choices(s: State) -> Vec<Vec<(PrFilter, str)>> {
+    let out: Vec<Vec<(PrFilter, str)>> = []
+    for group in FILTERS {
+        let some = [x.clone() for x in group if is_useful(x.0, s.status)]
+        if !some.is_empty() { out.push(some) }
+    }
+    out
+}
+
+priv fn State.passes(s: State, pr: PrSummary, f: PrFilter) -> bool {
+    match f {
+        .ready => !pr.isDraft,
+        .drafts => pr.isDraft,
+        .approved => {
+            let yes = false
+            for r in pr.reviewers { if r.vote < 0 { return false }; if r.vote > 0 { yes = true } }
+            yes
+        },
+        .problems => pr.failedChecks > 0 || pr.conflicts,
+        .comments => pr.activeThreads > 0,
+        .unread => pr.unread || s.shows_pr(pr.id)
+    }
+}
+
+/// Whether a pull request fits the filters. The teams of others are not known, so only the user counts as a reviewer for being in one that was asked.
+pub fn State.fits(s: State, pr: PrSummary) -> bool {
+    for f in s.filters() { if !s.passes(pr, f) { return false } }
+    let .Some(who) = s.prefs.prReviewer else { return true }
+    if who.id == s.me().id && pr.group is .review { return true }
+    for r in pr.reviewers { if r.id == who.id { return true } }
+    false
+}
+
+/// Everyone to choose from as a reviewer, the user first.
+pub fn State.reviewers(s: State) -> Vec<Person> {
+    let me = s.me()
+    let out: Vec<Person> = []
+    if s.prefs.prReviewer is .Some(who) { if who.id != me.id { out.push(who.clone()) } }
+    let pages: Vec<Vec<PrSummary>> = [match s.active.value { .Some(page) => page.prs.clone(), .None => [] }, match s.page().value { .Some(page) => page.prs.clone(), .None => [] }, match s.found.value { .Some(f) => f.prs.clone(), .None => [] }]
+    for prs in pages { for pr in prs {
+        if !s.in_repos(pr.repo.id) { continue }
+        for r in pr.reviewers { if r.id != me.id && out.find_index({ x => x.id == r.id }) is .None { out.push(Person { id: r.id.clone(), name: r.name.clone() }) } }
+    } }
+    out.sort_by({ a, b => fold(a.name).cmp(fold(b.name)) })
+    let all = [me]
+    for p in out { all.push(p.clone()) }
+    all
+}
+
+pub fn State.note_activity(mut s: State) {
+    let .Some(page) = s.active.value else { return }
+    let next = std.Map.new<u64, str>()
+    for pr in page.prs {
+        let was: Option<str> = if s.over_list { s.activity.lookup(pr.id) } else { .None }
+        next.insert(pr.id, (was ?? pr.activeAt ?? pr.createdAt).clone())
+    }
+    s.activity = move next
+}
+
+/// Whether the list can go by activity. A server older than the app does not say when that was.
+pub fn State.knows_activity(s: State) -> bool {
+    if !(s.status is .active) { return false }
+    let .Some(page) = s.active.value else { return true }
+    for pr in page.prs { if pr.activeAt is .Some(_) { return true } }
+    page.prs.is_empty()
+}
+pub fn State.by_activity(s: State) -> bool { s.prefs.prOrder is .activity && s.knows_activity() }
+pub fn State.active_at(s: State, pr: PrSummary) -> str { s.activity.lookup(pr.id) ?? pr.createdAt }
+/// The time a row shows, which is the one the list is ordered by.
+pub fn State.row_time(s: State, pr: PrSummary) -> str { if pr.status is .active && s.by_activity() { s.active_at(pr) } else { (pr.closedAt ?? pr.createdAt).clone() } }

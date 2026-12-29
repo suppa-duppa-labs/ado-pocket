@@ -60,6 +60,7 @@ pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
         }
         v.row("find", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             search(look, mut v, s, if runs { "runs" } else { "prs" })
+            if !runs { filter_button(look, mut v, s.narrowing()) }
             let p = look.p
             if s.something_new() is .Some(sheet) {
                 v.row("add", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.button), hover_bg: .Some(p.press), pressed_bg: .Some(p.hover), border: .Some(p.field_line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
@@ -72,7 +73,21 @@ pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
     }
     rule(look, mut v, "head-line")
     let key = if runs { match s.prefs.runsView { .deployments => "deployments", .all => "all", .environments => "environments" } } else { status_id(s.status) }
-    v.scroll("rows-$key", ui.Box { w: .Fill, h: .Fill }) { mut v => if runs { if s.prefs.runsView is .environments { env_rows(mut look, mut v, s) } else { run_rows(mut look, mut v, s, wide) } } else { pr_rows(mut look, mut v, s, wide) } }
+    v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.scroll("rows-$key", ui.Box { w: .Fill, h: .Fill }) { mut v => if runs { if s.prefs.runsView is .environments { env_rows(mut look, mut v, s) } else { run_rows(mut look, mut v, s, wide) } } else { pr_rows(mut look, mut v, s, wide) } }
+    }
+    v.on_input { move e => match e.kind { .Move => if s.over_list { .Pass } else { .Send(.OverList { on: true }) }, .Leave => .Send(.OverList { on: false }), _ => .Pass } }
+}
+
+priv fn filter_button(look: Look, mut v: ui.View<Msg>, on: u64) {
+    let p = look.p
+    let lit = on > 0
+    let style = ui.Style { bg: .Some(if lit { p.accent } else { p.button }), hover_bg: .Some(if lit { p.accent_hover } else { p.press }), pressed_bg: .Some(if lit { p.accent_hover } else { p.hover }), border: .Some(if lit { p.accent } else { p.field_line }), border_w: 1.0, radius: 6.0 }
+    v.row("filter", ui.Box { w: if lit { .Hug } else { .Fixed(28.0) }, h: .Fixed(28.0), gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets.xy(if lit { 8.0 } else { 0.0 }, 0.0), style: v.style(style) }) { mut v =>
+        symbol(mut v, "icon", "filter", 13.0, if lit { p.on_accent } else { p.text })
+        if lit { say(mut v, "n", "$on", medium(BODY), p.on_accent) }
+    }
+    opens(mut v, if lit { "Filters, $on on" } else { "Filters" }, .Filters)
 }
 
 pub fn State.usual_repo(s: State) -> str {
@@ -111,7 +126,7 @@ priv fn pr_matches(pr: PrSummary, words: [str]) -> bool {
 /// The loaded pull requests that fit what was typed, and what the server found besides them.
 pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
     let loaded: Vec<PrSummary> = match s.page().value { .Some(page) => page.prs.clone(), .None => [] }
-    if !s.is_searching() { return [pr.clone() for pr in loaded if s.in_repos(pr.repo.id)] }
+    if !s.is_searching() { return [pr.clone() for pr in loaded if s.in_repos(pr.repo.id) && s.fits(pr)] }
     if !(s.status is .active) { if s.active.value is .Some(page) { for pr in page.prs { loaded.retain({ x => x.id != pr.id }); loaded.push(pr.clone()) } } }
     let q = s.text("prs").trim()
     let words = fold(q).split_whitespace()
@@ -125,6 +140,7 @@ pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
             out.push(match loaded.find_index({ x => x.id == pr.id }) { .Some(at) => loaded[at].clone(), .None => pr.clone() })
         }
     }
+    out.retain({ pr => s.fits(pr) })
     let number = number_in(q)
     out.sort_by({ a, b =>
         let (x, y): (u64, u64) = (if a.id == number { 0 } else { 1 }, if b.id == number { 0 } else { 1 })
@@ -136,7 +152,13 @@ pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
 pub fn State.group(s: State, shown: [PrSummary], g: Group) -> Vec<PrSummary> {
     let me = s.me().id
     let out = [pr.clone() for pr in shown if pr.group == g && pr.status == s.status]
-    if g is .review && s.status is .active {
+    if s.by_activity() {
+        let named = if s.is_searching() { number_in(s.text("prs").trim()) } else { 0 }
+        out.sort_by({ a, b =>
+            let (x, y): (u64, u64) = (if a.id == named { 0 } else { 1 }, if b.id == named { 0 } else { 1 })
+            x.cmp(y).then(s.active_at(b).cmp(s.active_at(a))).then(b.id.cmp(a.id))
+        })
+    } else if g is .review && s.status is .active {
         out.sort_by({ a, b =>
             let (x, y): (u64, u64) = (if my_vote(a.reviewers, me) != 0 { 1 } else { 0 }, if my_vote(b.reviewers, me) != 0 { 1 } else { 0 })
             x.cmp(y).then(b.id.cmp(a.id))
@@ -168,8 +190,16 @@ priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
         for pr in rest { pr_row(mut look, mut v, s, pr, pr.id == shown, wide) }
     }
     if searching { search_end(look, mut v, s, all.is_empty()); return }
-    if all.is_empty() && page.value is .Some(_) { empty(look, mut v, "none", if s.prefs.repos.is_empty() { "No pull requests" } else { "No pull requests match" }) }
+    if all.is_empty() && page.value is .Some(_) { no_prs(look, mut v, s, if s.prefs.repos.is_empty() && s.narrowing() == 0 { "No pull requests" } else { "No pull requests match" }) }
     if page.value is .Some(prs) { if prs.more { load_more(look, mut v, s.net.asking("/api/prs?status=${status_id(s.status)}&skip=${prs.prs.len()}")) } }
+}
+
+priv fn no_prs(look: Look, mut v: ui.View<Msg>, s: State, text: str) {
+    if s.narrowing() == 0 { empty(look, mut v, "none", text); return }
+    v.col("none", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 40.0) }) { mut v =>
+        say(mut v, "text", text, regular(BODY), look.p.muted)
+        button(look, mut v, "clear", "Clear filters", .Plain, .Change { prefs: cleared(s.prefs) })
+    }
 }
 
 priv fn search_end(look: Look, mut v: ui.View<Msg>, s: State, none: bool) {
@@ -182,7 +212,7 @@ priv fn search_end(look: Look, mut v: ui.View<Msg>, s: State, none: bool) {
             say(mut v, "text", "Searching", regular(BODY), look.p.muted)
         }
     }
-    else if answered && none { empty(look, mut v, "none", "No pull requests match") }
+    else if answered && none { no_prs(look, mut v, s, "No pull requests match") }
     if !answered { return }
     let .Some(f) = s.found.value else { return }
     if f.more && !f.prs.is_empty() { load_more(look, mut v, s.net.asking("/api/prs/search?${s.search()}&before=${f.prs[f.prs.len() - 1].id}")) }
@@ -241,7 +271,7 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
     let vote = my_vote(pr.reviewers, s.me().id)
     let votes: u64 = if pr.group is .review && vote != 0 { 1 } else { 0 }
     if pr.group is .mine { for r in pr.reviewers { if r.vote != 0 { votes += 1 } } }
-    let age = s.clock.age(pr.closedAt ?? pr.createdAt)
+    let age = s.clock.age(s.row_time(pr))
     let room = repo_room(mut look, pr, age, votes, wide - LEAD)
     let fits = look.widths.of(pr.repo.short, regular(SMALL)) <= room
     let repo = if !fits && room < 24.0 { "" } else { look.widths.cut(pr.repo.short, regular(SMALL), room) }

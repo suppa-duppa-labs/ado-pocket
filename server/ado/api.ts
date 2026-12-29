@@ -17,6 +17,7 @@ import {
   branchName,
   checks,
   isHuman,
+  lastActivity,
   lastReviewedUpdate,
   type Me,
   needsResolving,
@@ -156,13 +157,15 @@ const rawEvaluations = async (id: number) =>
 
 const rawStatuses = async (pr: PrRef) => (await ado<List<RawStatus>>(`${prPath(pr)}/statuses`)).value;
 
-export async function reviewState(pr: PrRef, me: Me) {
+export async function reviewState(raw: RawPr, me: Me) {
+  const pr: PrRef = { id: raw.pullRequestId, repoId: raw.repository.id };
   const [threads, evaluations, statuses] = await Promise.all([
     rawThreads(pr),
     rawEvaluations(pr.id),
     rawStatuses(pr),
   ]);
   return {
+    activeAt: lastActivity(raw, threads),
     threads: threads.filter(isHuman).map((t) => thread(t, me)),
     checks: checks(evaluations, statuses),
   };

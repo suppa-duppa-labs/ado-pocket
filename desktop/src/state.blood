@@ -11,6 +11,11 @@ pub enum RunsView { deployments, all, environments }
 
 /// Where the app gets everything from: a server, or with any other its own engine. `microsoft` and `token` say how the project of a version without spaces was opened.
 @derive(Copy, Eq, Show, std.Json)
+pub enum PrFilter { ready, drafts, approved, problems, comments, unread }
+@derive(Copy, Eq, Show, std.Json)
+pub enum PrOrder { newest, activity }
+
+@derive(Copy, Eq, Show, std.Json)
 pub enum Account { none, microsoft, token, server }
 
 /// What a team's board is narrowed to: the id of a sprint, or `current`.
@@ -22,6 +27,9 @@ pub struct TeamSprint { pub team: str, pub sprint: str }
 pub struct Room {
     pub id: str = ""
     pub repos: Vec<str> = []
+    pub prFilters: Vec<PrFilter> = []
+    pub prReviewer: Option<Person> = .None
+    pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
     pub boardTeam: str = ""
@@ -48,6 +56,9 @@ pub struct Prefs {
     pub theme: str = "github"
     pub size: u32 = 100
     pub repos: Vec<str> = []
+    pub prFilters: Vec<PrFilter> = []
+    pub prReviewer: Option<Person> = .None
+    pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
     pub boardTeam: str = ""
@@ -275,7 +286,7 @@ pub struct Menu {
     pub row: str = ""
 }
 @derive(Copy, Eq)
-pub enum MenuOf { Once, Repos }
+pub enum MenuOf { Once, Repos, Filters }
 
 pub enum Sheet {
     Settings
@@ -365,6 +376,9 @@ pub struct State {
     pub status: PrStatus = .active
     pub repos: Vec<Repo> = []
     pub active: Loaded<PrPage> = unloaded<PrPage>()
+    /// When each open pull request was last active, as the list goes by it: that stays while the pointer is over the list.
+    pub activity: Map<u64, str> = std.Map.new<u64, str>()
+    pub over_list: bool = false
     pub completed: Loaded<PrPage> = unloaded<PrPage>()
     pub abandoned: Loaded<PrPage> = unloaded<PrPage>()
     pub found: Loaded<FoundPrs> = unloaded<FoundPrs>()
@@ -557,6 +571,7 @@ pub enum Msg {
     Resize { by: i64, button: Option<str> }
     Repo { id: str }
     AllRepos
+    OverList { on: bool }
     Fold { group: str }
     Unfold { deployment: str }
     Call { call: Call }
@@ -623,6 +638,8 @@ pub enum How { Now, Review, Resolve }
 pub enum MenuKind {
     Spaces
     Repos
+    Filters
+    Reviewers
     Pr
     /// `draft` is the pull request that can be published.
     PrRow { title: str, url: str, draft: Option<u64> = .None }

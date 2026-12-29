@@ -531,6 +531,9 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
+.empty .button {
+  margin-top: 12px;
+}
 .empty,
 .searching {
   padding: 40px calc(20px + var(--right)) 40px calc(20px + var(--left));
@@ -920,6 +923,25 @@ svg {
 ::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+.pr-filter {
+  display: flex;
+  flex: none;
+}
+.pr-filter[data-on] .button {
+  width: auto;
+  padding: 0 8px;
+  gap: 5px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-variant-numeric: tabular-nums;
+}
+.reviewer-menu .search {
+  margin: 5px 5px 0;
+}
+.popover .reviewer-menu {
+  width: 260px;
 }
 
 .group h2 {
@@ -3587,6 +3609,8 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 .nav-tools {
+  display: flex;
+  gap: 8px;
   flex: none;
   padding: 3px calc(var(--edge) + var(--right)) 8px calc(var(--edge) + var(--left));
   background: var(--alt);
@@ -3884,6 +3908,18 @@ select:focus-visible {
     border-radius: 10px;
     border-color: transparent;
     background: var(--press);
+  }
+  .pr-filter .button {
+    min-width: 44px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: var(--press);
+  }
+  .pr-filter[data-on] .button {
+    padding: 0 12px;
+  }
+  .reviewer-menu .search {
+    margin: 0 0 12px;
   }
   .list-pane .group h2 {
     top: calc(42px - 1px);

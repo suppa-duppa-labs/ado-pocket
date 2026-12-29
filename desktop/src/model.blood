@@ -103,6 +103,8 @@ pub struct PrSummary {
     pub lines: Option<Lines> = .None
     /// False from a server older than the app.
     pub canPublish: bool = false
+    /// When someone last pushed, commented or voted; nothing for a closed one or from a server older than the app.
+    pub activeAt: Option<str> = .None
 }
 @derive(std.Json)
 pub struct Lines { pub additions: u64, pub deletions: u64 }

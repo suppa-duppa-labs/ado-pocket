@@ -1,5 +1,7 @@
 import { useContext, useSyncExternalStore } from 'react';
 import { type ThemeId, TOKENS, themeOf } from '../../shared/themes';
+import type { Person } from '../../shared/types';
+import type { PrFilter } from './narrow';
 import { applySize, keepingPlaces } from './size';
 import { SpaceContext } from './space';
 import type { SpaceStorage } from './storage';
@@ -21,6 +23,9 @@ export type Prefs = {
 };
 export type SpacePrefs = {
   repos: string[];
+  prFilters: PrFilter[];
+  prReviewer: Person | null;
+  prOrder: 'newest' | 'activity';
   runsView: 'deployments' | 'all' | 'environments';
   collapsed: string[];
   boardTeam: string;
@@ -48,6 +53,9 @@ const defaults: Prefs = {
 };
 const spaceDefaults: SpacePrefs = {
   repos: [],
+  prFilters: [],
+  prReviewer: null,
+  prOrder: 'newest',
   runsView: 'deployments',
   collapsed: [],
   boardTeam: '',

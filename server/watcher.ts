@@ -13,6 +13,7 @@ const OTHERS_EVERY = 5;
 const CONCURRENCY = 5;
 
 type Counts = { activeThreads: number; failedChecks: number };
+type State = Counts & { activeAt: string };
 
 const countOpen = ({ threads, checks }: { threads: Thread[]; checks: Check[] }): Counts => ({
   activeThreads: threads.filter(needsResolving).length,
@@ -28,7 +29,7 @@ type Deps = {
 };
 
 export function createWatcher({ store, notify, events: { emit }, totals, search }: Deps) {
-  const counts = new Map<number, Counts>();
+  const states = new Map<number, State>();
   let active: RawPr[] = [];
   let drafts = new Set<number>();
   const edited = new Map<number, RawPr>();
@@ -44,17 +45,17 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
 
   async function inspect(pr: RawPr, me: Me, snapshots: Record<string, Tracked>, first: boolean) {
     const repos = await repositories();
-    const ref: PrRef = { id: pr.pullRequestId, repoId: pr.repository.id };
-    const { threads, checks } = await reviewState(ref, me);
+    const id = pr.pullRequestId;
+    const { threads, checks, activeAt } = await reviewState(pr, me);
     const next = countOpen({ threads, checks });
-    counts.set(ref.id, next);
+    states.set(id, { ...next, activeAt });
     const view = summary(pr, me, repos, { ...next, unread: false });
-    const before = snapshots[ref.id];
+    const before = snapshots[id];
     const after = track(view, threads, checks);
     const changed = JSON.stringify(before) !== JSON.stringify(after);
-    snapshots[ref.id] = after;
+    snapshots[id] = after;
     const alerts = first ? [] : alertsFor(view, threads, before, after, me);
-    if (alerts.length > 0) store.markActive(ref.id);
+    if (alerts.length > 0) store.markActive(id);
     return { changed, alerts };
   }
 
@@ -109,14 +110,19 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
       if (refreshedAt === 0) await refresh();
       const [me, repos] = await Promise.all([whoAmI(), repositories()]);
       const unread = store.unread();
-      return active.map((pr) => ({
-        ...summary(pr, me, repos, {
-          ...(counts.get(pr.pullRequestId) ?? { activeThreads: 0, failedChecks: 0 }),
-          unread: unread.has(pr.pullRequestId),
-        }),
-        lines: totals.of(pr),
-        canPublish: pr.isDraft && drafts.has(pr.pullRequestId),
-      }));
+      return active.map((pr) => {
+        const { activeAt, ...open } = states.get(pr.pullRequestId) ?? {
+          activeThreads: 0,
+          failedChecks: 0,
+          activeAt: pr.creationDate,
+        };
+        return {
+          ...summary(pr, me, repos, { ...open, unread: unread.has(pr.pullRequestId) }),
+          lines: totals.of(pr),
+          canPublish: pr.isDraft && drafts.has(pr.pullRequestId),
+          activeAt,
+        };
+      });
     },
     /** Shows an edit at once, also when a list asked for before it comes later. */
     put(pr: RawPr) {
@@ -131,7 +137,10 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
       await running?.catch(() => {});
       const [me, pr] = await Promise.all([whoAmI(), rawPr(ref)]);
       search.save([pr]);
-      if (pr.status === 'active') counts.set(ref.id, countOpen(await reviewState(ref, me)));
+      if (pr.status === 'active') {
+        const state = await reviewState(pr, me);
+        states.set(ref.id, { ...countOpen(state), activeAt: state.activeAt });
+      }
       if ((await publishable([pr])).has(ref.id)) drafts.add(ref.id);
       place(pr);
       emit({ type: 'list' });

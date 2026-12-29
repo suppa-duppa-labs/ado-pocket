@@ -32,6 +32,8 @@ export type MenuItem =
 
 type Props = {
   title: string;
+  /** What the button is called when the title does not say enough. */
+  label?: string;
   items: MenuItem[];
   className?: string;
   children: ReactNode;
@@ -39,7 +41,7 @@ type Props = {
   disabled?: boolean;
 };
 
-export function Menu({ title, items, className, children, align = 'start', disabled }: Props) {
+export function Menu({ title, label = title, items, className, children, align = 'start', disabled }: Props) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const phone = usePhone();
@@ -51,7 +53,7 @@ export function Menu({ title, items, className, children, align = 'start', disab
         ref={button}
         type="button"
         className={className}
-        aria-label={title}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}

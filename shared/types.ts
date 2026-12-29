@@ -32,8 +32,11 @@ export type PrSummary = {
   url: string;
 };
 export type LineTotal = { additions: number; deletions: number };
-/** `canPublish` is true for an open draft that this person may edit. */
-export type ListedPr = PrSummary & { lines: LineTotal | null; canPublish: boolean };
+/**
+ * `canPublish` is true for an open draft that this person may edit. `activeAt` is when someone last pushed,
+ * commented or voted, and is null where the comments were not read.
+ */
+export type ListedPr = PrSummary & { lines: LineTotal | null; canPublish: boolean; activeAt: string | null };
 /** `complete` is false while pull requests that match may still be missing. */
 export type FoundPrs = { prs: ListedPr[]; more: boolean; complete: boolean; project: string };
 

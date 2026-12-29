@@ -154,7 +154,7 @@ priv fn prs_came(mut s: State, which: PrStatus, skip: u64, status: i32, body: [u
         for pr in page.prs { if next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()) } }
     } }
     slot = Loaded<PrPage> { value: .Some(move next), rev: slot.rev + 1 }
-    match which { .active => s.active = move slot, .completed => s.completed = move slot, .abandoned => s.abandoned = move slot }
+    match which { .active => { s.active = move slot; s.note_activity() }, .completed => s.completed = move slot, .abandoned => s.abandoned = move slot }
 }
 
 priv fn found_came(mut s: State, query: str, more: bool, status: i32, body: [u8]) {

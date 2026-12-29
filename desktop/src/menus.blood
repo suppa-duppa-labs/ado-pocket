@@ -34,6 +34,26 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             items.push(.Line)
             for r in s.repos { items.push(mark(r.short, s.prefs.repos.contains(r.id), .Repo { id: r.id.clone() })) }
         }
+        .Filters => {
+            stays = .Filters
+            items.push(mark("All pull requests", s.narrowing() == 0, .Change { prefs: cleared(s.prefs) }))
+            for group in s.filter_choices() {
+                items.push(.Line)
+                for x in group { items.push(mark(x.1, s.prefs.prFilters.contains(x.0), .Change { prefs: Prefs { prFilters: toggled(s.prefs.prFilters, x.0), ..s.prefs.clone() } })) }
+            }
+            items.push(.Line)
+            items.push(mark(match s.prefs.prReviewer { .Some(who) => "Reviewer: ${who.name}", .None => "Reviewer…" }, s.prefs.prReviewer is .Some(_), .OpenMenu { at, menu: .Reviewers }))
+            if s.knows_activity() {
+                items.push(.Line)
+                for x in ORDERS { items.push(mark(x.1, s.prefs.prOrder == x.0, .Change { prefs: Prefs { prOrder: x.0, ..s.prefs.clone() } })) }
+            }
+        }
+        .Reviewers => {
+            let now = match s.prefs.prReviewer { .Some(who) => who.id.clone(), .None => "" }
+            items.push(mark("Anyone", now.is_empty(), .Change { prefs: Prefs { prReviewer: .None, ..s.prefs.clone() } }))
+            items.push(.Line)
+            for who in s.reviewers() { items.push(mark(who.name, who.id == now, .Change { prefs: Prefs { prReviewer: .Some(who.clone()), ..s.prefs.clone() } })) }
+        }
         .Pr => pr_menu(s, mut items)
         .PrRow { title, url, draft } => {
             if draft is .Some(id) {

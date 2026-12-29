@@ -123,29 +123,38 @@ type FrameProps = {
   name: string;
   hidden: boolean;
   views: ReactNode;
+  /** Stands next to the text field. */
+  filter?: ReactNode;
   text: string;
   onText: (text: string) => void;
   addLabel: string;
   onAdd: (() => void) | null;
   onSettings: () => void;
+  onRefreshed?: () => void;
   children: ReactNode;
 };
 
 export function ListFrame(props: FrameProps) {
-  const { name, hidden, views, text, onText, addLabel, onAdd, onSettings, children } = props;
+  const { name, hidden, views, filter, text, onText, addLabel, onAdd, onSettings, onRefreshed, children } =
+    props;
   const space = useSpace();
   const phone = usePhone();
-  const filter = useRepoFilter();
+  const repos = useRepoFilter();
   const list = useRef<HTMLDivElement>(null);
   useKeptPlace(`list/${name}`, list);
-  const search = <Search name={name} text={text} onText={onText} />;
+  const search = (
+    <>
+      <Search name={name} text={text} onText={onText} />
+      {filter}
+    </>
+  );
   return (
     <section className="pane list-pane" aria-label={name} hidden={hidden}>
       {phone ? (
         <header className="nav-bar">
-          <Menu title="Repositories" items={filter.items} className="nav-title">
+          <Menu title="Repositories" items={repos.items} className="nav-title">
             <RepoIcon />
-            <span>{filter.label}</span>
+            <span>{repos.label}</span>
             <ChevronDownIcon />
           </Menu>
           {onAdd && (
@@ -170,7 +179,7 @@ export function ListFrame(props: FrameProps) {
           </div>
         </div>
       )}
-      <PullRefresh onRefresh={() => refreshLists(space)}>
+      <PullRefresh onRefresh={() => refreshLists(space).then(onRefreshed)}>
         {phone && (
           <>
             <div className="nav-tools">{search}</div>

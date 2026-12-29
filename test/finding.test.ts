@@ -24,6 +24,7 @@ const pr = (id: number, title: string, more: Partial<ListedPr> = {}): ListedPr =
   url: '',
   lines: null,
   canPublish: false,
+  activeAt: null,
   ...more,
 });
 const loaded = [pr(9, 'Página de búsqueda', { activeThreads: 2 }), pr(8, 'Orders')];

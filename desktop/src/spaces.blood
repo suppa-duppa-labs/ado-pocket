@@ -48,12 +48,15 @@ pub fn Prefs.turn_to(mut p: Prefs, id: str) {
 priv fn Prefs.put_away(mut p: Prefs) {
     let id = p.space.clone()
     p.rooms.retain({ r => r.id != id })
-    p.rooms.push(Room { id, repos: p.repos.clone(), collapsed: p.collapsed.clone(), runsView: p.runsView, boardTeam: p.boardTeam.clone(), boardLevel: p.boardLevel.clone(), boardSprints: p.boardSprints.clone(), boardMine: p.boardMine })
+    p.rooms.push(Room { id, repos: p.repos.clone(), prFilters: p.prFilters.clone(), prReviewer: p.prReviewer.clone(), prOrder: p.prOrder, collapsed: p.collapsed.clone(), runsView: p.runsView, boardTeam: p.boardTeam.clone(), boardLevel: p.boardLevel.clone(), boardSprints: p.boardSprints.clone(), boardMine: p.boardMine })
     p.rooms.sort_by({ a, b => a.id.cmp(b.id) })
 }
 
 priv fn Prefs.wear(mut p: Prefs, r: Room) {
     p.repos = r.repos.clone()
+    p.prFilters = r.prFilters.clone()
+    p.prReviewer = r.prReviewer.clone()
+    p.prOrder = r.prOrder
     p.collapsed = r.collapsed.clone()
     p.runsView = r.runsView
     p.boardTeam = r.boardTeam.clone()
@@ -119,6 +122,7 @@ priv fn lend(mut from: State, mut to: State) {
     std.mem.swap(mut from.system_dark, mut to.system_dark)
     std.mem.swap(mut from.live, mut to.live)
     std.mem.swap(mut from.focused, mut to.focused)
+    std.mem.swap(mut from.over_list, mut to.over_list)
     std.mem.swap(mut from.link, mut to.link)
     std.mem.swap(mut from.link_tries, mut to.link_tries)
     std.mem.swap(mut from.browsed, mut to.browsed)

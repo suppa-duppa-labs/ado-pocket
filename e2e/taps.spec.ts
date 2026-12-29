@@ -220,3 +220,31 @@ test.describe('where the system opens taps but left the app where it was', () =>
     await expect(page.locator('.toast')).toHaveCount(0);
   });
 });
+
+test('hides the drafts in two taps and shows what someone reviews, with more to load below', async ({
+  app,
+}) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const here = page.locator('.screen[data-place="here"]');
+  const rows = here.locator('[aria-label="Pull requests"] .pr-row');
+  const filters = here.getByRole('button', { name: /^Filters/ });
+  await filters.tap();
+  await page.getByRole('menuitemcheckbox', { name: 'Hide drafts' }).tap();
+  await expect(here.getByRole('button', { name: /^Mine/ })).toHaveText('Mine12');
+  await page.getByRole('menuitemradio', { name: 'Reviewer…' }).tap();
+  await page.getByLabel('Filter reviewers').fill('bruno');
+  await page.getByRole('menuitemradio', { name: 'Bruno Keller' }).tap();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(filters).toHaveText('2');
+
+  await here.getByRole('tab', { name: 'Completed' }).tap();
+  await expect(filters).toHaveText('1');
+  await expect(here.getByText('No pull requests match')).toBeVisible();
+  await here.getByRole('button', { name: 'Load more' }).tap();
+  await expect(rows).toHaveText([/Order screen, part 1#20/]);
+  await filters.tap();
+  await page.getByRole('menuitemradio', { name: 'All pull requests' }).tap();
+  await expect(rows).toHaveCount(55);
+  await expect(filters).toHaveText('');
+});

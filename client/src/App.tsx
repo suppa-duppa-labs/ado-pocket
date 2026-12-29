@@ -339,9 +339,13 @@ function useSearchOver(id: number) {
 
 const compareOf = ({ commit, since }: Route): Compare => ({ commit, since });
 
-type ListsProps = Omit<ShellProps, 'route' | 'onDialog'> & { section: Section; route: Route | null };
+type ListsProps = Omit<ShellProps, 'route' | 'onDialog'> & {
+  section: Section;
+  route: Route | null;
+  covered: boolean;
+};
 
-function Lists({ section, route, me, waiting, onSettings, onNew, onRun }: ListsProps) {
+function Lists({ section, route, covered, me, waiting, onSettings, onNew, onRun }: ListsProps) {
   const phone = usePhone();
   return (
     <>
@@ -349,6 +353,7 @@ function Lists({ section, route, me, waiting, onSettings, onNew, onRun }: ListsP
       <PrList
         me={me}
         hidden={section !== 'prs'}
+        covered={covered}
         selected={route?.pr ?? null}
         onNew={() => onNew()}
         onSettings={onSettings}
@@ -399,7 +404,9 @@ function Phone({ trail, animate, ...shell }: ShellProps & { trail: string[]; ani
           data-place={level === depth ? 'here' : level < depth ? 'under' : 'ahead'}
           inert={level !== depth}
         >
-          {level === 0 && <Lists {...shell} section={screens[0]?.section ?? 'prs'} route={null} />}
+          {level === 0 && (
+            <Lists {...shell} section={screens[0]?.section ?? 'prs'} route={null} covered={depth > 0} />
+          )}
           {level > 0 && screen && (
             <Screen {...shell} route={screen} here={level === depth} left={level > depth} />
           )}
@@ -938,7 +945,7 @@ function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
             className={`column lists ${opened !== null && !roomy ? 'over' : ''}`}
             style={{ width: opened === null && !roomy ? '100%' : list.width }}
           >
-            <Lists {...shell} section={route.section} />
+            <Lists {...shell} section={route.section} covered={false} />
             {list.handle}
           </div>
         )}

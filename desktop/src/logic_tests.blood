@@ -653,6 +653,102 @@ priv fn finding(text: str) -> State {
 
 priv fn shown_ids(s: State) -> Vec<u64> { [pr.id for pr in s.shown_prs()] }
 
+priv const MIXED: Vec<(u64, str, str)> = [(4, "\"isDraft\":false", "\"isDraft\":true"), (3, "\"conflicts\":false", "\"conflicts\":true"), (2, "\"reviewers\":[]", "\"reviewers\":[{\"id\":\"ana\",\"name\":\"Ana Torres\",\"vote\":10,\"required\":false,\"team\":false}]"), (1, "\"unread\":false", "\"unread\":true")]
+
+/// A draft, one with conflicts, one Ana approved and an unread one; the oldest was active last.
+priv fn mixed(active: str = "11") -> str {
+    let out = ""
+    for x in MIXED {
+        if !out.is_empty() { out.push(",") }
+        out.push(a_pr(x.0, "Order ${x.0}", "active", ",\"activeAt\":\"2026-12-${if x.0 == 1 { active.clone() } else { "0${x.0}" }}T10:00:00Z\"").replace(x.1, x.2))
+    }
+    "{\"prs\":[$out]}"
+}
+
+priv fn with_mixed() -> State {
+    let s = signed_in()
+    comes(mut s, .Prs { status: .active, skip: 0 }, 200, mixed())
+    s
+}
+
+priv fn pick(mut s: State, label: str) {
+    let .Some(menu) = s.menu else { assert false; return }
+    for i in 0..menu.items.len() { if menu.items[i] is .Do { label: named, .. } { if named == label { handle(mut s, .Choose { at: i }); return } } }
+    assert false
+}
+
+priv fn offered(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.menu is .Some(menu) { for it in menu.items { if it is .Do { label, .. } { out.push(label.clone()) } } }
+    out
+}
+
+priv const AT: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 28.0, h: 28.0 }
+
+test "filters narrow the list together, their menu stays open, and one choice clears them" {
+    let s = with_mixed()
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    pick(mut s, "Hide drafts")
+    assert shown_ids(s) == [3, 2, 1] && s.narrowing() == 1 && s.menu is .Some(_)
+    pick(mut s, "Failed checks or conflicts")
+    assert shown_ids(s) == [3] && s.narrowing() == 2
+    pick(mut s, "Only drafts")
+    assert shown_ids(s).is_empty() && s.prefs.prFilters == [PrFilter.problems, PrFilter.drafts]
+    pick(mut s, "Latest activity first")
+    pick(mut s, "All pull requests")
+    assert shown_ids(s).len() == 4 && s.narrowing() == 0 && s.prefs.prOrder is .activity
+}
+
+test "a reviewer is chosen from those on the list, and filters apply to a search too" {
+    let s = with_mixed()
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    pick(mut s, "Reviewer…")
+    assert offered(s) == ["Anyone", "Sam Reid", "Ana Torres"]
+    pick(mut s, "Ana Torres")
+    assert s.menu is .None && shown_ids(s) == [2] && s.narrowing() == 1
+    handle(mut s, .Type { name: "prs", text: "order" })
+    assert shown_ids(s) == [2]
+    handle(mut s, .Status { to: .completed })
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert offered(s) == ["All pull requests", "Reviewer: Ana Torres"]
+}
+
+test "an unread pull request stays in the list while it is read, and stays open when its row goes" {
+    let s = with_mixed()
+    s.prefs.prFilters = [.unread]
+    handle(mut s, .OpenPr { id: 1 })
+    assert shown_ids(s) == [1]
+    handle(mut s, .OpenPr { id: 3 })
+    s.prefs.prFilters = [.drafts]
+    assert shown_ids(s) == [4] && s.shows_pr(3)
+}
+
+priv fn ordered(s: State) -> Vec<u64> { [pr.id for pr in s.group(s.shown_prs(), .other)] }
+
+test "the order by activity waits while the pointer is over the list, and shows the time it goes by" {
+    let s = with_mixed()
+    s.prefs.prOrder = .activity
+    assert ordered(s) == [1, 4, 3, 2]
+    handle(mut s, .OverList { on: true })
+    comes(mut s, .Prs { status: .active, skip: 0 }, 200, mixed("01"))
+    assert ordered(s) == [1, 4, 3, 2] && s.row_time(s.shown_prs()[3]) == "2026-12-11T10:00:00Z"
+    handle(mut s, .OverList { on: false })
+    assert ordered(s) == [4, 3, 2, 1] && s.row_time(s.shown_prs()[3]) == "2026-12-01T10:00:00Z"
+    s.prefs.prOrder = .newest
+    assert ordered(s) == [4, 3, 2, 1] && s.row_time(s.shown_prs()[0]) == "2026-12-01T10:00:00Z"
+    handle(mut s, .OverList { on: true })
+    handle(mut s, .Change { prefs: Prefs { listOpen: false, ..s.prefs.clone() } })
+    assert !s.over_list
+}
+
+test "a server that does not say when pull requests were active is not asked to order by it" {
+    let s = finding("")
+    s.prefs.prOrder = .activity
+    assert !s.by_activity()
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert !offered(s).contains("Latest activity first")
+}
+
 test "loaded pull requests that match show at once, and those the server finds join them" {
     let s = finding("busqueda pagina")
     assert asked(s, "/api/prs/search?q=busqueda%20pagina&repos=")

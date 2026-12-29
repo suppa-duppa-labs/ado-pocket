@@ -1,15 +1,18 @@
 import { AlertIcon, ChevronDownIcon, CommentIcon, SyncIcon, XCircleFillIcon } from '@primer/octicons-react';
 import { useMemo, useState } from 'react';
-import { inRepos } from '../../shared/search';
+import { inRepos, numberIn } from '../../shared/search';
 import type { Group, ListedPr, Person, PrStatus, PrSummary } from '../../shared/types';
 import { type PrPage, useFoundPrs, usePrs, usePublish } from './api';
 import { findIn } from './finding';
 import { ago, plural } from './format';
 import { ListFrame, ListRow } from './ListFrame';
+import { narrowed, reviewersOf, usefulFor } from './narrow';
+import { cleared, PrFilterMenu } from './PrFilter';
 import { prRowMenu } from './pr/PrMenu';
 import { useSpacePrefs } from './prefs';
 import { paths } from './router';
 import { useSpace } from './space';
+import { useActivity, useFocusKept, useInUse } from './steady';
 import { useKept } from './turning';
 import { Avatar, Bones, Failure, LineCounts, PrIcon, Segmented, VoteIcon } from './ui/bits';
 import { useMinuteTick, usePhone, useSettled } from './ui/hooks';
@@ -34,17 +37,18 @@ export const myVote = (pr: Pick<PrSummary, 'reviewers'>, me: Person) =>
 type Props = {
   me: Person;
   hidden: boolean;
+  covered: boolean;
   selected: number | null;
   onNew: () => void;
   onSettings: () => void;
 };
 
-export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
+export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Props) {
   useMinuteTick();
   const [status, setStatus] = useKept<PrStatus>('prs/status', 'active');
   const [text, setText] = useKept('prs/text', '');
   const { call, queryClient, prefs } = useSpace();
-  const { repos, collapsed } = useSpacePrefs();
+  const { repos, collapsed, prFilters, prReviewer, prOrder } = useSpacePrefs();
   const query = usePrs(status);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -58,7 +62,7 @@ export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
   const finished = answered && pages.every((p) => p.complete);
   const failed = asked === typed && found.isError && !finished;
 
-  const shown = useMemo(() => {
+  const all = useMemo(() => {
     if (!searching) return (query.data?.prs ?? []).filter((pr) => inRepos(repos, pr.repo.id));
     const project = (pages?.[0] ?? query.data)?.project;
     return findIn({
@@ -69,6 +73,21 @@ export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
       answered,
     });
   }, [query.data, open.data, pages, answered, repos, searching, typed]);
+  const shown = useMemo(
+    () =>
+      narrowed(all, { filters: usefulFor(status, prFilters), reviewer: prReviewer }, { me, open: selected }),
+    [all, status, prFilters, prReviewer, me, selected],
+  );
+  const isNarrowed = prReviewer !== null || usefulFor(status, prFilters).length > 0;
+  const reviewers = useMemo(() => {
+    const known = [...(open.data?.prs ?? []), ...(query.data?.prs ?? [])];
+    return reviewersOf([...known.filter((pr) => inRepos(repos, pr.repo.id)), ...all], me, prReviewer);
+  }, [open.data, query.data, all, repos, me, prReviewer]);
+
+  const byActivity = status === 'active' && prOrder === 'activity';
+  const { inUse, leave, handlers } = useInUse(covered || hidden);
+  const activity = useActivity(open.data?.prs, inUse);
+  const focusKept = useFocusKept();
 
   const sections = useMemo(
     () =>
@@ -76,13 +95,18 @@ export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
         ...g,
         prs: shown
           .filter((pr) => pr.status === status && pr.group === g.id)
-          .sort((a, b) =>
-            g.id === 'review' && status === 'active'
+          .sort((a, b) => {
+            if (byActivity) {
+              const named = numberIn(typed);
+              const at = (pr: ListedPr) => Date.parse(activity.get(pr.id) ?? pr.createdAt);
+              return Number(b.id === named) - Number(a.id === named) || at(b) - at(a) || b.id - a.id;
+            }
+            return g.id === 'review' && status === 'active'
               ? Number(myVote(a, me) !== 0) - Number(myVote(b, me) !== 0) || b.id - a.id
-              : 0,
-          ),
+              : 0;
+          }),
       })),
-    [shown, me, status],
+    [shown, me, status, byActivity, activity, typed],
   );
   const elsewhere = statuses
     .filter((s) => s.value !== status)
@@ -105,56 +129,80 @@ export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
     setLoadingMore(false);
   };
 
-  const row = (pr: ListedPr) => <PrRow key={pr.id} pr={pr} me={me} selected={pr.id === selected} />;
+  const row = (pr: ListedPr) => (
+    <PrRow
+      key={pr.id}
+      pr={pr}
+      at={(byActivity && activity.get(pr.id)) || (pr.closedAt ?? pr.createdAt)}
+      me={me}
+      selected={pr.id === selected}
+    />
+  );
 
   return (
     <ListFrame
       name="Pull requests"
       hidden={hidden}
       views={<Segmented label="Status" value={status} options={statuses} onChange={setStatus} />}
+      filter={<PrFilterMenu status={status} reviewers={reviewers} />}
       text={text}
       onText={setText}
       addLabel="New pull request"
       onAdd={onNew}
       onSettings={onSettings}
+      onRefreshed={leave}
     >
       {query.isPending && <Bones rows={12} />}
       {query.isError && !query.data && <Failure error={query.error} onRetry={query.refetch} />}
       {shown.length === 0 && (searching ? finished : query.data) && (
-        <p className="empty">
-          {searching || repos.length > 0 ? 'No pull requests match' : 'No pull requests'}
-        </p>
+        <div className="empty">
+          <p>{searching || repos.length > 0 || isNarrowed ? 'No pull requests match' : 'No pull requests'}</p>
+          {isNarrowed && (
+            <button type="button" className="button" onClick={() => prefs.set(cleared)}>
+              Clear filters
+            </button>
+          )}
+        </div>
       )}
-      {sections.map(({ id, title, prs }) => {
-        if (prs.length === 0) return null;
-        const closed = collapsed.includes(id) && !searching;
-        return (
-          <section key={id} className="group">
-            <h2>
-              <button type="button" aria-expanded={!closed} onClick={() => toggle(id)}>
-                <ChevronDownIcon className="twist" />
-                {title}
-                <span className="count">{prs.length}</span>
-              </button>
-            </h2>
-            {!closed && <ul>{prs.map(row)}</ul>}
-          </section>
-        );
-      })}
-      {elsewhere.map(
-        ({ value, label, prs }) =>
-          prs.length > 0 && (
-            <section key={value} className="group">
+      <div
+        ref={focusKept.list}
+        {...handlers}
+        onFocus={(e) => {
+          focusKept.onFocus(e);
+          handlers.onFocus(e);
+        }}
+      >
+        {sections.map(({ id, title, prs }) => {
+          if (prs.length === 0) return null;
+          const closed = collapsed.includes(id) && !searching;
+          return (
+            <section key={id} className="group">
               <h2>
-                <span>
-                  {label}
+                <button type="button" aria-expanded={!closed} onClick={() => toggle(id)}>
+                  <ChevronDownIcon className="twist" />
+                  {title}
                   <span className="count">{prs.length}</span>
-                </span>
+                </button>
               </h2>
-              <ul>{prs.map(row)}</ul>
+              {!closed && <ul>{prs.map(row)}</ul>}
             </section>
-          ),
-      )}
+          );
+        })}
+        {elsewhere.map(
+          ({ value, label, prs }) =>
+            prs.length > 0 && (
+              <section key={value} className="group">
+                <h2>
+                  <span>
+                    {label}
+                    <span className="count">{prs.length}</span>
+                  </span>
+                </h2>
+                <ul>{prs.map(row)}</ul>
+              </section>
+            ),
+        )}
+      </div>
       {searching && failed && <Failure error={found.error as Error} onRetry={found.refetch} />}
       {searching && !failed && !finished && (
         <p className="searching">
@@ -175,7 +223,9 @@ export function PrList({ me, hidden, selected, onNew, onSettings }: Props) {
   );
 }
 
-function PrRow({ pr, me, selected }: { pr: ListedPr; me: Person; selected: boolean }) {
+type RowProps = { pr: ListedPr; at: string; me: Person; selected: boolean };
+
+function PrRow({ pr, at, me, selected }: RowProps) {
   const phone = usePhone();
   const publish = usePublish();
   const vote = myVote(pr, me);
@@ -199,7 +249,7 @@ function PrRow({ pr, me, selected }: { pr: ListedPr; me: Person; selected: boole
         <span className="pr-meta">
           <span>#{pr.id}</span>
           <span className="ellipsis">{pr.repo.short}</span>
-          <span>{ago(pr.closedAt ?? pr.createdAt)}</span>
+          <span>{ago(at)}</span>
           {pr.isDraft && <span className="tag">Draft</span>}
           <span className="pr-signals">
             {pr.lines && <LineCounts {...pr.lines} />}

@@ -96,7 +96,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Disconnect { id } => s.net.ask(.Phone, "DELETE", "/api/desktop/phone/devices/${encode(id)}")
         .Refresh => if s.phase is .In { s.ask_entrance(); s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything(); retry_code(mut s) }
 
-        .Section { to } => { s.carry = .None; if to is .board { show_board(mut s) } else { s.section = to }; s.filtering = false; s.finding = false; s.swipe = .None }
+        .Section { to } => { s.carry = .None; if to is .board { show_board(mut s) } else { s.section = to }; s.filtering = false; s.finding = false; s.swipe = .None; s.over_list = false }
         .OpenTicket { id } => open_ticket(mut s, id)
         .CloseTicket => s.ticket = .None
         .Pressing { on } => s.keeps = if on { s.typing() } else { "" }
@@ -185,6 +185,7 @@ pub fn handle(mut s: State, move m: Msg) {
 
         .Change { prefs } => {
             let before = std.mem.replace(mut s.prefs, prefs.clone())
+            if !s.prefs.listOpen { s.over_list = false }
             if before.repos != s.prefs.repos { s.search_anew() }
             if before.runsView != s.prefs.runsView || before.repos != s.prefs.repos { s.load_runs(s.prefs.runsView) }
             if before.ignoreSpace != s.prefs.ignoreSpace { load_shown(mut s) }
@@ -199,6 +200,7 @@ pub fn handle(mut s: State, move m: Msg) {
             refilter(mut s)
         }
         .AllRepos => { s.prefs.repos = []; refilter(mut s) }
+        .OverList { on } => { s.over_list = on; s.note_activity() }
         .Unfold { deployment } => if s.unfolded.find_index({ d => d == deployment }) is .Some(at) { let _ = s.unfolded.try_remove(at) } else { s.unfolded.push(deployment.clone()) }
         .Fold { group } => if s.prefs.collapsed.find_index({ g => g == group }) is .Some(at) { let _ = s.prefs.collapsed.try_remove(at) } else { s.prefs.collapsed.push(group.clone()) }
         .Call { call } => { foresee(mut s, call); s.call(call.clone()) }
@@ -572,6 +574,7 @@ priv fn choose(mut s: State, at: u64) {
         let next = msg.clone()
         if menu.stays is .Once { s.menu = .None }
         handle(mut s, move next)
+        if s.menu is .Some(now) { if now.stays is .Filters { let at = now.at; s.menu = .Some(menu_of(s, at, .Filters)) } }
     }
 }
 

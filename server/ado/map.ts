@@ -207,6 +207,21 @@ export const update = (i: RawIteration): Update => ({
   author: person(i.author),
 });
 
+/** Azure DevOps gives a pull request no such time, but notes each push and vote among its comments. */
+export function lastActivity(pr: Pick<RawPr, 'creationDate'>, raw: RawThread[]): string {
+  let latest = pr.creationDate;
+  const note = (at: string) => {
+    if (at > latest) latest = at;
+  };
+  for (const t of raw) {
+    if (t.isDeleted) continue;
+    for (const c of t.comments) if (!c.isDeleted && c.commentType !== 'system') note(c.publishedDate);
+    const event = timelineEvent(t);
+    if (event?.kind === 'push' || event?.kind === 'vote') note(event.at);
+  }
+  return latest;
+}
+
 const APPROVER_POLICY = 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd';
 const COMMENT_POLICY = 'c6a1889d-b943-4856-b76f-9e46bb6b0df2';
 const BUILD_POLICY = '0609b952-1397-4640-95ec-e00a01b2c241';

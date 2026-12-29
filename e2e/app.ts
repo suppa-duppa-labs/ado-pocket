@@ -12,6 +12,7 @@ type App = {
   editPr: (pr: number, how: { draft?: string; status?: string; refusal?: string }) => Promise<unknown>;
   boardAccess: (access: 'refused' | 'off' | 'reader') => Promise<unknown>;
   loseAnswers: (lost: boolean) => Promise<unknown>;
+  addMany: () => Promise<unknown>;
   addTicket: (id: number, title: string) => Promise<unknown>;
   changeTicket: (id: number, fields: Record<string, string>) => Promise<unknown>;
   addThread: (pr: number, says?: string, hoursAgo?: number) => Promise<number>;
@@ -116,6 +117,11 @@ export const test = base.extend<{
       editPr: (pr, how) => ask(`/edit?${new URLSearchParams({ pr: `${pr}`, ...how })}`),
       boardAccess: (access) => ask(`/boards?access=${access}`),
       loseAnswers: (lost) => ask(`/lose?answers=${lost}`),
+      addMany: async () => {
+        await ask('/many');
+        const session = await (await ask('/session')).text();
+        await fetch(`${url}/api/refresh`, { method: 'POST', headers: { cookie: session, origin: url } });
+      },
       addTicket: (id, title) => ask(`/ticket?${new URLSearchParams({ id: `${id}`, title })}`),
       changeTicket: (id, fields) => ask(`/change?${new URLSearchParams({ id: `${id}`, ...fields })}`),
       addThread: async (pr, says = 'One more thing', hoursAgo = 0) => {

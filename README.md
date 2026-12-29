@@ -16,6 +16,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 </p>
 
 - Pull requests in three groups: to review, mine and other.
+- Filters that hide drafts or show only what is approved, failing, discussed, unread or reviewed by someone, and an order by latest activity.
 - A menu on every pull request in a list, with a long press or a right click, to copy or share its link, or to publish a draft.
 - ⌘⇧C, or Ctrl+Shift+C on Windows and Linux, copies the link of the open pull request, ticket or run.
 - One field that finds any pull request of the project by number, title, author, branch, repository or address.

@@ -3,6 +3,7 @@ import { signInOn, startEngine } from '../test/engine';
 import { ado, root } from '../test/env';
 import { PROJECT_NAME } from '../test/fake-ado';
 import { createFakeMicrosoft, networkAddress, TENANT } from '../test/fake-microsoft';
+import { addManyPrs } from '../test/many-prs';
 
 const microsoft = createFakeMicrosoft(join(root, 'microsoft'), ado.url);
 const engine = await startEngine({
@@ -28,6 +29,10 @@ Bun.serve({
   async fetch(request) {
     const { pathname } = new URL(request.url);
     if (pathname === '/address') return new Response(url);
+    if (pathname === '/many') {
+      addManyPrs(ado);
+      await engine.ok('POST', '/refresh');
+    }
     if (pathname === '/code') {
       const { code } = await engine.ok<{ code: string }>('POST', '/desktop/phone/invitation');
       return new Response(code);

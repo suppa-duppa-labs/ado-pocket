@@ -111,6 +111,7 @@ export function createApp(deps: Deps) {
     ...summary(pr, me, repos, { activeThreads: 0, failedChecks: 0, unread: false }),
     lines: totals.of(pr),
     canPublish: drafts.has(pr.pullRequestId),
+    activeAt: null,
   });
 
   app.onError((e, c) => {

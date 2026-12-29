@@ -626,6 +626,41 @@ test('keeps repositories and list position per space, and theme and text size fo
   await expect(again.getByRole('group', { name: 'Text size' }).getByRole('status')).toHaveText(size ?? '');
 });
 
+test('keeps the filters and the order of the pull requests per space', async ({ several }) => {
+  const { page } = await withTailspin(several);
+  const filters = seen(here(page).getByRole('button', { name: /^Filters/ }));
+  const order = (name: string) => page.getByRole('menuitemradio', { name });
+  const shut = async () => {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+  await filters.click();
+  await order('Latest activity first').click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await filters.click();
+  await page.getByRole('menuitemcheckbox', { name: 'Only drafts' }).click();
+  await shut();
+  await expect(listed(page, NORTHWIND)).toHaveCount(0);
+
+  await switchTo(page, TAIL);
+  await expect(listed(page, TAILSPIN)).toBeVisible();
+  await expect(filters).toHaveText('');
+  await filters.click();
+  await expect(order('Newest first')).toBeChecked();
+  await page.getByRole('menuitemcheckbox', { name: 'Unread' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Hide drafts' }).click();
+  await shut();
+  await expect(filters).toHaveText('2');
+
+  await switchTo(page, NORTH);
+  await expect(filters).toHaveText('1');
+  await page.reload();
+  await expect(filters).toHaveText('1');
+  await filters.click();
+  await expect(order('Latest activity first')).toBeChecked();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Only drafts' })).toBeChecked();
+});
+
 test('gives the first space what the browser kept before there were spaces', async ({ several }) => {
   const { page } = await withTailspin(several);
   await page.evaluate(async () => {
