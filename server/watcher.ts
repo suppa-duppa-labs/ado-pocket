@@ -14,6 +14,7 @@ import type { RawPr } from './ado/raw';
 import { type Alert, alertsFor, type Tracked, track } from './alerts';
 import type { Events } from './events';
 import { mapLimited } from './limited';
+import { oneAtATime } from './one-at-a-time';
 import type { PrSearch } from './pr-search';
 import type { Store } from './store';
 import type { Totals } from './totals';
@@ -45,7 +46,6 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
   const edited = new Map<number, RawPr>();
   let refreshedAt = 0;
   let cycle = 0;
-  let running: Promise<void> | null = null;
 
   function place(pr: RawPr) {
     const others = active.filter((p) => p.pullRequestId !== pr.pullRequestId);
@@ -112,12 +112,7 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
     if (alerts.length > 0) await notify(alerts);
   }
 
-  function refresh(): Promise<void> {
-    running ??= run().finally(() => {
-      running = null;
-    });
-    return running;
-  }
+  const refresh = oneAtATime(run);
 
   return {
     refresh,
@@ -156,7 +151,7 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
       emit({ type: 'list' });
     },
     async touch(ref: PrRef) {
-      await running?.catch(() => {});
+      await refresh.settled();
       const [me, pr, labels] = await Promise.all([whoAmI(), rawPr(ref), readLabels(ref)]);
       pr.labels = labels;
       search.save([pr]);

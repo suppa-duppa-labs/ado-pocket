@@ -22,6 +22,7 @@ import { config } from '../config';
 import type { Events } from '../events';
 import { isPartOf } from '../git';
 import { mapLimited } from '../limited';
+import { oneAtATime } from '../one-at-a-time';
 import type { Store } from '../store';
 import * as ado from './ado';
 import {
@@ -69,7 +70,6 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
       pipelines: deploymentRuns(await ado.deployments(e.id)),
     }));
   });
-  let running: Promise<void> | null = null;
 
   async function outlineOf(b: ado.RawBuild, approvals: ado.RawApproval[]): Promise<StageSummary[]> {
     const known = outlines.get(b.id);
@@ -410,16 +410,11 @@ export function createRuns(store: Store, notify: (alerts: Alert[]) => Promise<vo
     if (arrivals.length > 0) await notify(arrivals);
   }
 
-  function refresh(): Promise<void> {
-    running ??= poll().finally(() => {
-      running = null;
-    });
-    return running;
-  }
+  const refresh = oneAtATime(poll);
 
   async function act<T>(work: Promise<T>): Promise<T> {
     const result = await work;
-    await running?.catch(() => {});
+    await refresh.settled();
     await refresh().catch((e: Error) => console.error('runs refresh failed:', e.message));
     return result;
   }
