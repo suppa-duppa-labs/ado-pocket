@@ -36,8 +36,11 @@ Bun.serve({
       ado.boards.change(Number(id), fields);
     }
     if (url.pathname === '/commit') {
-      const { branch = '', lines = '1' } = Object.fromEntries(url.searchParams);
-      const body = 'More\n'.repeat(Number(lines));
+      const {
+        branch = '',
+        lines = '1',
+        body = 'More\n'.repeat(Number(lines)),
+      } = Object.fromEntries(url.searchParams);
       ado.commit(
         branch,
         url.searchParams.getAll('path').map((path) => ({ path, body })),

@@ -8,7 +8,7 @@ type App = {
   setupLink: () => Promise<string>;
   writes: () => Promise<Write[]>;
   deny: (...permissions: number[]) => Promise<unknown>;
-  commit: (branch: string, paths: string | string[], lines?: number) => Promise<unknown>;
+  commit: (branch: string, paths: string | string[], body?: number | string) => Promise<unknown>;
   editPr: (
     pr: number,
     how: { draft?: string; status?: string; merge?: string; refusal?: string; description?: string },
@@ -116,8 +116,11 @@ export const test = base.extend<{
       setupLink: async () => (await ask('/setup-link')).text(),
       writes: async () => (await ask('/writes')).json() as Promise<Write[]>,
       deny: (...permissions) => ask(`/deny?${permissions.map((p) => `permission=${p}`).join('&')}`),
-      commit: (branch, paths, lines = 1) => {
-        const asked = new URLSearchParams({ branch, lines: `${lines}` });
+      commit: (branch, paths, body = 1) => {
+        const asked = new URLSearchParams({
+          branch,
+          [typeof body === 'number' ? 'lines' : 'body']: `${body}`,
+        });
         for (const path of [paths].flat()) asked.append('path', path);
         return ask(`/commit?${asked}`);
       },

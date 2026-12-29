@@ -15,7 +15,6 @@ pub fn read_code(mut s: State, to: Reading) {
         let head = match p.detail.value { .Some(d) => d.headSha.clone(), .None => "" }
         p.reading = .Some(Reading { commit: if to.commit.is_empty() { head } else { to.commit.clone() }, ..to.clone() })
     })
-    s.swipe = .None
     s.over = .None
     s.wheel.drag = .None
     s.reads += 1
@@ -24,7 +23,6 @@ pub fn read_code(mut s: State, to: Reading) {
 
 pub fn stop_reading(mut s: State) {
     edit(mut s.pr, { mut p => p.reading = .None })
-    s.swipe = .None
     s.wheel.drag = .None
 }
 
@@ -73,7 +71,6 @@ pub fn Found.why(f: Found) -> str { if f.files.why.is_empty() { f.code.why.clone
 pub fn open_search(mut s: State, text: str) {
     if s.pr is .None { return }
     edit(mut s.pr, { mut p => p.searching = true })
-    s.swipe = .None
     if !text.is_empty() { s.texts.insert("find", text.clone()); find(mut s, text) }
     s.orders.push(.Focus { area: "field:find" })
 }
@@ -132,6 +129,37 @@ priv fn read_line(open: OpenCode, i: u64) -> DiffLine {
     DiffLine { t: " ", n: .Some(i + 1), s: tokens }
 }
 
+priv fn file_text(key: str, sha: str) -> u64 { std.hash.fnv1a("$key $sha") }
+
+priv fn State.open_file(s: State) -> Option<(Reading, CodeFile)> {
+    let .Some(p) = s.pr else { return .None }
+    let .Some(r) = p.reading else { return .None }
+    let .Some(open) = p.code.get_view_str(r.key()) else { return .None }
+    match open.file.value { .Some(file) => .Some((r.clone(), file.clone())), .None => .None }
+}
+
+pub fn State.taken_file(mut s: State, c: Selection) -> Option<str> {
+    let .Some((r, file)) = s.open_file() else { return .Some("") }
+    if c.of != file_text(r.key(), file.sha) { return .Some("") }
+    let (a, b) = (c.start(), c.end())
+    let missing = false
+    for page in a.line / PAGE..b.line / PAGE + 1 {
+        match s.lines_in(r, page) { .None => { missing = true; s.load_page(page) }, .Some(n) => if n == 0 { return .Some("") } }
+    }
+    if missing { return .None }
+    let .Some(p) = s.pr else { return .Some("") }
+    let .Some(open) = p.code.get_view_str(r.key()) else { return .Some("") }
+    let out: Vec<str> = []
+    for i in a.line..b.line + 1 { out.push(taken_code(read_line(open, i).s, if i == a.line { a.at } else { 0 }, if i == b.line { b.at } else { LINE_END })) }
+    .Some(joined(out))
+}
+
+priv fn State.lines_in(s: State, r: Reading, page: u64) -> Option<u64> {
+    let .Some(p) = s.pr else { return .None }
+    let .Some(open) = p.code.get_view_str(r.key()) else { return .None }
+    match open.pages.get_view(page) { .Some(lines) => .Some(lines.len()), .None => .None }
+}
+
 priv fn lay_code(mut look: Look, open: OpenCode, total: u64, across: Across) needs { Mac } {
     let heights: Vec<f32> = []
     for i in 0..total { heights.push(if across.wrap && open.pages.contains(i / PAGE) { line_tall(mut look, read_line(open, i), across) } else { DIFF_LINE }) }
@@ -187,26 +215,32 @@ pub fn draw_code(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
     look.code.followed = s.wheel.x
     let (first, last) = (look.code.reel.at(0.0) / PAGE, look.code.reel.at(tall) / PAGE)
     for page in first..last + 1 { if !open.pages.contains(page) { look.pages.push(page) } }
-    if s.swipe is .Some(w) { if w.on == key && w.row < file.total { look.marked = mark_of(mut look, w, read_line(open, w.row), across, 0.0, look.code.reel.top(w.row) - look.code.reel.y, look.code.x, tall) } }
+    let home = v.scope_id().child("code").bits
+    let text = file_text(key, file.sha)
+    look.expect(home, text)
+    if look.offers_from(home) is .Some(c) { if c.of == text && c.start().line < file.total {
+        let (top, x) = (look.code.reel.top(c.start().line) - look.code.reel.y, look.code.x)
+        look.offer(c, read_line(open, c.start().line).s, across, across.gutters() + CODE_LEFT, top, x, tall)
+    } }
 
     let mine = std.mem.replace(mut look.code, CodeLook.new())
     v.stack("code", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        mine.reel.draw(q.faint, mut v, "rows", { by => scrub(by) }, { mut v, i => if i < file.total { half(mut look, mut v, "line", read_line(open, i), r.line == .Some(i + 1), "${i + 1}", .None, across, mine.x, false, look.spans(i, 0)) } })
-        offer_search(look, mut v)
+        mine.reel.draw(q.faint, mut v, "rows", { by => scrub(by) }, { mut v, i => if i < file.total { half(mut look, mut v, "line", read_line(open, i), r.line == .Some(i + 1), "${i + 1}", .None, across, mine.x, false, look.mark(home, text, i)) } })
+        offer_search(mut look, mut v)
     }
-    let marked = look.marked.clone()
-    v.on_input { move e => match e.kind {
-        .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
-        .Down { button: .Left, clicks } => {
-            if marked is .Some(m) { if m.holds(e.x, e.y) { return .Pass } }
-            if e.y < 0.0 || e.y + mine.reel.y >= mine.reel.tall() || e.x <= across.gutters() || e.x > wide - 12.0 { return .Pass }
-            let row = mine.reel.at(e.y)
-            .Send(.Swipe { to: .Some(swipe_from(key, row, 0, e.x - across.gutters() - CODE_LEFT + mine.x, e.y + mine.reel.y - mine.reel.top(row), clicks == 2)) })
-        }
-        .Move => match s.swipe { .Some(w) => if w.held { .Send(.Swipe { to: .Some(w.reach(e.x - across.gutters() - CODE_LEFT + mine.x, e.y + mine.reel.y - mine.reel.top(w.row))) }) } else { .Pass }, .None => .Pass }
-        .Up { .. } | .Cancel => match s.swipe { .Some(w) => if w.held { .Send(.Swipe { to: w.ended() }) } else { .Pass }, .None => .Pass }
-        _ => .Pass
-    } }
+    v.on_input { move e =>
+        if look.offers_at(e) { return .Pass }
+        if e.kind is .Wheel { dx, dy, .. } { return .Send(.Wheel { dx, dy }) }
+        look.reach(e, .File, home, text,
+            { mut look, x, y, held =>
+                if !held && (y < 0.0 || y + mine.reel.y >= mine.reel.top(file.total) || x <= across.gutters() || x > wide - 12.0) { return .None }
+                let row = mine.reel.at(y)
+                if row >= file.total { return .Some(Hit { at: Caret { line: file.total - 1, at: shown_code(read_line(open, file.total - 1).s).len() }, on_text: false }) }
+                .Some(Hit { at: Caret { line: row, at: code_at(mut look, read_line(open, row).s, across.span(), x - across.gutters() - CODE_LEFT + mine.x, y + mine.reel.y - mine.reel.top(row)) }, on_text: true })
+            },
+            { i => shown_code(read_line(open, i).s) },
+            { _, _ => "" })
+    }
     look.code = move mine
 }
 

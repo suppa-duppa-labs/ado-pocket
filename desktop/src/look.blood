@@ -45,7 +45,18 @@ pub struct Look {
     pub diff: DiffLook
     pub log: LogLook
     pub code: CodeLook
-    pub marked: Option<Marked> = .None
+    pub selection: Option<Selection> = .None
+    pub stale: bool = false
+    /// Whether a menu has the keyboard that the text with the selection had.
+    pub lent: bool = false
+    /// Where the pointer last was over text, and whether it still shows that.
+    pub beam: Option<(f32, f32)> = .None
+    pub beams: bool = false
+    pub pointer_x: f32 = 0.0
+    pub pointer_y: f32 = 0.0
+    pub pulled: u64 = 0
+    pub offers: Option<(Offer, str)> = .None
+    pub offered: u64 = 0
     /// The pages of the file being read that are on screen and still missing.
     pub pages: Vec<u64> = []
     pub board: BoardLook = BoardLook {}

@@ -96,7 +96,8 @@ priv fn story(mut look: Look, mut v: ui.View<Msg>, d: Ticket, wide: f32, below: 
     look.spots.insert("talk-list", v.scope_id().child("ticket${d.id}"))
     v.scroll("ticket${d.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Hug, pad: inset(INSET, 20.0, INSET, 48.0) }) { mut v =>
-            v.text_box("title", d.title, .Fixed(wide), .Hug, v.style(ui.Style { font: semibold(TITLE), color: .Some(look.p.text) }))
+            let ink = look.p.text
+            readable(mut look, mut v, "title", d.title, d.title, semibold(TITLE), ink, wide)
             v.spacer("title-gap", .Fill, .Fixed(8.0))
             byline(mut look, mut v, d, wide)
             for i in 0..d.texts.len() {

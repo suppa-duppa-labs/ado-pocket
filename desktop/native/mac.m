@@ -11,7 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -613,6 +613,32 @@ void pocket_go_menu(int32_t back, int32_t forward) {
     }
     go->able[0] = back != 0;
     go->able[1] = forward != 0;
+}
+
+@interface PocketEdit : NSObject <NSMenuItemValidation> {
+@public
+    BOOL able;
+}
+@end
+@implementation PocketEdit
+- (void)copy:(NSMenuItem *)item {
+    post(EventCopy, 0, 0, nil);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return main_window().visible && able;
+}
+@end
+
+void pocket_edit_menu(int32_t copy) {
+    static PocketEdit *edit;
+    if (!edit) {
+        NSMenu *menu = [NSApp.mainMenu.itemArray filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"submenu.title == 'Edit'"]].firstObject.submenu;
+        NSInteger at = menu ? [menu indexOfItemWithTarget:nil andAction:@selector(copy:)] : -1;
+        if (at < 0) return;
+        edit = [PocketEdit new];
+        [menu itemAtIndex:at].target = edit;
+    }
+    edit->able = copy != 0;
 }
 
 void pocket_permission(int32_t ask) {

@@ -83,7 +83,6 @@ pub fn open_ticket(mut s: State, id: u64) {
     show_board(mut s)
     if !(s.section is .board) { return }
     s.finding = false
-    s.swipe = .None
     let same = match s.ticket { .Some(t) => t.id == id, .None => false }
     if !same { s.ticket = .Some(TicketView { id }) }
     s.load_ticket()

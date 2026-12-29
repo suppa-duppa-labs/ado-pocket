@@ -54,7 +54,7 @@ pub fn main() -> u8 {
                     run_for(mut t, 60)
                 }
                 "right" => { pocket.right_click(w, x * 16, y * 16); run_for(mut t, 100) }
-                "down" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_DOWN.to_u64(), 0, x * 16, y * 16); run_for(mut t, 40) }
+                "down" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_DOWN.to_u64(), at(c, 3).to_u64(), x * 16, y * 16); run_for(mut t, 40) }
                 "up" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_UP.to_u64(), 0, x * 16, y * 16); run_for(mut t, 40) }
                 "drag" => {
                     let _ = ui.WindowHost.post_event(w, ui.engine.EV_DOWN.to_u64(), 0, x * 16, y * 16)

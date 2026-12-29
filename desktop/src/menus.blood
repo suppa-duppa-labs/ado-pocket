@@ -155,6 +155,7 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             items.push(.Do { label: "Delete", danger: true, msg: .Open { sheet: .Delete { what: "Delete comment?", call: Call { method: "DELETE", path: "/api/tickets/${d.id}/comments/$comment", then: .Unsaid { ticket: d.id, comment } } } } })
         } } } }
         .Move { id } => items = move_items(s, id)
+        .Text => items.push(item("Copy", .CopySelected))
         .Pipelines => {
             let now: u64 = if s.sheets.is_empty() { 0 } else { match s.sheets[s.sheets.len() - 1] { .NewRun { pipeline, .. } => pipeline, _ => 0 } }
             for p in s.runnable() { items.push(mark(p.name, p.id == now, .UsePipeline { id: p.id })) }

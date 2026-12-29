@@ -87,8 +87,9 @@ pub fn State.stop(s: State) -> Stop {
 }
 
 pub fn State.remember(mut s: State, course: Course) {
-    if !(s.phase is .In) { s.trail = Trail {}; return }
+    if !(s.phase is .In) { s.trail = Trail {}; s.selection = .None; return }
     let now = s.stop()
+    if s.trail.at is .Some(was) { if !now.is_same(was) { s.selection = .None } }
     s.trail.go(move now, course)
 }
 
@@ -116,7 +117,6 @@ pub fn travel(mut s: State, forward: bool) {
     s.menu = .None
     if to.section != s.section { s.over_list = false }
     if to.space != s.net.space { go_space(mut s, to.space) }
-    s.swipe = .None
     if to.section != s.section { s.filtering = false; s.finding = false }
     match to.section {
         .prs => return_to_pr(mut s, to),

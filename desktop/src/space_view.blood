@@ -213,7 +213,7 @@ priv fn ending(secret: str) -> str { if secret.len() < 12 { "" } else { secret[s
 priv fn projects(mut look: Look, mut v: ui.View<Msg>, s: State, most: f32) {
     let p = look.p
     if s.tools is .Some(t) { if s.is_local() && !t.git {
-        notice(look, mut v, "git", { mut v =>
+        notice(look.p, mut v, "git", { mut v =>
             wrap(mut v, "what", "Reading changes needs Apple's command line tools", regular(BODY), p.text)
             button(look, mut v, "get", "Install", .Primary, .Call { call: Call { method: "POST", path: "/api/desktop/tools" } })
         })

@@ -1,0 +1,380 @@
+/// Selecting and copying text the app only draws. Whatever draws text says which letter is at a point and hands its
+/// input to `Look.reach`; everything else about a selection is here.
+namespace pocket
+
+/// `at` counts the bytes of the line as it is shown, where tabs are spaces.
+@derive(Copy, Eq)
+pub struct Caret { pub line: u64, pub at: u64 }
+
+fn Caret.is_before(a: Caret, b: Caret) -> bool { a.line < b.line || (a.line == b.line && a.at < b.at) }
+
+@derive(Copy, Eq)
+pub enum Ground { Words, Diff, File, Log }
+
+@derive(Copy, Eq)
+pub enum Grain { Letter, Word, Line }
+
+/// `home` is the node the text is drawn in, and `of` tells its text from any other drawn there.
+pub struct Selection {
+    pub ground: Ground
+    pub home: u64
+    pub of: u64
+    pub first: (Caret, Caret)
+    pub last: (Caret, Caret)
+    pub grain: Grain = .Letter
+    pub held: bool = false
+    /// Only for `.Words`. The rest may be very long, and is read once it is copied.
+    pub text: str = ""
+}
+
+@derive(Copy, Eq)
+pub struct Mark { pub from: u64, pub to: u64, pub breaks: bool }
+
+/// `opens` is what a click there does that selects nothing.
+pub struct Hit { pub at: Caret, pub on_text: bool, pub opens: Option<Msg> = .None }
+
+pub const LINE_END: u64 = std.u64.MAX
+const BREAK_WIDE: f32 = 5.0
+priv const EDGE_PULL: f32 = 8.0
+
+pub fn Selection.start(c: Selection) -> Caret { if c.last.0.is_before(c.first.0) { c.last.0 } else { c.first.0 } }
+pub fn Selection.end(c: Selection) -> Caret { if c.first.1.is_before(c.last.1) { c.last.1 } else { c.first.1 } }
+pub fn Selection.is_empty(c: Selection) -> bool { c.start() == c.end() }
+
+pub fn Selection.mark(c: Selection, line: u64) -> Option<Mark> {
+    let (a, b) = (c.start(), c.end())
+    if a == b || line < a.line || line > b.line { return .None }
+    .Some(Mark { from: if line == a.line { a.at } else { 0 }, to: if line == b.line { b.at } else { LINE_END }, breaks: line < b.line })
+}
+
+/// A click leaves an empty selection, for Shift and the next click to start from.
+pub fn State.has_selection(s: State) -> bool { match s.selection { .Some(c) => !c.is_empty(), .None => false } }
+
+priv fn State.copies_from(s: State) -> str {
+    let area = s.typing()
+    match s.areas.get_view_str(area) { .Some(a) => if a.selection.empty() { "" } else { area }, .None => "" }
+}
+
+pub fn State.can_copy(s: State) -> bool { s.has_selection() || !s.copies_from().is_empty() }
+
+pub fn State.copy_selected(mut s: State) {
+    let area = s.copies_from()
+    if !area.is_empty() { handle(mut s, .Area { name: area, edit: .Copy }) } else if s.has_selection() { s.orders.push(.CopySelected) }
+}
+
+priv fn in_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80 }
+
+pub fn word_at(text: str, at: u64) -> (u64, u64) {
+    let bytes = std.bytes.of_str(text)
+    let here = ui.edit_run(bytes, 0, text.len(), at)
+    if at == 0 || (at < text.len() && in_word(text.byte(here.0))) { return here }
+    let before = ui.edit_run(bytes, 0, text.len(), ui.prev_utf8_cluster(bytes, 0, at))
+    if before.1 == at && in_word(text.byte(before.0)) { before } else { here }
+}
+
+fn line_at(text: str, at: u64) -> (u64, u64) {
+    let (from, to) = (at, at)
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    while to < text.len() && text.byte(to) != '\n' { to += 1 }
+    (from, to)
+}
+
+priv fn grown(grain: Grain, at: Caret, text: str) -> (Caret, Caret) {
+    let (from, to) = match grain { .Letter => (at.at, at.at), .Word => word_at(text, at.at), .Line => line_at(text, at.at) }
+    (Caret { at: from, ..at }, Caret { at: to, ..at })
+}
+
+priv fn Look.mine(look: Look, home: u64, of: u64) -> Option<Selection> { match look.selection { .Some(c) => if c.home == home && c.of == of { .Some(c.clone()) } else { .None }, .None => .None } }
+
+pub fn Look.mark(look: Look, home: u64, of: u64, line: u64) -> Option<Mark> { match look.selection { .Some(c) => if c.home == home && c.of == of { c.mark(line) } else { .None }, .None => .None } }
+
+/// To call with the text that is drawn in `home`, or the first of several: a selection in any other text of that place is over.
+pub fn Look.expect(mut look: Look, home: u64, text: u64, more: u64 = 1) { if look.selection is .Some(c) { if c.home == home && (c.of < text || c.of >= text + more) { look.stale = true } } }
+
+pub fn Look.holding(look: Look, home: u64) -> Option<u64> { match look.selection { .Some(c) => if c.home == home && c.held { .Some(c.of) } else { .None }, .None => .None } }
+
+/// Answers `.Pass` to what has nothing to do with the text. `spot` finds the letter at a place, or with `true` the
+/// nearest one; `shown` is a line as drawn, and `taken` what is copied between two carets of `.Words`.
+pub fn Look.reach(mut look: Look, e: ui.InputEvent, ground: Ground, home: u64, of: u64, spot: |mut Look, f32, f32, bool| -> Option<Hit>, shown: |u64| -> str, taken: |Caret, Caret| -> str) -> ui.Reply<Msg> {
+    let mine = look.mine(home, of)
+    let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
+    match e.kind {
+        .Down { button: .Left, clicks } => {
+            let .Some(hit) = spot(mut look, e.x, e.y, false) else { return if mine is .None { .Pass } else { .Send(.Select { to: .None }) } }
+            look.pointer_x = x
+            look.pointer_y = y
+            if e.mods.shift { if mine is .Some(c) {
+                let last = grown(c.grain, hit.at, shown(hit.at.line))
+                return .Send(.Select { to: .Some(extended(c, last, taken)) })
+            } }
+            let grain: Grain = match clicks { 0 | 1 => .Letter, 2 => .Word, _ => .Line }
+            let span = grown(grain, hit.at, shown(hit.at.line))
+            .Send(.Select { to: .Some(Selection { ground, home, of, first: span, last: span, grain, held: true, text: taken(span.0, span.1) }) })
+        }
+        .Down { button: .Right, .. } => {
+            let .Some(hit) = spot(mut look, e.x, e.y, false) else { return .Pass }
+            let at = ui.Rect { x, y, w: 0.0, h: 0.0 }
+            if mine is .Some(c) { if !c.is_empty() && !hit.at.is_before(c.start()) && !c.end().is_before(hit.at) { return .Send(.OpenMenu { at, menu: .Text }) } }
+            let span = grown(.Word, hit.at, shown(hit.at.line))
+            if span.0 == span.1 { return .Pass }
+            .Send(.SelectMenu { to: Selection { ground, home, of, first: span, last: span, grain: .Word, text: taken(span.0, span.1) }, at })
+        }
+        .Move => {
+            if mine is .Some(c) { if c.held {
+                look.pointer_x = x
+                look.pointer_y = y
+                let .Some(hit) = spot(mut look, e.x, e.y, true) else { return .Take }
+                let last = grown(c.grain, hit.at, shown(hit.at.line))
+                return if last == c.last { .Take } else { .Send(.Select { to: .Some(extended(c, last, taken)) }) }
+            } }
+            if spot(mut look, e.x, e.y, false) is .Some(hit) { if hit.on_text { look.beam = .Some((x, y)) } }
+            .Pass
+        }
+        .Up { .. } | .Cancel => if mine is .Some(c) { if c.held {
+            if e.kind is .Up { .. } && c.is_empty() { if spot(mut look, e.x, e.y, false) is .Some(hit) { if hit.opens is .Some(msg) { return .Send(msg.clone()) } } }
+            .Send(.Select { to: .Some(Selection { held: false, ..c.clone() }) })
+        } else { .Pass } } else { .Pass }
+        _ => .Pass
+    }
+}
+
+priv fn extended(c: Selection, last: (Caret, Caret), taken: |Caret, Caret| -> str) -> Selection {
+    let to = Selection { last, held: true, text: "", ..c.clone() }
+    to.text = taken(to.start(), to.end())
+    to
+}
+
+/// Text of one style that can be selected. `shown` may be `whole` cut short with an ellipsis, which then stands for the rest.
+pub fn readable(mut look: Look, mut v: ui.View<Msg>, key: str, shown: str, whole: str, font: ui.Font, ink: ui.Color, room: f32 = 1_000_000.0) needs { Mac } {
+    let home = v.scope_id().child(key).bits
+    let of = std.hash.fnv1a(whole)
+    let set = set_runs(mut look.widths, [Run { text: shown.clone(), font, ink }], room)
+    look.expect(home, of)
+    let lit = match look.mark(home, of, 0) { .Some(m) => set.lit(mut look.widths, m, look.p.glow()), .None => Lit {} }
+    let line = line_of(font)
+    set.draw(mut v, key, line, .Start, 0, set.lines, { _ => .None }, lit)
+    v.on_input { move e => look.reach(e, .Words, home, of,
+        { mut look, x, y, _ => .Some(Hit { at: Caret { line: 0, at: set.spot(mut look.widths, x, y, line).0 }, on_text: true }) },
+        { _ => shown.clone() },
+        { a, b => whole_of(shown, whole, a.at, b.at) })
+    }
+}
+
+fn whole_of(shown: str, whole: str, from: u64, to: u64) -> str {
+    if shown == whole { return shown[from..to].clone() }
+    let cut = shown.len() - "…".len()
+    if from >= to || from >= whole.len() { return "" }
+    whole[std.num.min(from, cut)..if to > cut { whole.len() } else { to }].clone()
+}
+
+pub fn Palette.glow(p: Palette) -> ui.Color { p.accent.with_alpha(0.35) }
+
+/// Paints the marked part of `text`, which starts at `x` in the open row and is `at` bytes into its line. The toolkit
+/// takes paint only until the row has its first child.
+fn light(mut look: Look, mut v: ui.View<Msg>, mark: Option<Mark>, at: u64, text: str, font: ui.Font, x: f32, tall: f32) needs { Mac } {
+    let .Some(m) = mark else { return }
+    let (from, to) = (std.num.max(m.from, at), std.num.min(m.to, at + text.len()))
+    if from >= to { return }
+    let left = look.widths.of(text[0..from - at], font)
+    let right = look.widths.of(text[0..to - at], font)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x + left, y: 0.0, w: right - left, h: tall }, fill: look.p.glow(), pin_y: .Center })
+}
+
+fn light_break(look: Look, mut v: ui.View<Msg>, mark: Option<Mark>, x: f32, tall: f32) {
+    if mark is .Some(m) { if m.breaks { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: BREAK_WIDE, h: tall }, fill: look.p.glow(), pin_y: .Center }) } }
+}
+
+/// `apart` leaves out changed words, which have a background of their own above that of the row.
+fn light_tokens(mut look: Look, mut v: ui.View<Msg>, mark: Option<Mark>, tokens: [Token], apart: bool) needs { Mac } {
+    if mark is .None { return }
+    let x: f32 = 0.0
+    let column: u64 = 0
+    for t in tokens {
+        let text = untab(t.text, column)
+        if !(apart && t.changed) { light(mut look, mut v, mark, column, text, mono(CODE), x, DIFF_LINE) }
+        column += text.len()
+        x += look.widths.of(text, mono(CODE))
+    }
+    light_break(look, mut v, mark, x, DIFF_LINE)
+}
+
+fn tabbed(text: str, column: u64, from: u64, to: u64) -> str {
+    if !text.contains("\t") { return text[std.num.min(from, text.len())..std.num.min(to, text.len())].clone() }
+    let (at, shown): (u64, u64) = (column, 0)
+    let (first, last) = (text.len(), text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let end = next_char(text, i)
+        let wide = if text.byte(i) == '\t' { 4 - at % 4 } else { end - i }
+        if shown + wide > from && first == text.len() { first = i }
+        if shown >= to { last = i; break }
+        shown += wide
+        at += if text.byte(i) == '\t' { wide } else { 1 }
+        i = end
+    }
+    if first >= last { "" } else { text[first..last].clone() }
+}
+
+fn untab_lines(text: str) -> str {
+    if !text.contains("\t") { return text.clone() }
+    joined([untab(l, 0) for l in text.split("\n")])
+}
+
+fn tabbed_lines(text: str, from: u64, to: u64) -> str {
+    if !text.contains("\t") { return text[from..to].clone() }
+    let out: Vec<str> = []
+    let at: u64 = 0
+    for l in text.split("\n") {
+        let len = untab(l, 0).len()
+        if at <= to && at + len >= from { out.push(tabbed(l, 0, if from > at { from - at } else { 0 }, std.num.min(to - at, len))) }
+        at += len + 1
+    }
+    joined(out)
+}
+
+pub fn shown_code(tokens: [Token]) -> str {
+    let out = ""
+    for t in tokens { let text = untab(t.text, out.len()); out.push(text) }
+    out
+}
+
+pub fn taken_code(tokens: [Token], from: u64, to: u64) -> str {
+    let out = ""
+    let at: u64 = 0
+    for t in tokens {
+        let len = untab(t.text, at).len()
+        if at < to && at + len > from { out.push(tabbed(t.text, at, if from > at { from - at } else { 0 }, std.num.min(to - at, len))) }
+        at += len
+    }
+    out
+}
+
+pub fn taken_lines(lines: Vec<Vec<Token>>, a: Caret, b: Caret) -> str {
+    let out: Vec<str> = []
+    for i in a.line..std.num.min(b.line + 1, lines.len()) { out.push(taken_code(lines[i], if i == a.line { a.at } else { 0 }, if i == b.line { b.at } else { LINE_END })) }
+    joined(out)
+}
+
+/// `.None` while a part of a file is still to come, which this asks for.
+priv fn chosen_text(mut s: State, look: Look) -> Option<str> {
+    let .Some(c) = s.selection else { return .Some("") }
+    if c.is_empty() { return .Some("") }
+    match c.ground {
+        .Words => .Some(c.text.clone())
+        .Diff => .Some(look.diff.taken(c))
+        .File => s.taken_file(c)
+        .Log => .Some(s.taken_log(c))
+    }
+}
+
+pub fn copy_chosen(mut s: State, look: Look) {
+    s.copying = false
+    match chosen_text(mut s, look) {
+        .Some(text) => if !text.is_empty() { s.orders.push(.Copy { text: text.clone() }) }
+        .None => s.copying = true
+    }
+}
+
+priv fn pull_of(at: f32, from: f32, to: f32) -> f32 {
+    let past = if at < from + EDGE_PULL { at - from - EDGE_PULL } else if at > to - EDGE_PULL { at - to + EDGE_PULL } else { 0.0 }
+    if past == 0.0 { 0.0 } else { std.num.clamp(past * 14.0, -3000.0, 3000.0) }
+}
+
+/// Keeps the selection with what is on screen after each turn: ends it, scrolls on for a drag past the edge, and shows
+/// where text can be selected.
+pub fn tend_selection(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost } {
+    if s.selection is .None && look.beam is .None && !look.beams { return }
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let .Some(w) = move r.take_slot(at) else { return }
+    let ended = false
+    let wheel: Option<(f32, f32)> = .None
+    let holds = false
+    if s.selection is .Some(c) {
+        let node = node_of(w.session.scene, ui.Id { bits: c.home })
+        let focus = w.session.scene.eph.focus.bits
+        if look.stale || node is .None { ended = true }
+        else if s.menu is .Some(_) { look.lent = true }
+        else if look.lent {
+            look.lent = false
+            w.session.scene.eph.focus = ui.Id { bits: c.home }
+            w.session.scene.eph.pointer_focus = true
+        }
+        else if !c.held && focus != c.home && focus != look.offered { ended = true }
+        else if c.held && w.session.scene.eph.input_grip is .None { s.selection = .Some(Selection { held: false, ..c.clone() }) }
+        else if c.held && c.is_empty() { holds = true }
+        else if c.held { if node is .Some(i) {
+            holds = true
+            let now = w.session.scene.now_ns
+            let passed = if now > look.pulled { std.num.min((now - look.pulled).to_f32() / 1_000_000_000.0, 0.05) } else { 0.0 }
+            look.pulled = now
+            let k = i
+            if c.ground is .Words { while !(w.session.scene.slab.v.decl.kind[k] is .Scroll) { let up = w.session.scene.slab.v.decl.parent[k]; if up == ui.NO_NODE { break }; k = up.to_u64() } }
+            let frame = w.session.scene.slab.laid.target[k]
+            let dy = pull_of(look.pointer_y, frame.y, frame.y + frame.h) * passed
+            let dx = if c.ground is .Diff | .File { pull_of(look.pointer_x, frame.x, frame.x + frame.w) * passed } else { 0.0 }
+            if !(c.ground is .Words) { if dx != 0.0 || dy != 0.0 { wheel = .Some((dx, dy)) } }
+            else if dy != 0.0 && w.session.scene.slab.v.decl.kind[k] is .Scroll {
+                let id = w.session.scene.slab.v.decl.id[k]
+                let most = std.num.max(ui.engine.content_h_laid(w.session.scene.slab.v.decl, k, w.session.scene.slab.laid.target) - ui.engine.scroll_viewport_h(w.session.scene.slab.v.decl, k, frame), 0.0)
+                let _ = w.session.scene.eph.scroll_by(id, dy, most, now)
+                w.session.scene.scroll_moved = true
+                w.session.invalidate()
+                wheel = .Some((0.0, 0.0))
+            }
+        } }
+    }
+    let over = match look.beam { .Some(p) => p.0 == w.session.scene.eph.pointer_x && p.1 == w.session.scene.eph.pointer_y, .None => false }
+    look.beams = over || holds
+    if !over { look.beam = .None }
+    let _ = w.sh.set_cursor(if look.beams { .Text } else { .Default })
+    r.restore_slot(at, move w)
+    look.stale = false
+    if ended { s.selection = .None; look.lent = false; r.invalidate(ui.app.MAIN) }
+    if wheel is .Some(by) {
+        if by.0 != 0.0 || by.1 != 0.0 { post(mut r, mut s, .Wheel { dx: by.0, dy: by.1 }) }
+        let _ = ui.WindowHost.post_event(r.window_handle(ui.app.MAIN), ui.engine.EV_MOVE.to_u64(), 0, (look.pointer_x * 16.0).to_i64(), (look.pointer_y * 16.0).to_i64())
+    }
+}
+
+priv const OFFER_W: f32 = 84.0
+priv const OFFER_H: f32 = 28.0
+priv const LONGEST_SEARCH: u64 = 400
+
+@derive(Copy)
+pub struct Offer { x: f32, y: f32 }
+
+pub fn Look.offers_from(look: Look, home: u64) -> Option<Selection> {
+    match look.selection { .Some(c) => if c.home == home && !c.held && !c.is_empty() && c.start().line == c.end().line { .Some(c.clone()) } else { .None }, .None => .None }
+}
+
+/// Where to offer a search for the selected part of one line, or nothing. `left` is where its code starts and `top` where its row does.
+pub fn Look.offer(mut look: Look, c: Selection, tokens: [Token], across: Across, left: f32, top: f32, scrolled: f32, tall: f32) needs { Mac } {
+    let words = shown_code(tokens)[c.start().at..c.end().at].trim()
+    if words.is_empty() || words.len() > LONGEST_SEARCH { return }
+    let parts = broken(mut look, tokens, across.span())
+    let (first, last) = (place_in(mut look, parts, c.start().at), place_in(mut look, parts, c.end().at))
+    let below = top + last.1 + DIFF_LINE + 4.0
+    let y = if below + OFFER_H <= tall { below } else { top + first.1 - OFFER_H - 4.0 }
+    if top + DIFF_LINE <= 0.0 || top >= tall || y < 0.0 { return }
+    look.offers = .Some((Offer { x: std.num.clamp(left + std.num.max(first.0 - scrolled, 0.0), 4.0, std.num.max(across.wide - OFFER_W - 14.0, 4.0)), y }, words))
+}
+
+/// The text around the offer hears of a press on it first, and has to leave that alone.
+pub fn Look.offers_at(look: Look, e: ui.InputEvent) -> bool {
+    let .Some((at, _)) = look.offers else { return false }
+    e.kind is .Down { .. } && e.x >= at.x && e.x < at.x + OFFER_W && e.y >= at.y && e.y < at.y + OFFER_H
+}
+
+pub fn offer_search(mut look: Look, mut v: ui.View<Msg>) {
+    let .Some((at, text)) = look.offers else { return }
+    let q = look.p
+    v.col("offer", ui.Box { w: .Fill, h: .Fill, pad: inset(at.x, at.y, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        look.offered = v.scope_id().child("search").bits
+        v.row("search", ui.Box { w: .Fixed(OFFER_W), h: .Fixed(OFFER_H), gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(q.bg), hover_bg: .Some(q.selected), pressed_bg: .Some(q.press), border: .Some(q.field_line), border_w: 1.0, radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.22 }) }) { mut v =>
+            v.on_click(.SearchCode { text: text.clone() })
+            symbol(mut v, "icon", "search", 12.0, q.muted)
+            say(mut v, "label", "Search", medium(BODY), q.text)
+        }
+        v.describe(0u8, "Search for $text")
+    }
+}

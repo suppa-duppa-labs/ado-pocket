@@ -76,8 +76,9 @@ pub fn untab(text: str, column: u64) -> str {
     out
 }
 
-pub fn code_line(mut look: Look, mut v: ui.View<Msg>, key: str, tokens: [Token], room: f32) needs { Mac } {
+pub fn code_line(mut look: Look, mut v: ui.View<Msg>, key: str, tokens: [Token], room: f32, mark: Option<Mark>) needs { Mac } {
     v.row(key, ui.Box { w: .Fixed(room), h: .Fixed(20.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        light_tokens(mut look, mut v, mark, tokens, false)
         let x: f32 = 0.0
         let column: u64 = 0
         for i in 0..tokens.len() {
@@ -89,6 +90,12 @@ pub fn code_line(mut look: Look, mut v: ui.View<Msg>, key: str, tokens: [Token],
             x += w
         }
     }
+}
+
+priv fn text_of(lines: Vec<Vec<Token>>) -> u64 {
+    let h: u64 = 0
+    for l in lines { for t in l { h = std.hash.fnv1a_from(h, t.text) }; h = std.hash.mix64(h) }
+    h
 }
 
 pub fn thread_open(p: PrView, t: Thread) -> bool { p.folds.lookup(t.id) ?? (t.status is .active | .pending | .unknown) }
@@ -151,7 +158,21 @@ priv fn draw_said(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, said
 priv fn draw_suggestion(mut look: Look, mut v: ui.View<Msg>, key: str, s: State, p: PrView, x: Suggestion, wide: f32) needs { Mac } {
     let lines = change_lines(x)
     v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(suggestion_height(mut look, x, wide)), pad: ui.Insets.all(1.0), style: v.style(ui.Style { radius: 6.0, ..card_style(look) }) }) { mut v =>
-        for i in 0..lines.len() { draw_change(mut look, mut v, i, lines[i], wide - 2.0) }
+        let home = v.scope_id().child("lines").bits
+        let code = [l.s.clone() for l in lines]
+        let text = text_of(code)
+        let room = wide - 2.0 - CODE_LEFT - 8.0
+        look.expect(home, text)
+        v.col("lines", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..lines.len() { draw_change(mut look, mut v, i, lines[i], wide - 2.0, look.mark(home, text, i)) } }
+        v.on_input { move e => look.reach(e, .Words, home, text,
+            { mut look, x, y, _ =>
+                let (i, top): (u64, f32) = (0, 0.0)
+                while i + 1 < lines.len() { let tall = change_tall(mut look, lines[i], wide - 2.0); if y < top + tall { break }; top += tall; i += 1 }
+                .Some(Hit { at: Caret { line: i, at: code_at(mut look, code[i], room, x - CODE_LEFT, y - top) }, on_text: true })
+            },
+            { i => shown_code(code[i]) },
+            { a, b => taken_lines(code, a, b) })
+        }
         if x.canApply {
             rule(look, mut v, "foot-line")
             v.row("foot", ui.Box { w: .Fill, h: .Fixed(FOOT - 1.0), justify: .End, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(look.p.alt) }) }) { mut v =>
@@ -259,11 +280,19 @@ priv fn draw_snippet(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, t
     if lines.is_empty() { return }
     v.col("snippet", ui.Box { w: .Fill, h: .Fixed(snippet_height(s, p, t) - 1.0), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         let from = a.end + 1 - std.num.min(lines.len(), a.end)
-        for i in 0..lines.len() {
+        let home = v.scope_id().child("lines").bits
+        let text = text_of(lines)
+        look.expect(home, text)
+        v.col("lines", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..lines.len() {
             v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
                 line_number(look, mut v, "n", "${from + i}", 46.0)
-                code_line(mut look, mut v, "code", lines[i], wide - 60.0)
+                code_line(mut look, mut v, "code", lines[i], wide - 60.0, look.mark(home, text, i))
             }
+        } }
+        v.on_input { move e => look.reach(e, .Words, home, text,
+            { mut look, x, y, held => if !held && x < 46.0 { .None } else { let i = std.num.min(std.num.max(y / 20.0, 0.0).to_u64(), lines.len() - 1); .Some(Hit { at: Caret { line: i, at: code_at(mut look, lines[i], 1_000_000.0, x - 46.0, 0.0) }, on_text: true }) } },
+            { i => shown_code(lines[i]) },
+            { a, b => taken_lines(lines, a, b) })
         }
     }
     rule(look, mut v, "snippet-line")

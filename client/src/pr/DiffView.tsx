@@ -144,6 +144,34 @@ function pairUp(lines: DiffLine[]): Pair[] {
   return pairs;
 }
 
+const CODE_OF: Record<string, string> = {
+  both: '.ln .c',
+  left: '.pair > .ln:first-child .c',
+  right: '.pair > .ln:last-child .c',
+};
+
+/** Takes only code of the side that was pressed: browsers add line breaks for the comments between the lines. */
+function copyCode(e: React.ClipboardEvent<HTMLElement>) {
+  const code = CODE_OF[e.currentTarget.dataset.from ?? ''];
+  const selection = window.getSelection();
+  if (!code || !selection?.rangeCount || (e.target as HTMLElement).closest('.line-notes')) return;
+  const range = selection.getRangeAt(0);
+  const lines = [...e.currentTarget.querySelectorAll(code)]
+    .filter((line) => range.intersectsNode(line))
+    .map((line) => {
+      const part = document.createRange();
+      part.selectNodeContents(line);
+      if (line.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+      if (line.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+      return part.toString();
+    })
+    .filter((text) => text !== '')
+    .map((text) => text.replace('\n', ''));
+  if (lines.length === 0) return;
+  e.clipboardData.setData('text/plain', lines.join('\n'));
+  e.preventDefault();
+}
+
 function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDiff }) {
   const space = useSpace();
   const { wrap, split } = usePrefs();
@@ -317,9 +345,14 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
           data-wrap={wrap || columns || undefined}
           data-split={columns || undefined}
           style={{ '--digits': digits, minWidth: width } as React.CSSProperties}
-          onPointerDown={() => {
+          onPointerDown={(e) => {
             hadText.current = window.getSelection()?.isCollapsed === false;
+            if (e.button !== 0) return;
+            const pressed = (e.target as HTMLElement).closest('.ln');
+            const side = pressed?.previousElementSibling ? 'right' : 'left';
+            e.currentTarget.dataset.from = pressed ? (columns ? side : 'both') : '';
           }}
+          onCopy={copyCode}
           onClick={pr.canEdit ? tap : undefined}
           onMouseOver={pr.canEdit ? hover : undefined}
           onMouseLeave={() => {

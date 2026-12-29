@@ -3,13 +3,14 @@ namespace pocket
 priv const LINE: f32 = 19.0
 priv const CODE_LINE: f32 = 17.0
 priv const CELL: f32 = 9.0
+priv const TIGHT: f32 = 4.0
 priv const STEP: f32 = 20.0
 priv const TALLEST_PICTURE: f32 = 460.0
 priv const MOST_DOCS: u64 = 400
 
 priv enum Drawn {
     Set { set: Setting, line: f32 }
-    Code { set: Setting }
+    Code { set: Setting, text: str }
     Picture { url: str, w: f32, h: f32, here: bool }
     Rule
     Table { columns: Vec<f32>, rows: Vec<f32>, cells: Vec<Doc> }
@@ -43,7 +44,7 @@ priv fn lay_blocks(mut look: Look, blocks: [Block], width: f32, bold: bool) -> D
         let left = b.quote.to_f32() * 14.0 + b.depth.to_f32() * STEP
         let room = std.num.max(width - left, 40.0)
         let ink = if b.quote > 0 { look.p.muted } else { look.p.text }
-        let gap: f32 = if i == 0 { 0.0 } else if b.tight && blocks[i - 1].depth > 0 { 4.0 } else { 10.0 }
+        let gap: f32 = if i == 0 { 0.0 } else if b.tight && blocks[i - 1].depth > 0 { TIGHT } else { 10.0 }
         let (h, what): (f32, Drawn) = match b.part {
             .Text { bits } => {
                 let set = set_runs(mut look.widths, runs_of(look, bits, BODY, bold, ink), room)
@@ -57,8 +58,8 @@ priv fn lay_blocks(mut look: Look, blocks: [Block], width: f32, bold: bool) -> D
                 (set.lines.to_f32() * line, .Set { set: move set, line })
             }
             .Code { text } => {
-                let set = set_runs(mut look.widths, [Run { text: text.replace("\t", "    "), font: mono(CODE), ink: look.p.text }], room - 24.0)
-                (set.lines.to_f32() * CODE_LINE + 20.0, .Code { set: move set })
+                let set = set_runs(mut look.widths, [Run { text: untab_lines(text), font: mono(CODE), ink: look.p.text }], room - 24.0)
+                (set.lines.to_f32() * CODE_LINE + 20.0, .Code { set: move set, text: text.clone() })
             }
             .Picture { url, .. } => {
                 let path = picture_path(url)
@@ -165,7 +166,21 @@ pub fn text_height(mut look: Look, text: str, width: f32) -> f32 needs { Mac } {
 
 pub fn draw_text(mut look: Look, mut v: ui.View<Msg>, key: str, text: str, width: f32) -> f32 needs { Mac } {
     let doc = look.doc(text, width)
-    draw_doc(look, mut v, key, doc)
+    let home = v.scope_id().child(key).child("over").bits
+    let of = std.hash.fnv1a(text)
+    look.expect(home, of)
+    let lit: Vec<Lit> = []
+    if look.selection is .Some(c) { if c.home == home && c.of == of && !c.is_empty() { doc.light(mut look, c, mut lit) } }
+    v.stack(key, ui.Box { w: .Fixed(doc.w), h: .Fixed(doc.h) }) { mut v =>
+        draw_doc(look, mut v, "text", doc, lit, 0)
+        // A link or picture is a control of its own, which would keep a drag that starts on it from the text.
+        v.rect("over", ui.Box { w: .Fill, h: .Fill })
+        v.on_input { move e => look.reach(e, .Words, home, of,
+            { mut look, x, y, held => if held && y < 0.0 { .Some(Hit { at: Caret { line: 0, at: 0 }, on_text: true }) } else if held && y >= doc.h && doc.leaves() > 0 { let last = doc.leaves() - 1; .Some(Hit { at: Caret { line: last, at: doc.leaf(last).len() }, on_text: true }) } else { doc.spot(mut look.widths, x, y, 0) } },
+            { i => doc.leaf(i) },
+            { a, b => doc.taken(a, b) })
+        }
+    }
     let h = doc.h
     look.keep(text, width, move doc)
     h
@@ -176,7 +191,133 @@ pub fn follow(to: str) -> Msg {
     if to.starts_with("http://") || to.starts_with("https://") || to.starts_with("mailto:") || to.starts_with("/_workitems/") { .Follow { url: to.clone() } } else { .Nothing }
 }
 
-priv fn draw_doc(look: Look, mut v: ui.View<Msg>, key: str, doc: Doc) {
+/// A paragraph, a heading, a block of code or what a cell of a table holds is one line of a selection.
+priv fn Placed.leaves(p: Placed) -> u64 {
+    match p.what { .Set { .. } | .Code { .. } => 1, .Table { cells, .. } => cells.fold(0u64, { n, c => n + c.leaves() }), _ => 0 }
+}
+
+priv fn Doc.leaves(d: Doc) -> u64 { d.placed.fold(0u64, { n, p => n + p.leaves() }) }
+
+priv fn Doc.leaf(d: Doc, i: u64) -> str {
+    let at: u64 = 0
+    for p in d.placed {
+        let n = p.leaves()
+        if i < at + n {
+            return match p.what {
+                .Set { set, .. } | .Code { set, .. } => set.text()
+                .Table { cells, .. } => { for c in cells { let k = c.leaves(); if i < at + k { return c.leaf(i - at) }; at += k }; "" }
+                _ => ""
+            }
+        }
+        at += n
+    }
+    ""
+}
+
+priv fn Doc.light(d: Doc, mut look: Look, c: Selection, mut out: Vec<Lit>) needs { Mac } {
+    for p in d.placed {
+        match p.what {
+            .Set { set, .. } | .Code { set, .. } => { let at = out.len(); out.push(match c.mark(at) { .Some(m) => set.lit(mut look.widths, Mark { breaks: false, ..m }, look.p.glow()), .None => Lit {} }) }
+            .Table { cells, .. } => for x in cells { x.light(mut look, c, mut out) }
+            _ => {}
+        }
+    }
+}
+
+priv fn Doc.picture(d: Doc, x: f32, y: f32) -> Option<Msg> {
+    let top: f32 = 0.0
+    for p in d.placed {
+        top += p.gap
+        if p.what is .Picture { url, w, here, .. } { if here && y >= top && y < top + p.h && x >= p.left && x < p.left + w { return .Some(.Open { sheet: .Picture { url: url.clone() } }) } }
+        top += p.h
+    }
+    .None
+}
+
+priv fn Doc.spot(d: Doc, mut widths: Widths, x: f32, y: f32, first: u64) -> Option<Hit> needs { Mac } {
+    let near = d.nearest(mut widths, x, y, first)
+    if d.picture(x, y) is .Some(msg) { return .Some(Hit { at: match near { .Some(hit) => hit.at, .None => Caret { line: first, at: 0 } }, on_text: false, opens: .Some(msg) }) }
+    near
+}
+
+priv fn Doc.nearest(d: Doc, mut widths: Widths, x: f32, y: f32, first: u64) -> Option<Hit> needs { Mac } {
+    let end = first + d.leaves()
+    let at = first
+    let top: f32 = 0.0
+    for p in d.placed {
+        top += p.gap
+        let n = p.leaves()
+        if n > 0 && (y < top + p.h + 5.0 || at + n == end) { return p.spot(mut widths, x - p.left, y - top, at) }
+        top += p.h
+        at += n
+    }
+    .None
+}
+
+priv fn Placed.spot(p: Placed, mut widths: Widths, x: f32, y: f32, first: u64) -> Option<Hit> needs { Mac } {
+    match p.what {
+        .Set { set, line } => { let (at, link) = set.spot(mut widths, x, y, line); let on = y >= 0.0 && y < p.h; .Some(Hit { at: Caret { line: first, at }, on_text: on && link is .None, opens: match link { .Some(to) => if on { .Some(follow(to)) } else { .None }, .None => .None } }) }
+        .Code { set, .. } => .Some(Hit { at: Caret { line: first, at: set.spot(mut widths, x - 12.0, y - 10.0, CODE_LINE).0 }, on_text: y >= 0.0 && y < p.h })
+        .Table { columns, rows, cells } => {
+            let (r, c): (u64, u64) = (0, 0)
+            let (left, top): (f32, f32) = (0.0, 0.0)
+            while r + 1 < rows.len() && y >= top + rows[r] { top += rows[r]; r += 1 }
+            while c + 1 < columns.len() && x >= left + columns[c] { left += columns[c]; c += 1 }
+            let cell = r * columns.len() + c
+            let at = first
+            for i in 0..cell { at += cells[i].leaves() }
+            if cells[cell].leaves() > 0 { return cells[cell].spot(mut widths, x - left - CELL, y - top - 6.0, at) }
+            if at == first { at += 1 }
+            .Some(Hit { at: Caret { line: at - 1, at: p.last_of(at - 1 - first) }, on_text: false, opens: cells[cell].picture(x - left - CELL, y - top - 6.0) })
+        }
+        _ => .None
+    }
+}
+
+priv fn Placed.last_of(p: Placed, i: u64) -> u64 { let d = Doc { placed: [p.clone()] }; d.leaf(i).len() }
+
+priv struct Taking { from: Caret, to: Caret, out: str = "", between: str = "", at: u64 = 0, began: bool = false }
+
+priv fn Taking.take(mut t: Taking, text: str) {
+    let line = t.at
+    t.at += 1
+    if line < t.from.line || line > t.to.line { return }
+    if t.began { let between = t.between.clone(); t.out.push(between) }
+    t.began = true
+    t.out.push(text)
+}
+
+priv fn Taking.span(t: Taking, len: u64) -> (u64, u64) { if t.at < t.from.line || t.at > t.to.line { return (0, 0) }; (if t.at == t.from.line { t.from.at } else { 0 }, if t.at == t.to.line { t.to.at } else { len }) }
+
+priv fn Doc.taken(d: Doc, from: Caret, to: Caret) -> str {
+    let t = Taking { from, to }
+    d.take(mut t, "")
+    t.out
+}
+
+priv fn Doc.take(d: Doc, mut t: Taking, before: str) {
+    for i in 0..d.placed.len() {
+        let p = d.placed[i]
+        t.between = if i == 0 { before.clone() } else if p.gap == TIGHT { "\n" } else { "\n\n" }
+        match p.what {
+            .Set { set, .. } => { let text = set.text(); let (a, b) = t.span(text.len()); t.take(text[a..b]) }
+            .Code { set, text } => { let (a, b) = t.span(set.text().len()); t.take(tabbed_lines(text, a, b)) }
+            .Table { columns, cells, .. } => {
+                let between = t.between.clone()
+                for c in 0..cells.len() {
+                    if c > 0 { between.push(if c % columns.len() == 0 { "\n" } else { "\t" }) }
+                    let was = t.at
+                    cells[c].take(mut t, between)
+                    if t.at > was { between = "" }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn draw_doc(look: Look, mut v: ui.View<Msg>, key: str, doc: Doc, lit: [Lit], first: u64) {
+    let at = first
     v.col(key, ui.Box { w: .Fixed(doc.w), h: .Fixed(doc.h) }) { mut v =>
         for i in 0..doc.placed.len() {
             let p = doc.placed[i]
@@ -184,8 +325,9 @@ priv fn draw_doc(look: Look, mut v: ui.View<Msg>, key: str, doc: Doc) {
             v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed(p.h) }) { mut v =>
                 for q in 0..p.quote { v.row("quote$q", ui.Box { w: .Fill, h: .Fill, pad: inset(q.to_f32() * 14.0, 0.0, 0.0, 0.0) }) { mut v => v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.field_line) }) }) } }
                 if !p.marker.is_empty() { draw_marker(look, mut v, p.marker, p.left) }
-                v.row("at", ui.Box { w: .Fill, h: .Fill, pad: inset(p.left, 0.0, 0.0, 0.0) }) { mut v => draw_block(look, mut v, p) }
+                v.row("at", ui.Box { w: .Fill, h: .Fill, pad: inset(p.left, 0.0, 0.0, 0.0) }) { mut v => draw_block(look, mut v, p, lit, at) }
             }
+            at += p.leaves()
         }
     }
 }
@@ -197,11 +339,12 @@ priv fn draw_marker(look: Look, mut v: ui.View<Msg>, marker: str, left: f32) {
     }
 }
 
-priv fn draw_block(look: Look, mut v: ui.View<Msg>, p: Placed) {
+priv fn draw_block(look: Look, mut v: ui.View<Msg>, p: Placed, lit: [Lit], at: u64) {
+    let mine = if at < lit.len() { lit[at].clone() } else { Lit {} }
     match p.what {
-        .Set { set, line } => set.draw(mut v, "text", line, .Start, 0, set.lines, { to => .Some(follow(to)) })
-        .Code { set } => v.col("code", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
-            set.draw(mut v, "lines", CODE_LINE, .Start, 0, set.lines, { _ => .None })
+        .Set { set, line } => set.draw(mut v, "text", line, .Start, 0, set.lines, { to => .Some(follow(to)) }, mine)
+        .Code { set, .. } => v.col("code", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+            set.draw(mut v, "lines", CODE_LINE, .Start, 0, set.lines, { _ => .None }, mine)
         }
         .Picture { url, w, h, here } => {
             let frame = v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.field_line), border_w: 1.0, radius: 6.0 })
@@ -212,6 +355,9 @@ priv fn draw_block(look: Look, mut v: ui.View<Msg>, p: Placed) {
         .Rule => v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look.p.field_line) }) })
         .Table { columns, rows, cells } => {
             let line = look.p.field_line
+            let firsts: Vec<u64> = []
+            let next = at
+            for c in cells { firsts.push(next); next += c.leaves() }
             let wide: f32 = 1.0
             for c in columns { wide += c }
             v.col("table", ui.Box { w: .Fixed(wide), h: .Fill, style: v.style(ui.Style { border: .Some(line), border_w: 1.0, radius: 6.0, clip_children: true }) }) { mut v =>
@@ -219,7 +365,7 @@ priv fn draw_block(look: Look, mut v: ui.View<Msg>, p: Placed) {
                     v.row_ix(r, ui.Box { w: .Fill, h: .Fixed(rows[r]) }) { mut v =>
                         for c in 0..columns.len() {
                             v.row_ix(c, ui.Box { w: .Fixed(columns[c]), h: .Fill }) { mut v =>
-                                v.col("in", ui.Box { w: .Fill, h: .Fill, pad: inset(CELL, 6.0, 0.0, 0.0) }) { mut v => draw_doc(look, mut v, "cell", cells[r * columns.len() + c]) }
+                                v.col("in", ui.Box { w: .Fill, h: .Fill, pad: inset(CELL, 6.0, 0.0, 0.0) }) { mut v => draw_doc(look, mut v, "cell", cells[r * columns.len() + c], lit, firsts[r * columns.len() + c]) }
                                 if c + 1 < columns.len() { v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(line) }) }) }
                             }
                         }
@@ -241,5 +387,53 @@ test "a picture takes its room in the text of its own space once it is there" {
         assert text_height(mut look, text, 600.0) == 120.0
         look.shots.insert(shot_key("a", path), Shot { w: 300.0, h: 200.0 })
         assert text_height(mut look, text, 600.0) == 200.0
+    }
+}
+
+test "formatted text is copied as it reads, whatever its width" {
+    provide { Mac } {
+        let look = Look.new(palette_of("github", true))
+        let text = "Some **bold** words and a [link](https://a.example) that go on for a while.\n\n```\nif a {\n\tb\n}\n```\n\n- one\n- `two`\n\n| a | b |\n|---|---|\n| c | |\n| | d |\n\nEnd"
+        for width in [600.0f32, 90.0f32] {
+            let doc = look.doc(text, width)
+            let last = doc.leaves() - 1
+            let all = doc.taken(Caret { line: 0, at: 0 }, Caret { line: last, at: doc.leaf(last).len() })
+            assert all == "Some bold words and a link that go on for a while.\n\nif a {\n\tb\n}\n\none\ntwo\n\na\tb\nc\t\n\td\n\nEnd"
+            assert doc.taken(Caret { line: 0, at: 5 }, Caret { line: 0, at: 9 }) == "bold"
+            assert doc.taken(Caret { line: 0, at: 44 }, Caret { line: 1, at: 11 }) == "while.\n\nif a {\n\t"
+        }
+    }
+}
+
+test "a press on a link or a picture opens it, and a drag from there still has a letter to start at" {
+    provide { Mac } {
+        let look = Look.new(palette_of("github", true))
+        look.shots.insert(shot_key(look.space, "/plan.png"), Shot { w: 60.0, h: 40.0 })
+        let doc = look.doc("[link](https://a.example) and words\n\n![](/plan.png)", 600.0)
+        let .Some(link) = doc.spot(mut look.widths, 4.0, 4.0, 0) else { assert false; return }
+        assert link.opens is .Some(.Follow { .. }) && !link.on_text && link.at.line == 0
+        let .Some(words) = doc.spot(mut look.widths, 60.0, 4.0, 0) else { assert false; return }
+        assert words.opens is .None && words.on_text
+        let .Some(picture) = doc.spot(mut look.widths, 20.0, doc.h - 10.0, 0) else { assert false; return }
+        assert picture.opens is .Some(.Open { .. }) && !picture.on_text
+        let .Some(beside) = doc.spot(mut look.widths, 300.0, doc.h - 10.0, 0) else { assert false; return }
+        assert beside.opens is .None
+    }
+}
+
+test "every letter of a text is found where it is drawn" {
+    provide { Mac } {
+        let look = Look.new(palette_of("github", true))
+        let set = set_runs(mut look.widths, [Run { text: "One naïve ", font: regular(BODY), ink: clear() }, Run { text: "code", font: mono(CODE), ink: clear(), fill: .Some(clear()) }, Run { text: " and\n\n👩‍💻 last", font: regular(BODY), ink: clear() }], 70.0)
+        let text = set.text()
+        let bytes = std.bytes.of_str(text)
+        let seen: Vec<u64> = []
+        for line in 0..set.lines {
+            for x in 0..90 { let at = set.spot(mut look.widths, x.to_f32(), line.to_f32() * LINE + 4.0, LINE).0; assert ui.edit_snap(bytes, 0, text.len(), at) == at; if !seen.contains(at) { seen.push(at) } }
+        }
+        let at: u64 = 0
+        while at < text.len() { assert seen.contains(at) || text.byte(at) == ' ' || text.byte(at) == '\n'; at = ui.next_utf8_cluster(bytes, at, text.len()) }
+        let lit = set.lit(mut look.widths, Mark { from: 0, to: text.len(), breaks: false }, clear())
+        assert lit.parts.len() == set.pieces.len() && lit.ends.len() == 2
     }
 }

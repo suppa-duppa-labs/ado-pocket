@@ -230,9 +230,6 @@ pub struct Found {
     pub all: bool = false
 }
 
-/// Text being selected in one row of the code `on`, measured from where that row's code starts.
-pub struct Swipe { pub on: str, pub row: u64, pub half: u64, pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub held: bool, pub word: bool }
-
 pub struct Seek { pub address: str, pub wanted: Wanted, pub from: Stop }
 
 pub struct PrView {
@@ -485,7 +482,8 @@ pub struct State {
     pub wheel: Wheel = Wheel {}
     pub gallery: Gallery = Gallery {}
     pub over: Option<(u64, u64)> = .None
-    pub swipe: Option<Swipe> = .None
+    pub selection: Option<Selection> = .None
+    pub copying: bool = false
     /// How often `reading` was set; the drawing goes to its line once for each.
     pub reads: u64 = 0
     pub jump: Jump = .Top
@@ -504,6 +502,7 @@ pub enum Order {
     /// For a browser setup that hands the address back: opens it past the default browser.
     BrowseElsewhere { url: str }
     Copy { text: str }
+    CopySelected
     Share { title: str, url: str, at: ui.Rect }
     PasteInto { area: str }
     PickImage { area: str }
@@ -632,7 +631,9 @@ pub enum Msg {
     Accept
     CopyLines
     CopyLink { url: str }
-    Swipe { to: Option<Swipe> }
+    Select { to: Option<Selection> }
+    SelectMenu { to: Selection, at: ui.Rect }
+    CopySelected
     Read { to: Reading }
     StopReading
     SearchCode { text: str }
@@ -715,6 +716,7 @@ pub enum MenuKind {
     Ticket
     Said { comment: u64 }
     Move { id: u64 }
+    Text
 }
 
 pub fn edit<T: std.Storable>(mut slot: Option<T>, body: |mut T| -> ()) {

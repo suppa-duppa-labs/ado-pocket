@@ -112,7 +112,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Disconnect { id } => s.net.ask(.Phone, "DELETE", "/api/desktop/phone/devices/${encode(id)}")
         .Refresh => if s.phase is .In { s.ask_entrance(); s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything(); retry_code(mut s) }
 
-        .Section { to } => { s.carry = .None; if to is .board { show_board(mut s) } else { s.section = to }; s.filtering = false; s.finding = false; s.swipe = .None; s.over_list = false }
+        .Section { to } => { s.carry = .None; if to is .board { show_board(mut s) } else { s.section = to }; s.filtering = false; s.finding = false; s.over_list = false }
         .Travel { forward } => travel(mut s, forward)
         .Rested { step } => if step == s.trail.steps { s.trail.passing = false }
         .OpenTicket { id } => open_ticket(mut s, id)
@@ -231,7 +231,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .FoldThread { id, open } => { s.turned = id; s.turns += 1; edit(mut s.pr, { mut p => p.folds.insert(id, open); p.touched = true; p.marks += 1 }) }
         .Pick { pick } => {
             s.over = .None
-            s.swipe = .None
+            s.selection = .None
             let writes = pick is .Some(Pick { writing: true, .. })
             let id: u64 = 0
             edit(mut s.pr, { mut p => p.pick = pick.clone(); id = p.id })
@@ -242,7 +242,9 @@ pub fn handle(mut s: State, move m: Msg) {
         .Accept => { let key = s.shown_diff(); edit(mut s.pr, { mut p => p.diffs.modify(key, { mut d => d.accepted = true }); p.marks += 1 }) }
         .CopyLines => copy_lines(mut s)
         .CopyLink { url } => if !url.is_empty() { s.orders.push(.Copy { text: url.clone() }); s.say("Copied") }
-        .Swipe { to } => s.swipe = to.clone()
+        .Select { to } => { s.selection = to.clone(); s.copying = false }
+        .SelectMenu { to, at } => { s.selection = .Some(to.clone()); s.copying = false; s.menu = .Some(menu_of(s, at, .Text)) }
+        .CopySelected => s.copy_selected()
         .Read { to } => read_code(mut s, to)
         .StopReading => stop_reading(mut s)
         .SearchCode { text } => open_search(mut s, text)
@@ -417,7 +419,6 @@ pub fn open_pr(mut s: State, id: u64) {
     s.scrolled = false
     s.reveal = .None
     edit(mut s.pr, { mut p => p.touched = false; p.place_threads(false) })
-    s.swipe = .None
     s.finding = false
     s.texts.insert("find", "")
     s.leap(.Top)
@@ -604,7 +605,7 @@ priv fn escape(mut s: State) {
     if !s.sheets.is_empty() { s.shut(); return }
     if s.filtering { let name = match s.section { .prs => "prs", .pipelines => "runs", .board => "board" }; s.texts.insert(name, ""); s.search_anew(); return }
     if s.finding { stop_search(mut s); return }
-    if s.swipe is .Some(_) { s.swipe = .None; return }
+    if s.has_selection() { s.selection = .None; return }
     if s.reading() { stop_reading(mut s); return }
     let area = s.typing()
     if !area.is_empty() && !area.starts_with("new:") {

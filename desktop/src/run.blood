@@ -12,6 +12,7 @@ pub struct LogLook {
     priv rows: Vec<LogLine> = []
     /// The row each line of the log starts at.
     priv starts: Vec<u64> = []
+    priv spans: Vec<(u64, u64)> = []
     priv reel: Reel
     priv marks: Bookmarks = Bookmarks {}
     priv jumps: u64 = 0
@@ -105,7 +106,7 @@ pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
     let room = std.num.min(wide - 2.0 * INSET, PAGE_WIDE)
     v.scroll("run${d.id}", ui.Box { w: .Fill, h: .Fill, pad: inset(INSET, 20.0, 20.0, 48.0) }) { mut v => v.col("page", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
         v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-            v.text_box("text", d.title, .Fixed(room - 76.0), .Hug, v.style(ui.Style { font: semibold(TITLE), color: .Some(q.text) }))
+            readable(mut look, mut v, "text", d.title, d.title, semibold(TITLE), q.text, room - 76.0)
             v.spacer("mid", .Fill, .Fixed(1.0))
             if is_active(d.state) || d.following { follow_button(look, mut v, s, "/api/runs/${d.id}", d.following, "Follow this run", "Following this run") }
             menu_button(look, mut v, "more", "kebab-horizontal", "Run", .Run)
@@ -125,16 +126,18 @@ pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
         v.row("refs", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
             if d.ref is .Some(ref) {
                 if ref.tag { symbol(mut v, "tag", "tag", 13.0, q.muted) }
-                chip(look, mut v, "ref", look.widths.cut(ref.name, mono(CODE), room - 120.0))
+                let name = look.widths.cut(ref.name, mono(CODE), room - 120.0)
+                chip(mut look, mut v, "ref", name, ref.name)
             }
-            chip(look, mut v, "sha", d.sha[0..std.num.min(d.sha.len(), 8)])
+            let sha = d.sha[0..std.num.min(d.sha.len(), 8)].clone()
+            chip(mut look, mut v, "sha", sha, sha)
         }
         for st in d.stages {
             let .Some(a) = st.approval else { continue }
             v.spacer("wait-gap-${st.ref}", .Fill, .Fixed(16.0))
             let who = ""
             for i in 0..a.approvers.len() { if i > 0 { who.push(", ") }; who.push(a.approvers[i]) }
-            notice(look, mut v, "wait-${st.ref}", { mut v =>
+            notice(look.p, mut v, "wait-${st.ref}", { mut v =>
                 wrap(mut v, "what", "${stage_name(d, st)} is waiting for $who", medium(BODY), q.text)
                 if !a.instructions.is_empty() { wrap(mut v, "how", a.instructions, regular(BODY), q.muted) }
             }, "clock")
@@ -147,8 +150,8 @@ pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
                 let c = d.changes[i]
                 v.row_at("change", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
                     v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                        if c.pr is .Some(pr) { v.on_click(.OpenPr { id: pr }) }
-                        fit(mut v, "text", if c.pr is .Some(pr) { "#$pr ${c.subject}" } else { c.subject.clone() }, regular(BODY), if c.pr is .None { q.text } else { q.link })
+                        if c.pr is .Some(pr) { v.on_click(.OpenPr { id: pr }); fit(mut v, "text", "#$pr ${c.subject}", regular(BODY), q.link) }
+                        else { let subject = look.widths.cut(c.subject, regular(BODY), room - look.widths.of(c.author, regular(BODY)) - 8.0); readable(mut look, mut v, "text", subject, c.subject, regular(BODY), q.text) }
                     }
                     offers_link(mut v, c.subject, c.link ?? "")
                     say(mut v, "by", c.author, regular(BODY), q.muted)
@@ -163,7 +166,8 @@ pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
             for i in 0..all.len() {
                 v.row_at("parameter", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 12.0, align: .Center }) { mut v =>
                     fit(mut v, "name", all[i].0, regular(BODY), q.text)
-                    say(mut v, "value", look.widths.cut(all[i].1, mono(CODE), room * 0.5), mono(CODE), q.text)
+                    let value = look.widths.cut(all[i].1, mono(CODE), room * 0.5)
+                    readable(mut look, mut v, "value", value, all[i].1, mono(CODE), q.text)
                 }
             }
         }
@@ -262,7 +266,8 @@ priv fn draw_test(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) need
     }
     v.row("log-head", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, pad: inset(EDGE, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
         run_icon(mut v, "state", .failed, 14.0, look.inks())
-        say(mut v, "name", look.widths.cut(x.name, semibold(BODY), wide * 0.65), semibold(BODY), q.text)
+        let name = look.widths.cut(x.name, semibold(BODY), wide * 0.65)
+        readable(mut look, mut v, "name", name, x.name, semibold(BODY), q.text)
         fit(mut v, "suite", x.suite, regular(BODY), q.muted)
         if !x.message.is_empty() || !x.stack.is_empty() { icon_button(look, mut v, "copy", "copy", "Copy error", .CopyLog, 26.0) }
     }
@@ -276,18 +281,13 @@ priv fn draw_test(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) need
     look.log.reel.follow(s.wheel, v.height() - s.diff_top())
     if goes { look.log.jumps = s.jumps; if !look.log.returns(s.jump, left) { look.log.reel.go(0.0) } }
     for p in x.pictures { let _ = look.shot(of.picture(p)) }
-    v.stack("log", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        look.log.reel.draw(q.faint, mut v, "rows", { by => scrub(by) }, { mut v, i =>
-            if look.log.rows[i].kind == 'p' { picture_row(look, mut v, of, x.pictures, i - look.log.first_picture_row) } else { log_row(q, mut v, look.log.rows[i]) }
-        })
-    }
-    v.on_input { move e => match e.kind { .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy }), _ => .Pass } }
+    draw_lines(mut look, mut v, std.hash.fnv1a(key), { look, log, mut v, i => picture_row(look, log, mut v, of, x.pictures, i - log.first_picture_row) })
 }
 
-priv fn picture_row(look: Look, mut v: ui.View<Msg>, of: TestId, pictures: Vec<TestPicture>, row: u64) {
-    let from = row * look.log.pictures_per_row
+priv fn picture_row(look: Look, log: LogLook, mut v: ui.View<Msg>, of: TestId, pictures: Vec<TestPicture>, row: u64) {
+    let from = row * log.pictures_per_row
     v.row("pictures", ui.Box { w: .Fill, h: .Fill, gap: PICTURE_GAP, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        for n in from..std.num.min(from + look.log.pictures_per_row, pictures.len()) { thumbnail(look, mut v, n, of.picture(pictures[n]), pictures[n].name) }
+        for n in from..std.num.min(from + log.pictures_per_row, pictures.len()) { thumbnail(look, mut v, n, of.picture(pictures[n]), pictures[n].name) }
     }
 }
 
@@ -346,13 +346,90 @@ priv fn draw_log(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunView, d: R
             look.log.reel.go(match at { .Some(i) => look.log.reel.top(i) - tall / 2.0, .None => look.log.reel.tall() })
         }
     }
-    v.stack("log", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => look.log.reel.draw(q.faint, mut v, "rows", { by => scrub(by) }, { mut v, i => log_row(q, mut v, look.log.rows[i]) }) }
-    v.on_input { move e => match e.kind { .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy }), _ => .Pass } }
+    draw_lines(mut look, mut v, log_text(d.id, id, l), { _, _, _, _ => {} })
 }
 
-priv fn log_row(q: Palette, mut v: ui.View<Msg>, row: LogLine) {
+priv fn log_text(run: u64, id: u64, l: StepLog) -> u64 { std.hash.fnv1a("$run $id ${l.skipped}") }
+
+priv fn LogLook.line_at(look: LogLook, row: u64) -> Option<u64> {
+    let (low, high): (u64, u64) = (0, look.spans.len())
+    while low < high { let middle = (low + high) / 2; if look.spans[middle].0 <= row { low = middle + 1 } else { high = middle } }
+    if low == 0 { .None } else { .Some(low - 1) }
+}
+
+priv fn LogLook.before(look: LogLook, line: u64, row: u64) -> u64 {
+    let n: u64 = 0
+    for i in look.spans[line].0..row { n += look.rows[i].text.len() }
+    n
+}
+
+priv fn draw_lines(mut look: Look, mut v: ui.View<Msg>, text: u64, picture: |Look, LogLook, mut ui.View<Msg>, u64| -> ()) needs { Mac } {
+    let home = v.scope_id().child("log").bits
+    look.expect(home, text)
+    let mine = std.mem.replace(mut look.log, LogLook.new())
+    let faint = look.p.faint
+    v.stack("log", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        mine.reel.draw(faint, mut v, "rows", { by => scrub(by) }, { mut v, i => if mine.rows[i].kind == 'p' { picture(look, mine, mut v, i) } else { log_row(mut look, mut v, mine, i, home, text) } })
+    }
+    v.on_input { move e =>
+        if e.kind is .Wheel { dx, dy, .. } { return .Send(.Wheel { dx, dy }) }
+        look.reach(e, .Log, home, text,
+            { mut look, x, y, held =>
+                if mine.spans.is_empty() || (!held && (y < 0.0 || y + mine.reel.y >= mine.reel.tall())) { return .None }
+                let row = mine.reel.at(y)
+                let .Some(line) = mine.line_at(row) else { return if held { .Some(Hit { at: Caret { line: 0, at: 0 }, on_text: false }) } else { .None } }
+                if row >= mine.spans[line].1 { return if held { .Some(Hit { at: Caret { line, at: mine.before(line, mine.spans[line].1) }, on_text: false }) } else { .None } }
+                .Some(Hit { at: Caret { line, at: mine.before(line, row) + look.widths.letter_at(mine.rows[row].text, mono(CODE), x - EDGE) }, on_text: true })
+            },
+            { line => let out = ""; for i in mine.spans[line].0..mine.spans[line].1 { out.push(mine.rows[i].text) }; out },
+            { _, _ => "" })
+    }
+    look.log = move mine
+}
+
+pub fn State.taken_log(s: State, c: Selection) -> str {
+    let lines: Vec<str> = []
+    if s.test_of() is .Some(open) {
+        let .Some(x) = open.1.value else { return "" }
+        if c.of != std.hash.fnv1a("${open.0.path()} ") { return "" }
+        lines = test_lines(x)
+    } else {
+        let .Some(r) = s.run else { return "" }
+        let .Some(step) = s.step_of() else { return "" }
+        let .Some(id) = step.log else { return "" }
+        let .Some(come) = r.logs.get_view(id) else { return "" }
+        let .Some(l) = come.value else { return "" }
+        if c.of != log_text(r.id, id, l) { return "" }
+        lines = [x.text.clone() for x in l.lines]
+    }
+    let (a, b) = (c.start(), c.end())
+    let out: Vec<str> = []
+    for i in a.line..std.num.min(b.line + 1, lines.len()) { out.push(tabbed(lines[i], 0, if i == a.line { a.at } else { 0 }, if i == b.line { b.at } else { LINE_END })) }
+    joined(out)
+}
+
+priv fn test_lines(x: TestFailure) -> Vec<str> {
+    let out: Vec<str> = []
+    if !x.message.is_empty() { for l in x.message.split("\n") { out.push(l.clone()) } }
+    if !x.stack.is_empty() { for l in x.stack.split("\n") { out.push(l.clone()) } }
+    out
+}
+
+priv fn log_row(mut look: Look, mut v: ui.View<Msg>, log: LogLook, i: u64, home: u64, text: u64) needs { Mac } {
+    let q = look.p
+    let row = log.rows[i]
+    let mark: Option<Mark> = .None
+    let (at, ends): (u64, bool) = (0, false)
+    if look.selection is .Some(_) { if log.line_at(i) is .Some(line) { if i < log.spans[line].1 {
+        mark = look.mark(home, text, line)
+        if mark is .Some(_) { at = log.before(line, i); ends = i + 1 == log.spans[line].1 }
+    } } }
     let ink = match row.kind { 's' => q.good, 'c' => q.link, 'e' => q.bad, 'w' => q.warn, 'm' => q.muted, _ => q.text }
-    v.row("line", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(ui.Style { bg: .Some(if row.kind == 'e' { q.del } else { clear() }) }) }) { mut v => v.text_box("text", row.text, .Fill, .Fixed(16.0), v.style(ui.Style { font: mono(CODE), color: .Some(ink), skip_text_measure: true })) }
+    v.row("line", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(ui.Style { bg: .Some(if row.kind == 'e' { q.del } else { clear() }) }) }) { mut v =>
+        light(mut look, mut v, mark, at, row.text, mono(CODE), EDGE, LOG_ROW)
+        if ends { light_break(look, mut v, mark, EDGE + look.widths.of(row.text, mono(CODE)), LOG_ROW) }
+        v.text_box("text", row.text, .Fill, .Fixed(16.0), v.style(ui.Style { font: mono(CODE), color: .Some(ink), skip_text_measure: true }))
+    }
 }
 
 priv fn log_gap() -> LogLine { LogLine { text: "", kind: 'g' } }
@@ -364,25 +441,29 @@ priv fn lay_log(mut look: Look, l: StepLog, room: f32) needs { Mac } {
     let rows: Vec<LogLine> = [log_gap()]
     if l.skipped > 0 { rows.push(LogLine { text: "${plural(l.skipped, "earlier line")} not shown", kind: 'm' }) }
     let starts: Vec<u64> = [0]
-    for line in l.lines { starts.push(rows.len()); break_line(line.text, line.kind, most, mut rows) }
+    let spans: Vec<(u64, u64)> = []
+    for line in l.lines { let from = rows.len(); starts.push(from); break_line(line.text, line.kind, most, mut rows); spans.push((from, rows.len())) }
     rows.push(log_gap())
     let place = look.log.reel.place(look.log.starts)
     look.log.reel.fill([log_tall(row.kind) for row in rows])
     if look.log.starts.len() <= starts.len() { look.log.reel.go_back(place, starts) }
     look.log.starts = move starts
+    look.log.spans = move spans
     look.log.rows = move rows
 }
 
 priv fn lay_test(mut look: Look, x: TestFailure, room: f32) needs { Mac } {
     let most = letters_across(mut look, room)
     let rows: Vec<LogLine> = [log_gap()]
-    if !x.message.is_empty() { for line in x.message.split("\n") { break_line(line, 'e', most, mut rows) } }
+    let spans: Vec<(u64, u64)> = []
+    if !x.message.is_empty() { for line in x.message.split("\n") { let from = rows.len(); break_line(line, 'e', most, mut rows); spans.push((from, rows.len())) } }
     look.log.starts = []
     look.log.first_picture_row = rows.len()
     look.log.pictures_per_row = std.num.max(std.f32.floor((room + PICTURE_GAP) / (PICTURE_W + PICTURE_GAP)).to_u64(), 1)
     for _i in 0..(x.pictures.len() + look.log.pictures_per_row - 1) / look.log.pictures_per_row { rows.push(LogLine { text: "", kind: 'p' }) }
-    if !x.stack.is_empty() { for line in x.stack.split("\n") { break_line(line, ' ', most, mut rows) } }
+    if !x.stack.is_empty() { for line in x.stack.split("\n") { let from = rows.len(); break_line(line, ' ', most, mut rows); spans.push((from, rows.len())) } }
     rows.push(log_gap())
+    look.log.spans = move spans
     look.log.reel.fill([log_tall(row.kind) for row in rows])
     look.log.rows = move rows
 }

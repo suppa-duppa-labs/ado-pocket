@@ -19,6 +19,7 @@ export default defineConfig({
         'files.spec.ts',
         'conversation.spec.ts',
         'comments.spec.ts',
+        'selecting.spec.ts',
         'spaces.spec.ts',
         'links.spec.ts',
       ],

@@ -229,7 +229,7 @@ priv fn merge_form(mut look: Look, mut v: ui.View<Msg>, s: State, strategy: Stra
     let blocked = unmet(d)
     let p = look.p
     if d.conflicts {
-        notice(look, mut v, "conflicts", { mut v =>
+        notice(look.p, mut v, "conflicts", { mut v =>
             wrap(mut v, "what", "Conflicts with ${d.target}", semibold(BODY), p.text)
             for i in 0..d.conflictFiles.len() { v.text_box("file$i", d.conflictFiles[i], .Fill, .Hug, v.style(ui.Style { font: mono(CODE), color: .Some(p.muted) })) }
         })

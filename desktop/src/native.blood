@@ -30,6 +30,7 @@ pub extern service Mac {
     fn permission_settings() = "pocket_permission_settings"
     fn view_menu(smaller: i32, usual: i32, larger: i32) = "pocket_view_menu"
     fn go_menu(back: i32, forward: i32) = "pocket_go_menu"
+    fn edit_menu(copy: i32) = "pocket_edit_menu"
 }
 
 pub enum Arrival {
@@ -46,6 +47,7 @@ pub enum Arrival {
     CopyLink
     Travel { forward: bool }
     Permission { now: Permission }
+    Copy
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -66,6 +68,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         11 => .CopyLink
         12 => .Travel { forward: status == 1 }
         13 => .Permission { now: match status { 0 => .Unasked, 1 => .Denied, _ => .Granted } }
+        14 => .Copy
         _ => .Look
     })
 }

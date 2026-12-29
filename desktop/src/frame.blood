@@ -10,7 +10,8 @@ pub fn draw(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     look.anchors = []
     let p = look.p
     keys(look, mut v, s)
-    look.marked = .None
+    look.selection = s.selection.clone()
+    look.offers = .None
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_bar(mut look, mut v, s)
@@ -50,7 +51,7 @@ priv fn keys(look: Look, mut v: ui.View<Msg>, s: State) {
     if reviews { v.key(.Char('f'), cmd, .SearchCode { text: "" }) }
     if !typing.is_empty() || s.filtering || s.finding { return }
     if reviews { v.key(.Char('/'), ui.Mods {}, .SearchCode { text: "" }) }
-    if look.marked is .Some(m) { v.key(.Char('c'), cmd, .Do { order: .Copy { text: m.text.clone() } }) }
+    if s.has_selection() { v.key(.Char('c'), cmd, .CopySelected) }
     else if s.pr is .Some(p) { if p.pick is .Some(_) && !s.reading() { v.key(.Char('c'), cmd, .CopyLines) } }
     v.key(.Char('j'), ui.Mods {}, .Step { down: true })
     v.key(.Char('k'), ui.Mods {}, .Step { down: false })

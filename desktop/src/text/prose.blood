@@ -19,7 +19,11 @@ pub struct Setting {
     priv pieces: Vec<Piece> = []
     pub lines: u64 = 1
     pub widest: f32 = 0.0
+    priv starts: Vec<u64> = []
+    priv begins: Vec<u64> = [0]
 }
+
+pub struct Lit { priv parts: Vec<(u64, f32, f32)> = [], priv ends: Vec<(u64, f32)> = [], priv ink: ui.Color = ui.Color.clear() }
 
 priv const CODE_PAD: f32 = 3.5
 
@@ -58,6 +62,8 @@ priv fn breaks(text: str, before: u64, at: u64) -> bool {
 
 pub fn set_runs(mut widths: Widths, move runs: Vec<Run>, width: f32) -> Setting needs { Mac } {
     let s = Setting { runs: move runs }
+    let long: u64 = 0
+    for r in s.runs { s.starts.push(long); long += r.text.len() }
     let line: u64 = 0
     let x: f32 = 0.0
     // A line made by wrapping drops the spaces it starts with; one the text starts keeps them.
@@ -73,7 +79,7 @@ pub fn set_runs(mut widths: Widths, move runs: Vec<Run>, width: f32) -> Setting 
             let new_word = ended || kind == ' ' || kind == '\n' || (at > 0 && breaks(s.runs[r].text, char_start(s.runs[r].text, at - 1), at))
             if new_word && !word.is_empty() {
                 let wide = total(word)
-                if x > 0.0 && x + total(gap) + wide > width { line += 1; x = 0.0; wrapped = true }
+                if x > 0.0 && x + total(gap) + wide > width { line += 1; x = 0.0; wrapped = true; s.begins.push(s.starts[word[0].run] + word[0].from) }
                 if !(wrapped && x == 0.0) { for p in gap { s.place(p, line, mut x) } }
                 gap = []
                 if wide > width - x && wide > width {
@@ -85,7 +91,7 @@ pub fn set_runs(mut widths: Widths, move runs: Vec<Run>, width: f32) -> Setting 
                 word = []
             }
             if ended { break }
-            if kind == '\n' { gap = []; line += 1; x = 0.0; wrapped = false; at += 1; continue }
+            if kind == '\n' { gap = []; line += 1; s.begins.push(s.starts[r] + at + 1); x = 0.0; wrapped = false; at += 1; continue }
             let end = next_char(s.runs[r].text, at)
             if kind == ' ' {
                 while end < len && s.runs[r].text.byte(end) == ' ' { end += 1 }
@@ -126,10 +132,73 @@ priv fn Setting.split_word(mut s: Setting, mut widths: Widths, p: Piece, width: 
     while at < p.to {
         let end = next_char(s.runs[p.run].text, at)
         let w = widths.of(s.runs[p.run].text[at..end], s.runs[p.run].font)
-        if x > 0.0 && x + w > width { line += 1; x = 0.0 }
+        if x > 0.0 && x + w > width { line += 1; x = 0.0; s.begins.push(s.starts[p.run] + at) }
         s.place(Piece { run: p.run, from: at, to: end, w, line: 0 }, line, mut x)
         at = end
     }
+}
+
+pub fn Setting.text(s: Setting) -> str {
+    let out = ""
+    for r in s.runs { out.push(r.text) }
+    out
+}
+
+pub fn Setting.spot(s: Setting, mut widths: Widths, x: f32, y: f32, line_h: f32) -> (u64, Option<str>) needs { Mac } {
+    let line = std.num.min(std.num.max(y / line_h, 0.0).to_u64(), s.lines - 1)
+    let at = s.begins[line]
+    let left: f32 = 0.0
+    for p in s.pieces {
+        if p.line < line { continue }
+        if p.line > line { break }
+        let run = s.runs[p.run]
+        if x < left + p.w { return (s.starts[p.run] + p.from + widths.letter_at(run.text[p.from..p.to], run.font, x - left - run.pad_before(p)), if x >= 0.0 { run.link.clone() } else { .None }) }
+        left += p.w
+        at = s.starts[p.run] + p.to
+    }
+    (at, .None)
+}
+
+priv fn Run.pad_before(r: Run, p: Piece) -> f32 { if !(r.fill is .None) && p.from == 0 { CODE_PAD } else { 0.0 } }
+
+pub fn Setting.lit(s: Setting, mut widths: Widths, m: Mark, ink: ui.Color) -> Lit needs { Mac } {
+    let out = Lit { ink }
+    let ends: Vec<f32> = [0.0 for _ in 0..s.lines]
+    for i in 0..s.pieces.len() {
+        let p = s.pieces[i]
+        ends[p.line] += p.w
+        let run = s.runs[p.run]
+        let start = s.starts[p.run]
+        let (from, to) = (std.num.max(m.from, start + p.from), std.num.min(m.to, start + p.to))
+        if from >= to { continue }
+        let pad = run.pad_before(p)
+        let left = if from == start + p.from { 0.0 } else { pad + widths.of(run.text[p.from..from - start], run.font) }
+        let right = if to == start + p.to { p.w } else { pad + widths.of(run.text[p.from..to - start], run.font) }
+        out.parts.push((i, left, right - left))
+    }
+    let text = s.text()
+    for line in 0..s.lines {
+        let last = line + 1 == s.lines
+        let at = if last { text.len() } else { s.begins[line + 1] - 1 }
+        if (if last { m.breaks } else { text.byte(at) == '\n' && at >= m.from && at < m.to }) { out.ends.push((line, ends[line])) }
+    }
+    out
+}
+
+pub fn Widths.letter_at(mut w: Widths, text: str, font: ui.Font, x: f32) -> u64 needs { Mac } {
+    if x <= 0.0 || text.is_empty() { return 0 }
+    if is_mono(font) && plain(text) { return std.num.min((x / w.of("0", font) + 0.5).to_u64(), text.len()) }
+    let bytes = std.bytes.of_str(text)
+    let stops: Vec<u64> = [0]
+    while stops[stops.len() - 1] < text.len() { stops.push(ui.next_utf8_cluster(bytes, stops[stops.len() - 1], text.len())) }
+    let (low, high): (u64, u64) = (0, stops.len() - 1)
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if w.of(text[0..stops[middle]], font) <= x { low = middle } else { high = middle }
+    }
+    if high == low { return stops[low] }
+    let (before, after) = (w.of(text[0..stops[low]], font), w.of(text[0..stops[high]], font))
+    if x - before < after - x { stops[low] } else { stops[high] }
 }
 
 pub fn shorten(text: str, most: u64) -> str {
@@ -177,20 +246,23 @@ priv fn char_start(text: str, at: u64) -> u64 {
     from
 }
 
-pub fn Setting.draw(s: Setting, mut v: ui.View<Msg>, key: str, line_h: f32, justify: ui.Justify, from: u64, to: u64, press: |str| -> Option<Msg>) {
+pub fn Setting.draw(s: Setting, mut v: ui.View<Msg>, key: str, line_h: f32, justify: ui.Justify, from: u64, to: u64, press: |str| -> Option<Msg>, lit: Lit = Lit {}) {
     v.col(key, ui.Box {}) { mut v =>
         let at: u64 = 0
         while at < s.pieces.len() && s.pieces[at].line < from { at += 1 }
         for line in from..std.num.min(to, s.lines) {
             let end = at
             while end < s.pieces.len() && s.pieces[end].line == line { end += 1 }
-            v.row_ix(line, ui.Box { h: .Fixed(line_h), align: .Center, justify }) { mut v => for i in at..end { piece(mut v, i, s.runs[s.pieces[i].run], s.pieces[i], press) } }
+            v.row_ix(line, ui.Box { h: .Fixed(line_h), align: .Center, justify }) { mut v =>
+                for e in lit.ends { if e.0 == line { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: e.1, y: 0.0, w: BREAK_WIDE, h: line_h }, fill: lit.ink }) } }
+                for i in at..end { piece(mut v, i, s.runs[s.pieces[i].run], s.pieces[i], press, line_h, lit) }
+            }
             at = end
         }
     }
 }
 
-priv fn piece(mut v: ui.View<Msg>, i: u64, run: Run, p: Piece, press: |str| -> Option<Msg>) {
+priv fn piece(mut v: ui.View<Msg>, i: u64, run: Run, p: Piece, press: |str| -> Option<Msg>, line_h: f32, lit: Lit) {
     let style = v.style(ui.Style { font: run.font, color: .Some(run.ink), skip_text_measure: true })
     let left: f32 = 0.0
     if !(run.fill is .None) && p.from == 0 { left = CODE_PAD }
@@ -201,6 +273,7 @@ priv fn piece(mut v: ui.View<Msg>, i: u64, run: Run, p: Piece, press: |str| -> O
             v.rect("fill", ui.Box { h: .Fixed(h), style: v.style(ui.Style { bg: .Some(fill), radius: 4.0 }) })
         }
         v.row("at", ui.Box { pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            for x in lit.parts { if x.0 == i { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x.1, y: 0.0, w: x.2, h: line_h }, fill: lit.ink, pin_y: .Center }) } }
             v.text_box("text", run.text[p.from..p.to], .Fixed(p.w + 1.0), .Fixed(h), style)
         }
         if run.struck { v.col("line", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(run.ink) }) }) } }

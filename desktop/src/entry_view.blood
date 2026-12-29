@@ -74,7 +74,7 @@ priv fn needs_tailscale(look: Look, mut v: ui.View<Msg>, missing: str) {
         "https" => ("Tailscale needs HTTPS certificates turned on", "Open Tailscale settings", TAILSCALE_DNS_PAGE)
         _ => ("Tailscale is not connected on this Mac", "", "")
     }
-    notice(look, mut v, "needs", { mut v =>
+    notice(look.p, mut v, "needs", { mut v =>
         wrap(mut v, "what", text, regular(BODY), look.p.text)
         if !act.is_empty() { button(look, mut v, "go", act, .Primary, .Do { order: .Browse { url: page.clone() } }) }
     })

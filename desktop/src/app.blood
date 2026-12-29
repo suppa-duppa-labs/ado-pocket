@@ -32,6 +32,7 @@ pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if g.fd >= 0 { sh.fd(g.fd, .Nothing) }
     sh.every("tick", std.time.seconds(if s.watches_run() { 4 } else { 30 }), .Tick)
     if s.carries() { sh.every("carry", std.time.millis(16), .Haul) }
+    if s.selection is .Some(c) { if c.held { sh.every("pull", std.time.millis(16), .Nothing) } }
     if s.is_collecting() { sh.every("search", std.time.seconds(3), .Search) }
     if s.shows_phone() { sh.every("phone", std.time.seconds(2), .PhoneLook) }
     sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look })
@@ -49,6 +50,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
     s.still = Mac.still() == 1
     if !r.next(mut s, { s, mut sh => declare(s, g, mut sh) }, { _, s, mut v => draw(mut look, mut v, s) }, { mut s, move m, mut c => update(mut s, move m, mut c) }) { return false }
     while next_arrival() is .Some(a) { arrived(mut r, mut s, mut look, mut g, a) }
+    tend_selection(mut r, mut s, mut look)
     carry_out(mut r, mut s, mut look, mut g)
     if s.spare.is_empty() { s.spare = random_name() }
     if g.live {
@@ -56,6 +58,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         Mac.drag_areas(look.bar.left * zoom, look.bar.left_w * zoom, look.bar.right * zoom, look.bar.right_w * zoom, BAR)
         Mac.view_menu(if s.prefs.size != SIZES[0] { 1 } else { 0 }, if s.prefs.size != USUAL { 1 } else { 0 }, if s.prefs.size != SIZES[SIZES.len() - 1] { 1 } else { 0 })
         Mac.go_menu(if s.can_travel(false) { 1 } else { 0 }, if s.can_travel(true) { 1 } else { 0 })
+        Mac.edit_menu(if s.can_copy() { 1 } else { 0 })
         if !g.staying { Mac.stay(); g.staying = true }
         while (try { ui.desktop.poll_notification_click()? } catch { _ => .None }) is .Some(path) { post(mut r, mut s, .Clicked { path }) }
         let n = if !s.prefs.notify { 0 } else if s.spaces.len() > 1 { s.waits_in_all() } else { s.waiting_review() + s.waiting_runs() }
@@ -102,6 +105,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .Travel { forward } => post(mut r, mut s, .Travel { forward })
         .CopyLink => post(mut r, mut s, .CopyLink { url: s.open_link() })
         .Permission { now } => post(mut r, mut s, .Permission { now })
+        .Copy => post(mut r, mut s, .CopySelected)
     }
 }
 
@@ -164,8 +168,10 @@ priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
     let later = std.mem.replace(mut s.later, [])
     for w in later { if look.spots.lookup_str(w.0) is .Some(id) { post(mut r, mut s, .FocusAt { id }) } else if w.1 > 0 { s.later.push((w.0.clone(), w.1 - 1)) } }
     if !s.later.is_empty() { r.wake_now(); r.invalidate(ui.app.MAIN) }
+    if s.copying { copy_chosen(mut s, look) }
     let orders = std.mem.replace(mut s.orders, [])
     for o in orders { obey(mut r, mut s, mut look, mut g, o) }
+    if !s.orders.is_empty() { r.wake_now() }
     for id in s.net.drop { Mac.cancel(id) }
     s.net.drop = []
     let out = std.mem.replace(mut s.net.out, [])
@@ -187,7 +193,8 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
     match o {
         .Browse { url } => if g.live { let _ = try ui.desktop.open_url(url) } else { g.opened.push(url.clone()) }
         .BrowseElsewhere { url } => if g.live { Mac.browse(url) } else { g.opened.push(url.clone()) }
-        .Copy { text } => { let _ = r.with_window(ui.app.MAIN, { mut w => let _ = w.clipboard_write(text) }) }
+        .Copy { text } => if g.live { let _ = r.with_window(ui.app.MAIN, { mut w => let _ = w.clipboard_write(text) }) } else { g.opened.push("copy $text") }
+        .CopySelected => copy_chosen(mut s, look)
         .Share { title, url, at } => if g.live { Mac.share(title, url, at.x * s.zoom(), (at.y + at.h) * s.zoom()) } else { g.opened.push("share $url") }
         .PasteInto { area } => paste(mut r, mut s, area)
         .PickImage { area } => {

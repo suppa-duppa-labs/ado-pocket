@@ -4,6 +4,7 @@
 # first asks for it. Then opens links to a stand-in Azure DevOps while the app is signed out, running, without its
 # window and not running, and links the browser has to get. Copies and shares the link of a pull request in between,
 # also at the largest and the smallest size.
+# Selects lines of a log and copies them with the key, a right click and the menu.
 # Goes back and forward with the title bar, the keys, the menu and a mouse.
 # Last, drags a ticket on the board and takes it back, and narrows the board to the current sprint.
 set -euo pipefail
@@ -224,6 +225,23 @@ open "ado-pocket://dev.azure.com/ACME/web%20shop/_build/results?view=logs&buildI
 within 10 asked builds/9002/logs/
 sleep 2
 picture link-log
+
+copied_log() { [[ "$(pbpaste)" == *PASSED*$'\n'*test_value_* ]]; }
+mouse left 640 200 MouseMoved LeftMouseDown
+mouse left 700 230 LeftMouseDragged
+mouse left 800 260 LeftMouseDragged LeftMouseUp
+picture log-selected
+keys c
+within 5 copied_log
+pbcopy < /dev/null
+press left 700 225 right
+sleep 1
+picture log-menu
+press left 720 239
+within 5 copied_log
+pbcopy < /dev/null
+osascript -e 'tell application "System Events" to tell process "ADO Pocket" to click menu item "Copy" of menu 1 of menu bar item "Edit" of menu bar 1'
+within 5 copied_log
 
 press left 26 26
 within 5 has_windows 0

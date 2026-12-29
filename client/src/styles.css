@@ -2205,6 +2205,7 @@ button.failed-tests-more:hover {
   left: 6px;
   color: var(--muted);
   user-select: none;
+  -webkit-user-select: none;
 }
 .ln[data-t="-"] .c::before {
   content: "-";
@@ -2249,6 +2250,12 @@ button.failed-tests-more:hover {
 .pair .ln {
   min-width: 0;
 }
+.diff[data-from="left"] .pair .ln:last-child,
+.diff[data-from="right"] .pair .ln:first-child,
+.diff:is([data-from="left"], [data-from="right"], [data-from="both"]) .line-notes {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .pair .ln:first-child {
   --right: 0px;
   border-right: 1px solid var(--line);
@@ -2260,6 +2267,8 @@ button.failed-tests-more:hover {
   min-height: 24px;
   background: var(--gap);
   color: var(--muted);
+  user-select: none;
+  -webkit-user-select: none;
 }
 .gap-buttons {
   position: sticky;
@@ -2561,6 +2570,8 @@ button.failed-tests-more:hover {
   color: var(--muted);
   font-style: normal;
   text-align: right;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .composer {

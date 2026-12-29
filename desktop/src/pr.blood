@@ -240,11 +240,14 @@ pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs {
     }
 }
 
-pub fn chip(look: Look, mut v: ui.View<Msg>, key: str, text: str) { v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(look.p.button), radius: 5.0 }) }) { mut v => say(mut v, "text", text, mono(CODE), look.p.text) } }
+pub fn chip(mut look: Look, mut v: ui.View<Msg>, key: str, text: str, whole: str) needs { Mac } {
+    let ink = look.p.text
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(look.p.button), radius: 5.0 }) }) { mut v => readable(mut look, mut v, "text", text, whole, mono(CODE), ink) }
+}
 
-pub fn notice(look: Look, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> (), icon: str = "alert") {
-    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { border: .Some(look.p.warn.with_alpha(0.6)), border_w: 1.0, radius: 8.0 }) }) { mut v =>
-        symbol(mut v, "icon", icon, 15.0, look.p.warn)
+pub fn notice(q: Palette, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> (), icon: str = "alert") {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { border: .Some(q.warn.with_alpha(0.6)), border_w: 1.0, radius: 8.0 }) }) { mut v =>
+        symbol(mut v, "icon", icon, 15.0, q.warn)
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v => body(mut v) }
     }
 }
@@ -252,7 +255,7 @@ pub fn notice(look: Look, mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>
 priv fn head(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
     let q = look.p
     v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        v.text_box("text", d.title, .Fixed(wide - 76.0), .Hug, v.style(ui.Style { font: semibold(TITLE), color: .Some(q.text) }))
+        readable(mut look, mut v, "text", d.title, d.title, semibold(TITLE), q.text, wide - 76.0)
         v.spacer("mid", .Fill, .Fixed(1.0))
         if p.following.canFollow || p.following.following { follow_button(look, mut v, s, "/api/prs/${d.id}", p.following.following, "Follow to production", "Following to production") }
         menu_button(look, mut v, "more", "kebab-horizontal", "Pull request", .Pr)
@@ -268,20 +271,21 @@ priv fn head(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDeta
     }
     v.row("branches", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
         let into = look.widths.cut(d.target, mono(CODE), wide * 0.35)
-        chip(look, mut v, "source", look.widths.cut(d.source, mono(CODE), wide - look.widths.of(into, mono(CODE)) - 60.0))
+        let from = look.widths.cut(d.source, mono(CODE), wide - look.widths.of(into, mono(CODE)) - 60.0)
+        chip(mut look, mut v, "source", from, d.source)
         symbol(mut v, "to", "arrow-right", 13.0, q.muted)
-        chip(look, mut v, "target", into)
+        chip(mut look, mut v, "target", into, d.target)
     }
     v.spacer("under", .Fill, .Fixed(12.0))
     if d.conflicts {
         look.anchors.push(("conflicts", v.scope_id().child("conflicts")))
-        notice(look, mut v, "conflicts", { mut v =>
+        notice(q, mut v, "conflicts", { mut v =>
             wrap(mut v, "what", "Conflicts in ${plural(d.conflictFiles.len(), "file")}", semibold(BODY), q.text)
-            for i in 0..d.conflictFiles.len() { v.text_box("file$i", d.conflictFiles[i], .Fill, .Hug, v.style(ui.Style { font: mono(CODE), color: .Some(q.muted) })) }
+            for i in 0..d.conflictFiles.len() { readable(mut look, mut v, "file$i", d.conflictFiles[i], d.conflictFiles[i], mono(CODE), q.muted, wide - 51.0) }
         })
         v.spacer("conflicts-gap", .Fill, .Fixed(14.0))
     } else if d.mergeError is .Some(why) {
-        notice(look, mut v, "merge-error", { mut v => wrap(mut v, "what", why, regular(BODY), q.text) })
+        notice(q, mut v, "merge-error", { mut v => readable(mut look, mut v, "what", why, why, regular(BODY), q.text, wide - 51.0) })
         v.spacer("error-gap", .Fill, .Fixed(14.0))
     }
     if !d.description.is_empty() { let _ = draw_text(mut look, mut v, "description", with_names(d.description, d.mentions, true), wide) }
