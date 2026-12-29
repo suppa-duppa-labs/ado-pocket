@@ -8,11 +8,21 @@ type Handler = {
   match: (url: URL, from: { opener: { bundleId: string } | null }) => boolean;
   browser: string;
 };
-const settings = async (): Promise<{ defaultBrowser: string; handlers: Handler[] }> => {
+type Settings = { defaultBrowser: string; handlers: Handler[] };
+const inReadme = async (): Promise<Settings> => {
   const [, code = ''] = /```js\n([^`]*pocket[^`]*)```/.exec(await read('README.md')) ?? [];
   return new Function(code.replace('export default', 'return'))();
 };
-const opens = async (address: string, opener: string | null = 'com.tinyspeck.slackmacgap') => {
+const bySwitch = async (): Promise<Settings> => {
+  const [, rule = ''] = /RULE: str = r#"([^"]*)"#/.exec(await read('desktop/src/finicky.blood')) ?? [];
+  const added = rule.replaceAll('ORGANIZATIONS', 'globex|acme');
+  return new Function(`adoPocket = { defaultBrowser: 'Safari' };${added}return adoPocket;`)();
+};
+const opens = async (
+  settings: () => Promise<Settings>,
+  address: string,
+  opener: string | null = 'com.tinyspeck.slackmacgap',
+) => {
   const { defaultBrowser, handlers } = await settings();
   const from = { opener: opener ? { bundleId: opener } : null };
   return handlers.find((h) => h.match(new URL(address), from))?.browser ?? defaultBrowser;
@@ -20,7 +30,12 @@ const opens = async (address: string, opener: string | null = 'com.tinyspeck.sla
 
 const shop = 'https://dev.azure.com/acme/Web%20Shop';
 
-test('the settings in the README send what the app shows to the app', async () => {
+const both = [
+  ['the settings in the README', inReadme],
+  ['the rule of the switch', bySwitch],
+] as const;
+
+test.each(both)('%s: what the app shows goes to the app', async (_, settings) => {
   for (const address of [
     `${shop}/_git/app/pullrequest/101?_a=files`,
     `${shop}/_git/app/commit/${'ab'.repeat(20)}?refName=refs%2Fheads%2Fmain`,
@@ -39,13 +54,13 @@ test('the settings in the README send what the app shows to the app', async () =
     'https://acme.visualstudio.com/_workitems/edit/12',
     'https://acme.visualstudio.com/DefaultCollection/Web%20Shop/_workitems/edit/12',
   ]) {
-    expect([address, await opens(address)]).toEqual([address, pocket]);
-    expect([address, await opens(address, null)]).toEqual([address, pocket]);
-    expect([address, await opens(address, pocket)]).toEqual([address, 'Safari']);
+    expect([address, await opens(settings, address)]).toEqual([address, pocket]);
+    expect([address, await opens(settings, address, null)]).toEqual([address, pocket]);
+    expect([address, await opens(settings, address, pocket)]).toEqual([address, 'Safari']);
   }
 });
 
-test('the settings in the README leave every other link to the browser', async () => {
+test.each(both)('%s: every other link goes to the browser', async (_, settings) => {
   for (const address of [
     shop,
     `${shop}/_workitems`,
@@ -68,7 +83,7 @@ test('the settings in the README leave every other link to the browser', async (
     'https://other.visualstudio.com/_workitems/edit/12',
     'https://example.com/https://dev.azure.com/acme/_workitems/edit/12',
   ])
-    expect([address, await opens(address)]).toEqual([address, 'Safari']);
+    expect([address, await opens(settings, address)]).toEqual([address, 'Safari']);
 });
 
 test('the Mac app claims no web addresses, so any default browser keeps them', async () => {

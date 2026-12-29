@@ -9,7 +9,7 @@ pub fn main() -> u8 {
         let prefs = recall(home)
         if !tied.is_empty() { prefs.account = .server; prefs.server = tied.clone() }
         let feed = if tied.is_empty() { std.sys.Env.var("ADO_POCKET_FEED") ?? FEED } else { "" }
-        let g = Rig { fd: Mac.start(), home: home.clone(), name: name.clone(), feed, engine: app_file("../Helpers/ado-pocket-engine"), web: app_file("web") }
+        let g = Rig { fd: Mac.start(), home: home.clone(), person: if tied.is_empty() { std.sys.Env.var("HOME") ?? "" } else { "" }, name: name.clone(), feed, engine: app_file("../Helpers/ado-pocket-engine"), web: app_file("web") }
         if !app_info("PocketCookie").is_empty() { g.cookie = app_info("PocketCookie") }
         let secrets = if tied.is_empty() { [(id.clone(), secret_of(name, key_of(id))) for id in keyed(prefs)] } else { [] }
         secrets.retain({ x => !x.1.is_empty() })

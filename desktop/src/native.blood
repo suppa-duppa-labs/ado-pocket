@@ -31,6 +31,10 @@ pub extern service Mac {
     fn view_menu(smaller: i32, usual: i32, larger: i32) = "pocket_view_menu"
     fn go_menu(back: i32, forward: i32) = "pocket_go_menu"
     fn edit_menu(copy: i32) = "pocket_edit_menu"
+    fn finicky(mut out: [u8]) -> i32 = "pocket_finicky"
+    fn browser(mut out: [u8]) -> i32 = "pocket_browser"
+    /// 2 when a configuration of Finicky opens an address in this app, 1 when it does not, and 0 when it cannot be read.
+    fn finicky_opens(text: [u8], url: [u8]) -> i32 = "pocket_finicky_opens"
 }
 
 pub enum Arrival {
@@ -123,6 +127,19 @@ pub fn random_secret() -> str needs { Mac } {
 pub fn app_info(key: str) -> str needs { Mac } {
     let out: Vec<u8> = std.Vec.filled(512, 0u8)
     let n = Mac.info(key, mut out)
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
+}
+
+/// Empty when Finicky is not installed.
+pub fn finicky_version() -> str needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(64, 0u8)
+    let n = Mac.finicky(mut out)
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
+}
+
+pub fn default_browser() -> str needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(256, 0u8)
+    let n = Mac.browser(mut out)
     std.text.from_utf8_lossy(out[0..n.to_u64()])
 }
 

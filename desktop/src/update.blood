@@ -73,7 +73,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Updated { ok, why } => updated(mut s, ok, why)
         .Clicked { path } => clicked(mut s, path)
         .Window { focused } => {
-            if focused && !s.focused { s.orders.push(.Permission { ask: false }) }
+            if focused && !s.focused { s.orders.push(.Permission { ask: false }); if s.sheets.find_index({ x => x is .Settings }) is .Some(_) { s.orders.push(.ReadLinks) } }
             s.focused = focused
             if !focused { s.let_go(.None) }
         }
@@ -84,6 +84,7 @@ pub fn handle(mut s: State, move m: Msg) {
             s.ask_permission()
         }
         .PermissionSettings => { s.prefs.toldBlocked = true; s.orders.push(.PermissionSettings) }
+        .TurnLinks { on } => s.orders.push(.TurnLinks { on })
         .FocusAt { .. } => {}
         .Say { text, bad } => s.say(text, bad)
 
@@ -196,7 +197,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .OpenMenu { at, menu } => s.menu = .Some(menu_of(s, at, menu))
         .CloseMenu => s.menu = .None
         .Choose { at } => choose(mut s, at)
-        .Open { sheet } => { s.menu = .None; s.pin = .None; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
+        .Open { sheet } => { s.menu = .None; s.pin = .None; if sheet is .Settings { s.orders.push(.ReadLinks) }; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
         .Swap { sheet } => { let _ = s.sheets.try_pop(); s.sheets.push(sheet.clone()) }
         .Close => s.shut()
         .CloseAll => while !s.sheets.is_empty() { s.shut() }

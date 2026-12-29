@@ -293,6 +293,9 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
             }
         } else { switch_row(look, mut v, "notify", "Notifications", was.notify, .Change { prefs: Prefs { notify: !was.notify, ..was.clone() } }) }
     }
+    if s.tied.is_empty() && !s.organizations().is_empty() {
+        v.col("links", boxed(look, mut v)) { mut v => switch_row(look, mut v, "here", "Open Azure DevOps links here", s.links_here, .TurnLinks { on: !s.links_here }) }
+    }
     v.col("look", boxed(look, mut v)) { mut v =>
         v.row("text-size", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
             fit(mut v, "label", "Text size", regular(BODY), p.text)

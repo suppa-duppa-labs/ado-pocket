@@ -197,6 +197,16 @@ priv fn State.is_home(s: State, link: AzureLink) -> Option<bool> {
     .Some(s.spaces_of(link).contains(x.id))
 }
 
+/// The organizations of the spaces, or of the project that a server without spaces shows.
+pub fn State.organizations(s: State) -> Vec<str> {
+    let all: Vec<str> = []
+    for x in s.spaces {
+        let name = if x.organization.is_empty() { let home = if s.home.is_empty() { s.named_home() } else { s.home.clone() }; home[0..home.find("/") ?? home.len()].clone() } else { x.organization.clone() }
+        if !name.is_empty() && all.find_index({ a => std.text.eq_fold(a, name) }) is .None { all.push(name) }
+    }
+    all
+}
+
 priv fn State.project_url(s: State) -> str { match s.session { .Some(x) => x.projectUrl.clone(), .None => "" } }
 priv fn State.named_home(s: State) -> str { match azure_link(s.project_url()) { .Some(x) => x.home.clone(), .None => "" } }
 

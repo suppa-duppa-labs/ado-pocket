@@ -1,0 +1,104 @@
+namespace pocket
+
+priv const HERS: str = r#"const work = ['*.corp.example/*'];
+
+export default {
+  defaultBrowser: { name: 'Google Chrome', profile: 'Work' },
+  handlers: [
+    { match: work, browser: 'Firefox' },
+    { match: /meet/, browser: 'Google Meet' },
+  ],
+};
+"#
+priv const BY_README: str = r#"const pocket = 'io.github.suppa-duppa-labs.ado-pocket';
+const ticket = /^https:\/\/(dev\.azure\.com\/acme|acme\.visualstudio\.com)\/([^?#]*\/)?_workitems\/edit\/\d+/i;
+export default {
+  defaultBrowser: 'Safari',
+  handlers: [{ match: (url, { opener }) => ticket.test(url.href) && opener?.bundleId !== pocket, browser: pocket }],
+};
+"#
+
+priv fn writes(text: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write("/me/.finicky.js", [b for b in std.bytes.of_str(text)]) }
+priv fn reads(path: str = "/me/.finicky.js") -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+test "the rule goes into a configuration and comes out of it byte for byte" {
+    for text in [HERS, BY_README, "export default {}", "// mine\r\nexport default {\r\n};\r\n", "export default {} // no line after this", "const c = {};\nexport default c;\n\n\n"] {
+        let .Some(with) = with_rule(text, ["acme", "globex-2"]) else { assert false; return }
+        assert with.contains("(acme|globex-2)") && !with.contains("ORGANIZATIONS")
+        assert without_rule(with) == .Some(text.clone())
+        assert without_rule("$with// more\n") == .Some("$text// more\n")
+        assert with_rule(with, ["acme"]) is .None
+    }
+}
+
+test "a configuration of another shape is refused" {
+    for text in ["module.exports = {};\n", "export default {};\nexport default {};\n", "  export default {};\n", "", "const adoPocket = 1;\nexport default {};\n"] { assert with_rule(text, ["acme"]) is .None }
+    assert with_rule(HERS, []) is .None && with_rule(HERS, ["a.b"]) is .None && with_rule(HERS, ["a/.*"]) is .None
+    let with = with_rule(HERS, ["acme"]) ?? ""
+    assert without_rule(with.replace("adoPocket = {", "{")) is .None
+    assert without_rule(with.replace("// ADO Pocket: to here", "")) is .None
+}
+
+test "Finicky reads the configuration with the rule, and only the links of the organizations change" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        writes(HERS)
+        assert !links_come_here("/me", ["acme"])
+        assert bring_links("/me", ["acme", "globex"], "com.apple.Safari") == ""
+        assert links_come_here("/me", ["acme", "globex"]) && !links_come_here("/me", ["acme", "other"])
+        assert reads("/me/.finicky.js.before-ado-pocket") == HERS
+        for (url, to) in [("https://dev.azure.com/acme/x/_git/app/pullrequest/1", 2i32), ("https://globex.visualstudio.com/x/_workitems/edit/12", 2), ("https://dev.azure.com/acme/x", 1), ("https://a.corp.example/x", 1)] { assert Mac.finicky_opens(reads(), url) == to }
+        assert bring_links("/me", ["acme", "other"], "com.apple.Safari") == "" && links_come_here("/me", ["other"]) && !links_come_here("/me", ["globex"])
+        assert send_links_back("/me", "com.apple.Safari") == ""
+        assert reads() == HERS && reads("/me/.finicky.js.before-ado-pocket") == ""
+    }
+}
+
+test "without a configuration one is made with the browser of now, and taken away again" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me/.config")?
+        assert bring_links("/me", ["acme"], "com.google.Chrome") == "" && links_come_here("/me", ["acme"])
+        assert reads().contains("defaultBrowser: 'com.google.Chrome'")
+        assert send_links_back("/me", "com.google.Chrome") == "" && finicky_file("/me") is .Missing
+        assert bring_links("/me", ["acme"], "se.johnste.finicky") == "" && reads().contains("defaultBrowser: 'com.apple.Safari'")
+        assert send_links_back("/me", "se.johnste.finicky") == ""
+        assert reads() == "export default {\n  defaultBrowser: 'com.apple.Safari',\n};\n"
+        let _ = try std.sys.Fs.remove("/me/.finicky.js")
+        let _ = try std.sys.Fs.write("/me/.config/finicky.ts", [b for b in std.bytes.of_str("export default {}")])
+        assert bring_links("/me", ["acme"], "com.google.Chrome") != "" && finicky_file("/me") is .Missing
+    }
+}
+
+test "what cannot be changed safely stays as it is, and so does a rule written by hand" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        for text in ["module.exports = { defaultBrowser: 'Safari' };\n", "/*\nexport default {};\n*/\n", "export default { defaultBrowser: 'Safari', };;(\n", "export default {};\n", "export default Object.freeze({ defaultBrowser: 'Safari' });\n", "import x from 'y';\nexport default { defaultBrowser: 'Safari' };\n"] {
+            writes(text)
+            assert bring_links("/me", ["acme"], "com.apple.Safari") != "" && reads() == text
+            assert reads("/me/.finicky.js.before-ado-pocket") == ""
+        }
+        writes(BY_README)
+        assert links_come_here("/me", ["acme"]) && !links_come_here("/me", ["acme", "globex"])
+        assert send_links_back("/me", "se.johnste.finicky") != "" && reads() == BY_README
+        assert bring_links("/me", ["acme", "globex"], "se.johnste.finicky") == "" && links_come_here("/me", ["acme", "globex"])
+    }
+}
+
+test "the switch opens Finicky's page without Finicky, and leaves version 3 alone" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let s = on_server()
+        s.enter()
+        comes(mut s, .Entrance, 200, entrance("${a_space("a", "acme", "Web Shop")},${a_space("b", "Acme", "Docs")},${a_space("c", "globex", "Web Shop")}"))
+        assert s.organizations() == ["acme", "globex"]
+        s.orders = []
+        turn_links(mut s, "/me", true, "", "com.apple.Safari")
+        assert s.orders.len() == 1 && s.orders[0] is .Browse { .. }
+        turn_links(mut s, "/me", true, "3.4.0", "com.apple.Safari")
+        assert !s.links_here && finicky_file("/me") is .Missing
+        turn_links(mut s, "/me", true, "4.2.2", "com.apple.Safari")
+        assert s.links_here
+        turn_links(mut s, "/me", false, "4.2.2", "com.apple.Safari")
+        assert !s.links_here && finicky_file("/me") is .Missing
+    }
+}

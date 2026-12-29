@@ -2,6 +2,7 @@
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
+#import <JavaScriptCore/JavaScriptCore.h>
 #import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #include <arpa/inet.h>
@@ -703,6 +704,48 @@ int32_t pocket_file(const uint8_t *name, uint64_t n, uint8_t *out, uint64_t cap)
     if (v.length > cap) return 0;
     [v getBytes:out length:v.length];
     return (int32_t)v.length;
+}
+
+static int32_t hand_out(NSString *text, uint8_t *out, uint64_t cap) {
+    NSData *v = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!v || v.length > cap) return 0;
+    [v getBytes:out length:v.length];
+    return (int32_t)v.length;
+}
+
+int32_t pocket_finicky(uint8_t *out, uint64_t cap) {
+    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"se.johnste.finicky"];
+    return app ? hand_out([[NSBundle bundleWithURL:app] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"4", out, cap) : 0;
+}
+
+int32_t pocket_browser(uint8_t *out, uint64_t cap) {
+    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];
+    return app ? hand_out([NSBundle bundleWithURL:app].bundleIdentifier, out, cap) : 0;
+}
+
+// Follows openUrl in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+int32_t pocket_finicky_opens(const uint8_t *text, uint64_t len, const uint8_t *url, uint64_t url_len) {
+    @autoreleasepool {
+        JSContext *js = [JSContext new];
+        [js evaluateScript:@"var finicky = new Proxy({}, { get: () => () => ({}) });"];
+        NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^export default " options:NSRegularExpressionAnchorsMatchLines error:nil];
+        NSString *config = text_of(text, len);
+        [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
+        if (js.exception) return 0;
+        js[@"adoPocketAsked"] = text_of(url, url_len);
+        JSValue *found = [js evaluateScript:@"(() => {"
+            "const config = adoPocketRead, href = adoPocketAsked, [, host, pathname] = /^https:\\/\\/([^/]+)([^?#]*)/.exec(href);"
+            "const url = { href, host, hostname: host, pathname, protocol: 'https:', search: '', hash: '', port: '', origin: 'https://' + host, toString: () => href };"
+            "const opener = { name: '', bundleId: '', path: '' };"
+            "const glob = (m) => new RegExp('^' + (/^[a-z]+:/i.test(m) ? '' : 'https?://') + m.replace(/[.+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\*/g, '.*') + '$', 'i');"
+            "const hits = (m) => Array.isArray(m) ? m.some(hits) : typeof m === 'string' ? m !== '' && glob(m).test(href) : m instanceof RegExp ? m.test(href) : m(url, { opener }) === true;"
+            "if (config.defaultBrowser === undefined) return 0;"
+            "const first = (config.handlers || []).find((h) => hits(h.match));"
+            "const to = first && (typeof first.browser === 'function' ? first.browser(url, { opener }) : first.browser);"
+            "return [to, to && to.name].includes('io.github.suppa-duppa-labs.ado-pocket') ? 2 : 1;"
+            "})()"];
+        return js.exception ? 0 : found.toInt32;
+    }
 }
 
 int32_t pocket_qr(const uint8_t *text, uint64_t len, uint32_t most, uint32_t *side) {

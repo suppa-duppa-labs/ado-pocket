@@ -4,6 +4,8 @@ pub struct Rig {
     pub fd: i32
     /// The folder the settings live in; empty keeps nothing between runs.
     pub home: str = ""
+    /// The folder of the person, where Finicky has its configuration; empty leaves that alone.
+    pub person: str = ""
     pub name: str = NAME
     pub cookie: str = "ado_pocket"
     /// Where newer versions are announced; empty when this copy does not update itself.
@@ -241,6 +243,11 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
         .Look => if !g.feed.is_empty() { s.net.ask(.Feed, "GET", FEED) }
         .Permission { ask } => if g.live { Mac.permission(if ask { 1 } else { 0 }) }
         .PermissionSettings => if g.live { Mac.permission_settings() } else { g.opened.push("notification settings") }
+        .ReadLinks => if !g.person.is_empty() { s.links_here = links_come_here(g.person, s.organizations()) }
+        .TurnLinks { on } => if !g.person.is_empty() {
+            let (finicky, browser) = if g.live { (finicky_version(), default_browser()) } else { ("4.2.2", "com.apple.Safari") }
+            turn_links(mut s, g.person, on, finicky, browser)
+        }
     }
 }
 

@@ -33,3 +33,6 @@ void pocket_share(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, fl
 int32_t pocket_file(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
 int32_t pocket_qr(const uint8_t *a, uint64_t b, uint32_t c, uint32_t *d) { (void)a, (void)b, (void)c, (void)d; return 0; }
 uint64_t pocket_engine(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, const uint8_t *e, uint64_t f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; return 0; }
+int32_t pocket_finicky(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }
+int32_t pocket_browser(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }
+int32_t pocket_finicky_opens(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }

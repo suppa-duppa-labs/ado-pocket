@@ -392,6 +392,8 @@ pub struct State {
     pub version: str = ""
     pub upgrade: Upgrade = .None
     pub curious: bool = false
+    /// Whether Finicky opens the links of every organization here.
+    pub links_here: bool = false
     pub feed_missed: bool = false
     pub clock: Clock = Clock {}
     pub system_dark: bool = true
@@ -536,6 +538,8 @@ pub enum Order {
     Look
     Permission { ask: bool }
     PermissionSettings
+    ReadLinks
+    TurnLinks { on: bool }
 }
 
 pub enum Msg {
@@ -552,6 +556,7 @@ pub enum Msg {
     Window { focused: bool }
     Permission { now: Permission }
     PermissionSettings
+    TurnLinks { on: bool }
     FocusAt { id: ui.Id }
 
     Engine { port: i32 }

@@ -65,9 +65,20 @@ The arrows in the title bar, ⌘[ and ⌘] go back to what was open before and f
 
 ## Open links in the Mac app
 
-With [Finicky](https://github.com/johnste/finicky) as the default browser, links to pull requests, commits, pipeline runs and tickets open in ADO Pocket.
+With [Finicky](https://github.com/johnste/finicky) 4 as the default browser, links to pull requests, commits, pipeline runs and tickets open in ADO Pocket.
 Finicky is optional.
-Put this in `~/.finicky.js`, with your organization for `acme` and your browser for `Safari`:
+
+1. Install Finicky.
+2. In Settings of ADO Pocket, turn on Open Azure DevOps links here.
+3. Open Finicky and let it be the default browser.
+
+The switch adds a rule for the organizations of your spaces to `~/.finicky.js`, or makes that file with the browser you use now.
+Before that it copies the file to `~/.finicky.js.before-ado-pocket`.
+Turning it off takes out exactly what it added.
+After you add a space in another organization the switch is off again: turn it on once more.
+When it can't change the file safely, or the configuration is in another place, it leaves everything as it is and says so.
+
+To do it by hand instead, put this in `~/.finicky.js`, with your organization for `acme` and your browser for `Safari`:
 
 ```js
 const pocket = 'io.github.suppa-duppa-labs.ado-pocket';

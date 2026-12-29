@@ -1,0 +1,156 @@
+/// The rule in `~/.finicky.js` that has Finicky open links to Azure DevOps in this app.
+namespace pocket
+
+priv const FINICKY: str = "se.johnste.finicky"
+priv const FINICKY_PAGE: str = "https://github.com/johnste/finicky/releases/latest"
+/// Finicky takes the first of these that exists, after `~/.finicky.js`; the last one holds rules made in its window.
+priv const ELSEWHERE: Vec<str> = [".finicky.ts", ".config/finicky.js", ".config/finicky.ts", ".config/finicky/finicky.js", ".config/finicky/finicky.ts", "Library/Application Support/Finicky/rules.json"]
+
+priv const COPY: str = ".before-ado-pocket"
+priv const EXPORT: str = "export default "
+priv const NAMED: str = "adoPocket = "
+priv const FIRST: str = "// ADO Pocket: its settings write and remove the lines from here"
+priv const LAST: str = "// ADO Pocket: to here"
+/// Kept in step with README.md by test/mac-links.test.ts. `var` lets the export above assign it before this line runs.
+priv const RULE: str = r#"
+var adoPocket;
+adoPocket.handlers = [
+  {
+    match: (url, { opener }) =>
+      [
+        /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/.*\/(pullrequest\/\d|commit\/[0-9a-f]{40}|_build\/(results|index)\?)/i,
+        /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/([^?#]*\/)?(_workitems\/edit\/\d+\/?([?#]|$)|_workitems\/?\?([^#]*&)?id=\d|_(boards\/board|backlogs\/backlog|sprints\/(taskboard|backlog))\/[^?#]*\?([^#]*&)?workitem=\d)/i,
+      ].some((shown) => shown.test(url.href)) && opener?.bundleId !== 'io.github.suppa-duppa-labs.ado-pocket',
+    browser: 'io.github.suppa-duppa-labs.ado-pocket',
+  },
+  ...(adoPocket.handlers || []),
+];
+"#
+
+priv const UNSAFE: str = "ADO Pocket can't safely change ~/.finicky.js, so it left it as it is"
+priv const ELSEWHERE_SAID: str = "ADO Pocket only knows ~/.finicky.js, and your Finicky has its rules elsewhere"
+priv const BY_HAND: str = "The rule in ~/.finicky.js is written by hand, so remove it there"
+priv const NOT_WRITTEN: str = "~/.finicky.js could not be changed"
+
+/// The configuration with the rule added; `.None` when there is not exactly one place for it.
+pub fn with_rule(text: str, organizations: [str]) -> Option<str> {
+    if organizations.is_empty() || text.contains("adoPocket") || text.contains(FIRST) || text.contains(LAST) { return .None }
+    for o in organizations { if !is_plain(o) { return .None } }
+    let parts = "\n$text".split("\n$EXPORT")
+    if parts.len() != 2 { return .None }
+    let whole = "${parts[0]}\n$EXPORT$NAMED${parts[1]}"
+    let rule = RULE.replace("ORGANIZATIONS", std.text.join([o.clone() for o in organizations], "|"))
+    .Some("${whole[1..]}\n$FIRST$rule$LAST\n")
+}
+
+/// The configuration as it is without the rule; `.None` when what was added has been changed since.
+pub fn without_rule(text: str) -> Option<str> {
+    if !text.contains(FIRST) && !text.contains(LAST) { return .Some(text.clone()) }
+    let (head, tail) = (text.split("\n$FIRST\n"), text.split("\n$LAST\n"))
+    if head.len() != 2 || tail.len() != 2 || head[0].len() > tail[0].len() { return .None }
+    let named = head[0].split("$EXPORT$NAMED")
+    if named.len() != 2 { return .None }
+    .Some("${named[0]}$EXPORT${named[1]}${tail[1]}")
+}
+
+priv fn is_plain(name: str) -> bool {
+    for i in 0..name.len() { let c = name.byte(i); if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    !name.is_empty()
+}
+
+priv fn fresh(browser: str) -> str { "${EXPORT}{\n  defaultBrowser: '$browser',\n};\n" }
+
+priv fn is_fresh(text: str) -> bool {
+    let quoted = text.split("'")
+    quoted.len() == 3 && text == fresh(quoted[1])
+}
+
+priv fn takes(text: str, organizations: [str]) -> bool needs { Mac } {
+    for o in organizations { if Mac.finicky_opens(text, "https://dev.azure.com/$o/x/_workitems/edit/1") != 2 { return false } }
+    !organizations.is_empty()
+}
+
+priv fn is_readable(text: str) -> bool needs { Mac } { Mac.finicky_opens(text, "https://example.com/") == 1 }
+
+pub enum Written { Missing, Unreadable, Text { text: str } }
+
+pub fn finicky_file(home: str) -> Written needs { std.sys.Fs } {
+    let there = try { std.sys.Fs.exists("$home/.finicky.js")? } catch { _ => true }
+    if !there { return .Missing }
+    try { Written.Text { text: std.sys.Fs.read_text("$home/.finicky.js")? } } catch { _ => .Unreadable }
+}
+
+/// Finicky watches the file itself, and stops watching one that another takes the place of.
+priv fn write_in_place(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .WriteOnly)?
+        let done = try { let n = std.sys.Fs.write_at(fd, 0, std.bytes.of_str(text))?; std.sys.Fs.truncate(fd, n)?; true } catch { _ => false }
+        std.sys.Fs.close(move fd)?
+        done && std.sys.Fs.read_text(path)? == text
+    } catch { _ => false }
+}
+
+priv fn write_new(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+        std.sys.Fs.close(move fd)?
+        write_in_place(path, text)
+    } catch { _ => false }
+}
+
+priv fn rewrite(path: str, was: str, now: str) -> str needs { std.sys.Fs } {
+    if write_in_place(path, now) { return "" }
+    let _ = write_in_place(path, was)
+    NOT_WRITTEN
+}
+
+/// Whether Finicky opens the links of all these organizations here, by the rule of this app or one written by hand.
+pub fn links_come_here(home: str, organizations: [str]) -> bool needs { Mac, std.sys.Fs } {
+    match finicky_file(home) { .Text { text } => takes(text, organizations), _ => false }
+}
+
+/// Answers why it changed nothing; empty when it did. `browser` is the default one, which opens everything else.
+pub fn bring_links(home: str, organizations: [str], browser: str) -> str needs { Mac, std.sys.Fs } {
+    let path = "$home/.finicky.js"
+    match finicky_file(home) {
+        .Unreadable => UNSAFE
+        .Missing => {
+            for other in ELSEWHERE { if try { std.sys.Fs.exists("$home/$other")? } catch { _ => true } { return ELSEWHERE_SAID } }
+            let .Some(next) = with_rule(fresh(if browser.is_empty() || browser == FINICKY { "com.apple.Safari" } else { browser.clone() }), organizations) else { return UNSAFE }
+            if !takes(next, organizations) { return UNSAFE }
+            if write_new(path, next) { "" } else { NOT_WRITTEN }
+        }
+        .Text { text } => {
+            let .Some(theirs) = without_rule(text) else { return UNSAFE }
+            let .Some(next) = with_rule(theirs, organizations) else { return UNSAFE }
+            if !is_readable(theirs) || !is_readable(next) || !takes(next, organizations) || without_rule(next) != .Some(theirs.clone()) { return UNSAFE }
+            if !is_fresh(theirs) {
+                let kept = try { std.sys.Fs.write("$path$COPY", [b for b in std.bytes.of_str(theirs)])?; true } catch { _ => false }
+                if !kept { return NOT_WRITTEN }
+            }
+            rewrite(path, text, next)
+        }
+    }
+}
+
+pub fn send_links_back(home: str, browser: str) -> str needs { Mac, std.sys.Fs } {
+    let path = "$home/.finicky.js"
+    let .Text { text } = finicky_file(home) else { return UNSAFE }
+    if !text.contains(FIRST) { return BY_HAND }
+    let .Some(theirs) = without_rule(text) else { return UNSAFE }
+    if is_readable(text) && !is_readable(theirs) { return UNSAFE }
+    // Without a file Finicky opens everything in Safari, so as the default browser it keeps the one that names theirs.
+    if is_fresh(theirs) && browser != FINICKY { return try { std.sys.Fs.remove(path)?; "" } catch { _ => NOT_WRITTEN } }
+    let why = rewrite(path, text, theirs)
+    if why.is_empty() { let _ = try std.sys.Fs.remove("$path$COPY") }
+    why
+}
+
+/// What pressing the switch leads to: an address to open, or what to say, and whether that is bad.
+pub fn turn_links(mut s: State, home: str, on: bool, finicky: str, browser: str) needs { Mac, std.sys.Fs } {
+    if on && finicky.is_empty() { s.orders.push(.Browse { url: FINICKY_PAGE }); return }
+    if on && (std.text.parse_u64(finicky.split(".")[0]) ?? 4) < 4 { s.say("Update Finicky to version 4 first", true); return }
+    let why = if on { bring_links(home, s.organizations(), browser) } else { send_links_back(home, browser) }
+    s.links_here = links_come_here(home, s.organizations())
+    if !why.is_empty() { s.say(why, true) } else if on && browser != FINICKY { s.say("Open Finicky to make it your default browser") }
+}
