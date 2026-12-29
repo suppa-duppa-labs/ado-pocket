@@ -10,6 +10,8 @@ pub struct Stop {
     pub tab: SideTab = .changes
     pub compare: Compare = Compare {}
     pub file: Option<str> = .None
+    /// The file that was next to the conversation while none was chosen.
+    pub under: str = ""
     pub reading: Option<Reading> = .None
     pub pick: Option<Pick> = .None
     pub run: Option<u64> = .None
@@ -82,7 +84,7 @@ pub fn Trail.forget(mut t: Trail, space: str) {
 pub fn State.stop(s: State) -> Stop {
     let space = s.net.space.clone()
     match s.section {
-        .prs => match s.pr { .Some(p) => Stop { space, id: p.id, tab: p.tab, compare: p.compare.clone(), file: p.file.clone(), reading: p.reading.clone(), pick: p.pick.clone(), run: s.shown_run(), step: s.of_run({ r => r.step.clone() }), failed: s.of_run({ r => r.failed }) }, .None => Stop { space } },
+        .prs => match s.pr { .Some(p) => Stop { space, id: p.id, tab: p.tab, compare: p.compare.clone(), file: p.file.clone(), under: p.under.clone(), reading: p.reading.clone(), pick: p.pick.clone(), run: s.shown_run(), step: s.of_run({ r => r.step.clone() }), failed: s.of_run({ r => r.failed }) }, .None => Stop { space } },
         .pipelines => match s.run { .Some(r) => Stop { space, section: .pipelines, id: r.id, step: r.step.clone(), failed: r.failed }, .None => Stop { space, section: .pipelines } },
         .board => Stop { space, section: .board, id: match s.ticket { .Some(t) => t.id, .None => 0 } }
     }
@@ -144,7 +146,8 @@ priv fn return_to_pr(mut s: State, to: Stop) {
         p.tab = to.tab
         p.compare = to.compare.clone()
         p.file = to.file.clone()
-        if !other && p.files.value is .Some(_) && p.file_at() is .None { p.file = .None }
+        p.under = to.under.clone()
+        if !other && p.file is .Some(_) && p.files.value is .Some(_) && p.file_at() is .None { p.file = .None }
         p.reveal()
         p.pick = if writes { to.pick.clone() } else { .None }
         p.marks += 1

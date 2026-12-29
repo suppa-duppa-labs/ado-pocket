@@ -6,6 +6,7 @@ import type { Person } from '../../shared/types';
 import { usePeople } from './api';
 import { usePrefs } from './prefs';
 import { useSpace } from './space';
+import type { SpaceStorage } from './storage';
 import { Avatar } from './ui/bits';
 import { toast } from './ui/Toast';
 
@@ -26,6 +27,10 @@ type Props = {
   actions: (state: { text: string; busy: boolean; submit: (fn: Submit) => void }) => ReactNode;
 };
 type Submit = (content: string) => Promise<unknown>;
+
+/** The boxes that write the same text, as when a thread is in the changes and in the conversation next to them. */
+type Twin = { storage: SpaceStorage; storageKey: string; show: (text: string) => void };
+const boxes = new Set<Twin>();
 
 /** Where the text that is not sent yet is kept in the storage of the space. */
 export const unsentAt = (storageKey: string) => `text:${storageKey}`;
@@ -97,8 +102,20 @@ export function Composer(props: Props) {
   const fitted = useRef(0);
   const sending = useRef(false);
 
-  const update = (value: string) => {
+  const [twin] = useState<Twin>(() => ({ storage, storageKey, show: setText }));
+  useEffect(() => {
+    boxes.add(twin);
+    return () => {
+      boxes.delete(twin);
+    };
+  }, [twin]);
+  const share = (value: string) => {
     setText(value);
+    for (const box of boxes) if (box.storage === storage && box.storageKey === storageKey) box.show(value);
+  };
+
+  const update = (value: string) => {
+    share(value);
     keep(value === initial ? '' : value);
   };
   useLayoutEffect(() => {
@@ -171,7 +188,7 @@ export function Composer(props: Props) {
     try {
       await fn(content);
       keep('');
-      setText('');
+      share('');
     } catch {
       // Whoever sends it tells why it failed, and the text stays.
     }

@@ -65,6 +65,10 @@ pub struct Look {
     pub bar: BarRoom = BarRoom {}
     /// The width asked for a ticket that the drawing goes by.
     pub ticket: u32 = 0
+    /// The width of the conversation next to the changes, 0 where they take turns.
+    pub beside: f32 = 0.0
+    /// Whether threads are drawn or measured for the conversation, and not for the changes.
+    pub talks: bool = false
     /// The comments and boxes of a ticket, which are elsewhere once they are beside it.
     pub anchors: Vec<(str, ui.Id)> = []
 }
@@ -93,6 +97,9 @@ pub fn Look.turn_to(mut look: Look, s: State) {
         .None => {}
     }
 }
+
+/// Whether the box of `area` is open in what is drawn: only one of the two places that can have the thread shows it.
+pub fn Look.writes(look: Look, s: State, area: str) -> bool { s.writes(area) && (!s.apart || s.talking.contains(area) == look.talks) }
 
 pub fn Look.shot_key(look: Look, url: str) -> str { shot_key(look.space, url) }
 pub fn shot_key(space: str, url: str) -> str { if url.starts_with("/") { "$space $url" } else { url.clone() } }

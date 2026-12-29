@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -103,7 +104,7 @@ import { keepPlace, pagesOf, settleSpaces, spaceClient } from './spaces';
 import { isFirstNew } from './storage';
 import { takeKept, useKept, useKeptPlace, useKeptRef } from './turning';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
-import { useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
+import { useBeside, useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
 import { Menu, RowMenu } from './ui/Menu';
 import { NavBar } from './ui/NavBar';
 import { PullRefresh } from './ui/PullRefresh';
@@ -729,17 +730,25 @@ function ReadingScreen({ id, reading, here }: { id: number; reading: Reading; he
   return <CodeScreen pr={pr} path={reading.path} reading={reading} onSearch={searchOver} />;
 }
 
-function useResize(name: 'listWidth' | 'filesWidth') {
+const COLUMNS = {
+  listWidth: { least: 270, most: 560, grows: 1 },
+  filesWidth: { least: 270, most: 560, grows: 1 },
+  talkWidth: { least: 360, most: 760, grows: -1 },
+};
+
+function useResize(name: keyof typeof COLUMNS) {
+  const { least, most, grows } = COLUMNS[name];
   const prefs = usePrefs();
-  const [width, setWidth] = useState(Math.max(270, prefs[name]));
+  const [width, setWidth] = useState(Math.max(least, prefs[name]));
   const latest = useRef(width);
   const start = (e: PointerEvent<HTMLElement>) => {
     e.preventDefault();
     const from = e.clientX;
-    const initial = latest.current;
     const share = scaled(1);
+    const shown = (e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0) / share;
+    const initial = Math.min(latest.current, shown);
     const move = (ev: globalThis.PointerEvent) => {
-      latest.current = Math.min(560, Math.max(270, initial + (ev.clientX - from) / share));
+      latest.current = Math.min(most, Math.max(least, initial + (grows * (ev.clientX - from)) / share));
       setWidth(latest.current);
     };
     window.addEventListener('pointermove', move);
@@ -817,10 +826,30 @@ function useTicketWidth() {
   };
 }
 
+/**
+ * The route of the changes that are on screen: next to the conversation they stay when the address is only that of
+ * the pull request.
+ */
+function useChanges(pr: PrDetail | undefined, route: Route, talking: boolean): Route {
+  const { beside } = useNavigation();
+  const stays = talking && route.tab !== 'changes' && route.run === null;
+  const left = useMemo(() => (stays && beside ? parsePath(beside) : null), [stays, beside]);
+  const compare = compareOf(left ?? route);
+  const { data, isPlaceholderData } = useFiles(pr, compare);
+  const { shown } = useShownFiles(pr, data?.files, left?.file);
+  const { commit, since, until } = compare;
+  const isThere = data?.files.some((f) => f.path === left?.file);
+  const file = isPlaceholderData ? null : ((isThere ? left?.file : shown[0]?.path) ?? null);
+  return useMemo(
+    () => (stays ? { ...route, tab: 'changes', commit, since, until, file } : route),
+    [stays, route, commit, since, until, file],
+  );
+}
+
 function useFileKeys(pr: PrDetail | undefined, route: Route) {
   const set = useFiles(pr, compareOf(route)).data;
   const { shown } = useShownFiles(pr, set?.files, route.file);
-  const { navigate } = useSpace().navigation;
+  const { navigate, snapshot } = useSpace().navigation;
   const setViewed = useSetViewed(pr?.id ?? 0);
   useEffect(() => {
     if (!pr || !set || route.reading || route.run !== null) return;
@@ -830,7 +859,10 @@ function useFileKeys(pr: PrDetail | undefined, route: Route) {
       const at = shown.findIndex((f) => f.path === route.file);
       const go = (i: number) => {
         const next = shown[i];
-        if (next) navigate(paths.file(pr.id, next.path, compareOf(route)), { replace: at >= 0 });
+        if (next)
+          navigate(paths.file(pr.id, next.path, compareOf(route)), {
+            replace: snapshot().route.file !== null,
+          });
       };
       if (e.key === 'j' || e.key === 'ArrowDown') go(at + 1);
       else if ((e.key === 'k' || e.key === 'ArrowUp') && at > 0) go(at - 1);
@@ -885,6 +917,7 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const [peek, setPeek] = useState(false);
   const list = useResize('listWidth');
   const side = useResize('filesWidth');
+  const talk = useResize('talkWidth');
   const prQuery = usePr(route.pr);
   const runQuery = useRun(under.run);
   const pr = prQuery.data;
@@ -901,7 +934,20 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const refreshed = usePrs('active').data?.refreshedAt;
   const [fetching, setFetching] = useState(false);
   const showList = opened === null || (roomy ? listOpen : peek);
-  useFileKeys(pr, route);
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  const isWide = useBeside(main);
+  const widened = useRef<number | null>(null);
+  if (isWide) widened.current = route.pr;
+  const wasWide = widened.current !== null && widened.current === route.pr;
+  const changes = useChanges(pr, under, wasWide);
+  const noChanges = useFiles(pr, compareOf(changes)).data?.files.length === 0;
+  const onWork = isWide
+    ? !noChanges || under.run !== null || route.reading !== null
+    : under.tab === 'changes' || under.run !== null || route.reading !== null;
+  const onTalk = isWide || !onWork;
+  const besides = isWide && onWork;
+  const chosen = isWide ? changes : under;
+  useFileKeys(pr, route.reading ? route : chosen);
   useEffect(() => setPeek(false), [opened]);
 
   const fetchNow = async () => {
@@ -999,7 +1045,8 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
               <Sidebar
                 pr={pr}
                 me={me}
-                route={under}
+                route={chosen}
+                isWide={isWide}
                 run={run}
                 covered={search.text !== null}
                 onDialog={onDialog}
@@ -1030,27 +1077,51 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
         {!onBoard && (pr || run) && (
           <main
             className="main"
-            data-reading={route.reading !== null || undefined}
+            ref={setMain}
+            data-beside={besides || undefined}
             onPointerDown={() => setPeek(false)}
           >
-            {under.run === null ? (
-              pr && (
-                <MainPane
-                  pr={pr}
-                  route={under}
-                  covered={route.reading !== null}
-                  onDialog={onDialog}
-                  onNew={onNew}
-                  onSearch={search.setText}
-                />
-              )
-            ) : run ? (
-              <RunPane key={run.id} run={run} route={under} onDialog={runDialog.ask} onRun={onRun} />
-            ) : (
-              <Loading query={runQuery} />
+            {(onWork || wasWide) && (
+              <div
+                className="work"
+                data-covered={!onWork || undefined}
+                data-reading={route.reading !== null || undefined}
+              >
+                {under.run === null ? (
+                  pr && (
+                    <ChangesPane
+                      pr={pr}
+                      route={changes}
+                      covered={route.reading !== null}
+                      onSearch={search.setText}
+                    />
+                  )
+                ) : run ? (
+                  <RunPane key={run.id} run={run} route={under} onDialog={runDialog.ask} onRun={onRun} />
+                ) : (
+                  <Loading query={runQuery} />
+                )}
+                {pr && route.reading?.path && (
+                  <CodePane
+                    pr={pr}
+                    path={route.reading.path}
+                    reading={route.reading}
+                    onSearch={search.setText}
+                  />
+                )}
+              </div>
             )}
-            {pr && route.reading?.path && (
-              <CodePane pr={pr} path={route.reading.path} reading={route.reading} onSearch={search.setText} />
+            {pr && (onTalk || wasWide || (under.tab !== 'changes' && under.run === null)) && (
+              <section
+                key={pr.id}
+                className="talk"
+                aria-label="Conversation"
+                data-covered={!onTalk || undefined}
+                style={{ '--asked': talk.width } as CSSProperties}
+              >
+                {besides && talk.handle}
+                <TalkPane pr={pr} thread={route.thread} isShown={onTalk} onDialog={onDialog} onNew={onNew} />
+              </section>
             )}
           </main>
         )}
@@ -1173,12 +1244,13 @@ function RunPane({ run, route: { step, test }, onDialog, onRun }: RunPaneProps) 
 type SidebarProps = Pick<ShellProps, 'route' | 'me' | 'onDialog'> & {
   pr: PrDetail;
   run: RunDetail | undefined;
+  isWide: boolean;
   covered: boolean;
   onRunDialog: (d: RunDialog) => void;
   onSearch: () => void;
 };
 
-function Sidebar({ pr, me, route, run, covered, onDialog, onRunDialog, onSearch }: SidebarProps) {
+function Sidebar({ pr, me, route, run, isWide, covered, onDialog, onRunDialog, onSearch }: SidebarProps) {
   const { navigate } = useSpace().navigation;
   const act = usePrAction(pr.id);
   const compare = compareOf(route);
@@ -1216,16 +1288,18 @@ function Sidebar({ pr, me, route, run, covered, onDialog, onRunDialog, onSearch 
           Pipelines
         </button>
       </div>
-      <button
-        type="button"
-        className="conversation-row"
-        aria-current={talking || undefined}
-        onClick={() => navigate(paths.pr(pr.id))}
-      >
-        <CommentDiscussionIcon />
-        <span>Conversation</span>
-        {pr.threads.length > 0 && <span className="count">{pr.threads.length}</span>}
-      </button>
+      {!isWide && (
+        <button
+          type="button"
+          className="conversation-row"
+          aria-current={talking || undefined}
+          onClick={() => navigate(paths.pr(pr.id))}
+        >
+          <CommentDiscussionIcon />
+          <span>Conversation</span>
+          {pr.threads.length > 0 && <span className="count">{pr.threads.length}</span>}
+        </button>
+      )}
       <div className="scroll">
         {tab === 'changes' && (
           <FileList pr={pr} compare={compare} selected={route.file} onSearch={onSearch} />
@@ -1271,7 +1345,30 @@ function Sidebar({ pr, me, route, run, covered, onDialog, onRunDialog, onSearch 
   );
 }
 
-type MainProps = Pick<ShellProps, 'route' | 'onDialog' | 'onNew'> & {
+type TalkProps = Pick<ShellProps, 'onDialog' | 'onNew'> & {
+  pr: PrDetail;
+  thread: number | null;
+  isShown: boolean;
+};
+
+function TalkPane({ pr, thread, isShown, onDialog, onNew }: TalkProps) {
+  useSeen(isShown ? pr : undefined);
+  return (
+    <div className="scroll">
+      <div className="main-menu">
+        <FollowPr pr={pr} />
+        <PrMenu
+          pr={pr}
+          onDialog={onDialog}
+          onNewFrom={(source, title) => onNew({ repoId: pr.repo.id, source, title, target: pr.target })}
+        />
+      </div>
+      <Conversation pr={pr} focus={thread} />
+    </div>
+  );
+}
+
+type ChangesProps = Pick<ShellProps, 'route'> & {
   pr: PrDetail;
   covered: boolean;
   onSearch: (text: string) => void;
@@ -1280,7 +1377,7 @@ type MainProps = Pick<ShellProps, 'route' | 'onDialog' | 'onNew'> & {
 /** A file that was opened because there is room for it next to the list. */
 type Unasked = { file: string; list: string };
 
-function MainPane({ pr, route, covered, onDialog, onNew, onSearch }: MainProps) {
+function ChangesPane({ pr, route, covered, onSearch }: ChangesProps) {
   const { navigation } = useSpace();
   const compare = compareOf(route);
   const set = useFiles(pr, compare);
@@ -1292,21 +1389,7 @@ function MainPane({ pr, route, covered, onDialog, onNew, onSearch }: MainProps) 
       unasked.current = { file: navigation.snapshot().path, list: paths.changes(pr.id, compare) };
     }
   });
-  if (route.tab !== 'changes') {
-    return (
-      <div className="scroll">
-        <div className="main-menu">
-          <FollowPr pr={pr} />
-          <PrMenu
-            pr={pr}
-            onDialog={onDialog}
-            onNewFrom={(source, title) => onNew({ repoId: pr.repo.id, source, title, target: pr.target })}
-          />
-        </div>
-        <Conversation key={pr.id} pr={pr} focus={route.thread} />
-      </div>
-    );
-  }
+  if (route.tab !== 'changes') return null;
   if (set.isError && !set.data) return <Unopened error={set.error} onRetry={set.refetch} />;
   if (!set.data) return <Bones rows={16} />;
   const file = set.data.files.find((f) => f.path === route.file);

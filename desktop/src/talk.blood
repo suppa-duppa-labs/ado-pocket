@@ -38,6 +38,7 @@ pub fn draw_composer(mut look: Look, mut v: ui.View<Msg>, key: str, s: State, ar
     let none = TextArea {}
     let a = s.areas.lookup_str(area) ?? move none
     let people = s.suggested(area)
+    if look.talks { look.anchors.push((area.clone(), v.scope_id().child(key))) }
     let style = if bare { ui.Style { bg: .Some(p.bg), border: .Some(p.line), border_w: 0.0 } } else { ui.Style { bg: .Some(p.bg), border: .Some(if a.focused { p.accent } else { p.field_line }), border_w: 1.0, radius: 8.0, clip_children: true } }
     v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(composer_height(mut look, s, area, wide, least)), style: v.style(style) }) { mut v =>
         let _ = draw_area(mut look, mut v, "text", area, hint, a, wide - 2.0, least)
@@ -186,11 +187,11 @@ priv fn draw_suggestion(mut look: Look, mut v: ui.View<Msg>, key: str, s: State,
 priv fn comment_height(mut look: Look, s: State, p: PrView, d: PrDetail, t: Thread, c: Comment, wide: f32) -> f32 needs { Mac } {
     let w = body_width(wide)
     let area = edit_area(d, t, c)
-    20.0 + HEAD + 2.0 + (if s.writes(area) { composer_height(mut look, s, area, w) + 4.0 } else { said_height(mut look, p, said_in(p, d, t, c), w) })
+    20.0 + HEAD + 2.0 + (if look.writes(s, area) { composer_height(mut look, s, area, w) + 4.0 } else { said_height(mut look, p, said_in(p, d, t, c), w) })
 }
 
-priv fn snippet_height(s: State, p: PrView, t: Thread) -> f32 {
-    let lines: u64 = match snippet_of(p, t) { .Some(want) => match s.snippets.get_view_str(want.0) { .Some(l) => l.len(), .None => 0 }, .None => 0 }
+priv fn snippet_height(look: Look, s: State, p: PrView, t: Thread) -> f32 {
+    let lines: u64 = match snippet_of(p, t, look.talks) { .Some(want) => match s.snippets.get_view_str(want.0) { .Some(l) => l.len(), .None => 0 }, .None => 0 }
     if lines > 0 { lines.to_f32() * 20.0 + 13.0 } else { 0.0 }
 }
 
@@ -198,11 +199,11 @@ pub fn thread_height(mut look: Look, s: State, p: PrView, d: PrDetail, t: Thread
     if t.comments.is_empty() { return 0.0 }
     if !thread_open(p, t) { return FOLD + 2.0 }
     let h: f32 = FOLD + 3.0
-    if place { h += snippet_height(s, p, t) }
+    if place { h += snippet_height(look, s, p, t) }
     for c in t.comments { h += comment_height(mut look, s, p, d, t, c, wide) }
     h += (t.comments.len() - 1).to_f32()
     let area = "reply:${d.id}:${t.id}"
-    if s.writes(area) { h += composer_height(mut look, s, area, wide - 2.0) + 1.0 } else if d.canEdit { h += FOOT }
+    if look.writes(s, area) { h += composer_height(mut look, s, area, wide - 2.0) + 1.0 } else if d.canEdit { h += FOOT }
     h
 }
 
@@ -224,14 +225,14 @@ pub fn draw_thread(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: 
         }
         let area = "reply:${d.id}:${t.id}"
         let open = t.status is .active | .pending
-        if s.writes(area) {
+        if look.writes(s, area) {
             rule(look, mut v, "reply-line")
             draw_composer(mut look, mut v, "reply", s, area, "Reply", wide - 2.0, Ways { main: "Reply", other: if open { "Reply and resolve" } else { "" }, other_how: .Resolve }, 3, true)
         } else if d.canEdit {
             rule(look, mut v, "foot-line")
             v.row("foot", ui.Box { w: .Fill, h: .Fixed(FOOT - 1.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
                 v.row("reply", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(q.bg), hover_bg: .Some(q.bg), pressed_bg: .Some(q.bg), border: .Some(q.field_line), hover_border: .Some(q.faint), pressed_border: .Some(q.accent), border_w: 1.0, radius: 6.0 }) }) { mut v =>
-                    v.on_click(.Write { area: area.clone(), first: "" })
+                    v.on_click(.Write { area: area.clone(), first: "", talk: look.talks })
                     say(mut v, "hint", "Reply", regular(BODY), q.muted)
                 }
                 if open {
@@ -251,11 +252,11 @@ priv fn draw_fold(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: P
     let area = "reply:${d.id}:${t.id}"
     let unsent = s.writes(area) && !s.area(area).trim().is_empty()
     let label = if open { "" } else if unsent { "Not posted" } else { thread_label(t.status) }
-    let leads = at is .Some(_) && !(p.file is .Some(_) && p.compare.is_whole())
+    let leads = at is .Some(_) && (look.talks && p.apart || !(p.path() is .Some(_) && p.compare.is_whole()))
     let room = wide - 70.0 - (if leads { 32.0 } else { 0.0 }) - (if open { 0.0 } else { look.widths.of(label, medium(SMALL)) + 24.0 })
     v.row("fold", ui.Box { w: .Fill, h: .Fixed(FOLD), align: .Center, style: v.style(ui.Style { bg: .Some(if open { q.alt } else { clear() }) }) }) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(q.hover), pressed_bg: .Some(q.press) }) }) { mut v =>
-            v.on_click(.FoldThread { id: t.id, open: !open })
+            v.on_click(.FoldThread { id: t.id, open: !open, talk: look.talks })
             symbol(mut v, "twist", if open { "chevron-down" } else { "chevron-right" }, 9.5, q.muted)
             if t.status is .active | .pending | .unknown { symbol(mut v, "state", "comment", 14.0, q.muted) } else { symbol(mut v, "state", "check", 14.0, q.good) }
             let font = if open { medium(BODY) } else { regular(BODY) }
@@ -275,10 +276,10 @@ priv fn range_of(a: Anchor) -> str { if a.side is .None { "" } else if a.start =
 
 priv fn draw_snippet(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, t: Thread, wide: f32) needs { Mac } {
     let .Some(a) = t.anchor else { return }
-    let .Some(want) = snippet_of(p, t) else { return }
+    let .Some(want) = snippet_of(p, t, look.talks) else { return }
     let .Some(lines) = s.snippets.get_view_str(want.0) else { return }
     if lines.is_empty() { return }
-    v.col("snippet", ui.Box { w: .Fill, h: .Fixed(snippet_height(s, p, t) - 1.0), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+    v.col("snippet", ui.Box { w: .Fill, h: .Fixed(snippet_height(look, s, p, t) - 1.0), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         let from = a.end + 1 - std.num.min(lines.len(), a.end)
         let home = v.scope_id().child("lines").bits
         let text = text_of(lines)
@@ -321,10 +322,10 @@ priv fn draw_comment(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d
                     if !c.likes.is_empty() { say(mut v, "n", "${c.likes.len()}", regular(SMALL), ink) }
                 }
                 v.describe(if liked { ui.CHECKED } else { 0u8 }, "Like")
-                if c.mine { menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Comment { thread: t.id, comment: c.id }, 24.0) }
+                if c.mine { menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Comment { thread: t.id, comment: c.id, talk: look.talks }, 24.0) }
             }
             let area = edit_area(d, t, c)
-            if s.writes(area) { draw_composer(mut look, mut v, "edit", s, area, "Comment", w, Ways { main: "Save" }) }
+            if look.writes(s, area) { draw_composer(mut look, mut v, "edit", s, area, "Comment", w, Ways { main: "Save" }) }
             else { draw_said(mut look, mut v, s, p, said_in(p, d, t, c), w) }
         }
     }
@@ -332,18 +333,18 @@ priv fn draw_comment(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d
 
 pub fn draft_height(mut look: Look, s: State, d: PrDetail, x: Draft, wide: f32) -> f32 needs { Mac } {
     let area = "draft:${d.id}:${x.id}"
-    if s.writes(area) { composer_height(mut look, s, area, wide) } else { 24.0 + HEAD + 2.0 + text_height(mut look, with_names(x.content, d.mentions, true), wide - 26.0) }
+    if look.writes(s, area) { composer_height(mut look, s, area, wide) } else { 24.0 + HEAD + 2.0 + text_height(mut look, with_names(x.content, d.mentions, true), wide - 26.0) }
 }
 
 pub fn draw_draft(mut look: Look, mut v: ui.View<Msg>, s: State, d: PrDetail, x: Draft, wide: f32) needs { Mac } {
     let area = "draft:${d.id}:${x.id}"
     let key = "draft${x.id}"
-    if s.writes(area) { draw_composer(mut look, mut v, key, s, area, "Comment", wide, Ways { main: "Save" }); return }
+    if look.writes(s, area) { draw_composer(mut look, mut v, key, s, area, "Comment", wide, Ways { main: "Save" }); return }
     v.col(key, ui.Box { w: .Fixed(wide), h: .Fixed(draft_height(mut look, s, d, x, wide)), gap: 2.0, pad: inset(13.0, 11.0, 13.0, 11.0), style: v.style(ui.Style { border: .Some(look.p.warn.with_alpha(0.55)), ..card_style(look) }) }) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed(HEAD), align: .Center }) { mut v =>
             tag(look, mut v, "state", "Not posted", .Some(look.p.warn))
             v.spacer("mid", .Fill, .Fixed(1.0))
-            menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Draft { id: x.id.clone() }, 24.0)
+            menu_button(look, mut v, "more", "kebab-horizontal", "Comment", .Draft { id: x.id.clone(), talk: look.talks }, 24.0)
         }
         let _ = draw_text(mut look, mut v, "text", with_names(x.content, d.mentions, true), wide - 26.0)
     }

@@ -87,6 +87,7 @@ pub struct Prefs {
     pub listOpen: bool = true
     pub listWidth: u32 = 280
     pub filesWidth: u32 = 310
+    pub talkWidth: u32 = 440
     /// 0 until it is dragged.
     pub ticketWidth: u32 = 0
     pub skipped: str = ""
@@ -257,6 +258,11 @@ pub struct PrView {
     pub compare: Compare = Compare {}
     /// `.None` shows the conversation, or `run`.
     pub file: Option<str> = .None
+    /// Whether the conversation has a column of its own, next to which the file `under` shows while there is no `file`.
+    pub apart: bool = false
+    pub under: str = ""
+    /// The files of all changes, where the comments are, also while others are open.
+    pub whole: Option<FileSet> = .None
     pub folded: Vec<str> = []
     pub diffs: Map<str, OpenDiff> = std.Map.new<str, OpenDiff>()
     pub pick: Option<Pick> = .None
@@ -478,10 +484,14 @@ pub struct State {
     /// The thread that was last folded or opened by its head, and how often that happened.
     pub turned: u64 = 0
     pub turns: u64 = 0
+    pub turned_in_talk: bool = false
 
     pub texts: Map<str, str> = std.Map.new<str, str>()
     pub areas: Map<str, TextArea> = std.Map.new<str, TextArea>()
     pub writing: Vec<str> = []
+    /// Whether the conversation is next to the changes, and which of `writing` was opened there: the same thread can be in both.
+    pub apart: bool = false
+    pub talking: Vec<str> = []
     /// The box that keeps the keyboard while an edge or a person to mention is pressed.
     pub keeps: str = ""
     pub uploading: Vec<str> = []
@@ -629,7 +639,7 @@ pub enum Msg {
     Pasted { area: str, text: str }
     Image { area: str, name: str, data: Vec<u8> }
     Say { text: str, bad: bool }
-    Write { area: str, first: str }
+    Write { area: str, first: str, talk: bool = false }
     Unwrite { area: str }
     Send { area: str, how: How }
     Insert { area: str, text: str }
@@ -655,7 +665,7 @@ pub enum Msg {
     Viewed { paths: Vec<str>, on: bool }
     FoldFolder { of: Folder }
     Vote { vote: Option<i64> }
-    FoldThread { id: u64, open: bool }
+    FoldThread { id: u64, open: bool, talk: bool = false }
     Pick { pick: Option<Pick> }
     Expand { from: u64, to: u64, shift: i64 }
     Accept
@@ -737,8 +747,9 @@ pub enum MenuKind {
     DiffOptions
     Reviewer { person: Reviewer }
     Status { thread: u64 }
-    Comment { thread: u64, comment: u64 }
-    Draft { id: str }
+    /// `talk` when it is opened in the conversation and not in the changes.
+    Comment { thread: u64, comment: u64, talk: bool }
+    Draft { id: str, talk: bool }
     Run
     Strategy
     Pick { name: str, now: str, from: Vec<str> }

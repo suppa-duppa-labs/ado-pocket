@@ -862,7 +862,35 @@ a.button {
 .main.blank {
   background: var(--alt);
 }
-.main > .scroll {
+.work,
+.talk {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.main[data-beside] {
+  flex-direction: row;
+}
+.main[data-beside] > .work {
+  --right: 0px;
+}
+.main[data-beside] > .talk {
+  --left: 0px;
+  flex: 0 0 min(var(--asked), 100% - 43.75rem);
+  border-left: 1px solid var(--line);
+}
+.main > [data-covered] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.talk > .resizer {
+  inset: 0 auto 0 -4px;
+}
+:is(.work, .talk) > .scroll {
   container: talk / inline-size;
 }
 .column.over {
@@ -2097,7 +2125,7 @@ button.failed-tests-more:hover {
   padding-left: calc(var(--edge) + var(--left) - 6px);
   gap: 4px;
 }
-.main[data-reading] > :not(.code-pane) {
+.work[data-reading] > :not(.code-pane) {
   visibility: hidden;
 }
 .code .diff {
@@ -2995,6 +3023,9 @@ button.failed-tests-more:hover {
 }
 .markdown td .picture {
   min-width: 200px;
+}
+.main[data-beside] > .talk .markdown td .picture {
+  min-width: 130px;
 }
 
 @container talk (max-width: 720px) {

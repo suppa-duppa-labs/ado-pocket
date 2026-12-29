@@ -31,6 +31,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let course = course_of(m)
     let wanted: Option<str> = if m is .Type { name, text } { if name == "find" || name == "item" { .Some(text.clone()) } else { .None } } else { .None }
     handle(mut s, move m)
+    s.lay_beside()
     s.remember(course)
     if s.trail.steps > steps { c.after(std.time.millis(1_000), .Rested { step: s.trail.steps }) }
     if s.searches > searches && (s.is_searching() || s.section is .board) {
@@ -141,8 +142,11 @@ pub fn handle(mut s: State, move m: Msg) {
         .More => more(mut s)
         .MoreOf { column } => s.load_further(column)
         .OpenPr { id } => open_pr(mut s, id)
-        .OpenFile { path } => { let covered = s.reading() && match s.pr { .Some(p) => p.file == .Some(path.clone()), .None => false }; if covered { stop_reading(mut s) } else { open_file(mut s, path, .Top) } }
-        .Conversation => { stop_reading(mut s); leave_run(mut s); edit(mut s.pr, { mut p => p.file = .None; p.pick = .None }); s.leap(.Top); s.load_snippets() }
+        .OpenFile { path } => {
+            let shown = match s.pr { .Some(p) => p.path() == .Some(path.clone()), .None => false }
+            if shown && s.reading() { stop_reading(mut s) } else if shown && s.apart { s.choose_shown() } else { open_file(mut s, path, .Top) }
+        }
+        .Conversation => { stop_reading(mut s); leave_run(mut s); edit(mut s.pr, { mut p => p.leave_file() }); if !s.apart { s.leap(.Top) }; s.load_snippets() }
         .Side { to } => {
             let back = false
             edit(mut s.pr, { mut p => p.tab = to; if to is .changes && !p.compare.commit.is_empty() { p.compare = Compare {}; back = true } })
@@ -187,8 +191,10 @@ pub fn handle(mut s: State, move m: Msg) {
             let of = if on_ticket(area) { "tickets" } else { "prs" }
             s.net.ask(.Upload { area: area.clone() }, "POST", "/api/$of/${id[1]}/attachments?name=${encode(name)}", .Bytes { data: data.clone() })
         }
-        .Write { area, first } => {
+        .Write { area, first, talk } => {
             if !s.writing.contains(area) { s.writing.push(area.clone()) }
+            s.talking.retain({ x => x != area })
+            if talk { s.talking.push(area.clone()) }
             if !s.areas.contains_str(area) { s.areas.insert(area.clone(), TextArea.of(first)) }
             s.mark()
             s.orders.push(.Focus { area: area.clone() })
@@ -233,7 +239,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Viewed { paths, on } => viewed(mut s, paths, on)
         .FoldFolder { of } => edit(mut s.pr, { mut p => p.fold(of) })
         .Vote { vote } => edit(mut s.pr, { mut p => p.vote = vote; p.voted = true })
-        .FoldThread { id, open } => { s.turned = id; s.turns += 1; edit(mut s.pr, { mut p => p.folds.insert(id, open); p.touched = true; p.marks += 1 }) }
+        .FoldThread { id, open, talk } => { s.turned = id; s.turns += 1; s.turned_in_talk = talk; edit(mut s.pr, { mut p => p.folds.insert(id, open); p.touched = true; p.marks += 1 }) }
         .Pick { pick } => {
             s.over = .None
             s.selection = .None
@@ -298,6 +304,34 @@ pub fn handle(mut s: State, move m: Msg) {
 }
 
 pub fn State.leap(mut s: State, to: Jump) { s.jump = to; s.jumps += 1; s.wheel.drag = .None }
+
+/// Makes the file next to the conversation the chosen one. It is the same place, so Back does not return to it.
+priv fn State.choose_shown(mut s: State) {
+    let file: Option<str> = .None
+    edit(mut s.pr, { mut p => p.file = p.path(); file = p.file.clone() })
+    edit(mut s.trail.at, { mut at => at.file = file.clone() })
+}
+
+/// The room for the conversation next to the changes, 0 when that would leave too little of them.
+pub fn State.talk_room(s: State, across: f32) -> f32 {
+    let room = across - s.prefs.filesWidth.to_f32() - 1.0 - (if s.prefs.listOpen { s.prefs.listWidth.to_f32() + 1.0 } else { 0.0 })
+    if room < LEAST_DIFF + LEAST_TALK { 0.0 } else { std.f32.round(std.num.clamp(s.prefs.talkWidth.to_f32(), LEAST_TALK, room - LEAST_DIFF)) }
+}
+
+pub fn State.sit_beside(mut s: State, on: bool) {
+    if s.apart == on { return }
+    s.apart = on
+    if on { if s.pr is .Some(p) {
+        if p.file is .None { s.talking = s.writing.clone() }
+        if p.run is .Some(_) && s.is_unread(p.id) { see_pr(mut s, p.id) }
+    } }
+    s.lay_beside()
+    s.load_snippets()
+}
+
+pub const LEAST_DIFF: f32 = 700.0
+pub const LEAST_TALK: f32 = 360.0
+pub const WIDEST_TALK: f32 = 760.0
 
 pub fn State.mark(mut s: State) { edit(mut s.pr, { mut p => p.marks += 1 }) }
 
@@ -435,8 +469,9 @@ pub fn open_beside(mut s: State, pr: u64, move run: RunView) {
     stop_reading(mut s)
     stop_search(mut s)
     let id = run.id
-    edit(mut s.pr, { mut p => p.file = .None; p.pick = .None; p.tab = .pipelines; p.run = .Some(run.clone()) })
+    edit(mut s.pr, { mut p => p.leave_file(); p.tab = .pipelines; p.run = .Some(run.clone()) })
     s.load_run(id)
+    if s.apart && s.is_unread(pr) { see_pr(mut s, pr) }
 }
 
 priv fn show_pr(mut s: State, id: u64) {
@@ -502,7 +537,7 @@ priv fn step(mut s: State, down: bool) {
         .None => if down { 0 } else { return }
     }
     let path = set.files[shown[to]].path.clone()
-    if p.file == .Some(path.clone()) { return }
+    if p.path() == .Some(path.clone()) { return }
     open_file(mut s, path, .Top)
 }
 
@@ -558,14 +593,14 @@ pub fn open_path(mut s: State, path: str) {
     for i in 3..parts.len() { if i > 3 { file.push("/") }; file.push(parts[i]) }
     file = decode_path(file)
     if part == "code" && !file.is_empty() { handle(mut s, .Read { to: Reading { path: file, commit: param(query, "at"), line: some_number(query, "line") } }); return }
-    if thread > 0 { edit(mut s.pr, { mut p => p.focus = .Some(thread); p.file = .None }) }
+    if thread > 0 { edit(mut s.pr, { mut p => p.focus = .Some(thread); p.leave_file() }) }
     if part == "changes" {
         let compare = Compare { commit: param(query, "commit"), since: some_number(query, "since"), until: some_number(query, "until") }
         edit(mut s.pr, { mut p => p.tab = .changes })
         if file.is_empty() { handle(mut s, .Compare { to: compare }) }
         else { compare_with(mut s, compare); open_file(mut s, file, .Top) }
     } else {
-        if thread > 0 { compare_all(mut s) }
+        if thread > 0 && !s.apart { compare_all(mut s) }
         if part == "commits" { edit(mut s.pr, { mut p => p.tab = .commits }) }
         handle(mut s, .Conversation)
     }
@@ -592,7 +627,7 @@ pub fn follow_focus(mut s: State) {
     let anchor = d.threads[at].anchor.clone()
     let pr = d.id
     edit(mut s.pr, { mut q => q.focus = .None; q.folds.insert(id, true); q.marks += 1 })
-    if anchor is .Some(a) { if a.side is .Some(side) { open_file(mut s, a.path, .Line { side, at: a.end }); return } }
+    if !s.apart { if anchor is .Some(a) { if a.side is .Some(side) { open_file(mut s, a.path, .Line { side, at: a.end }); return } } }
     s.reveal = .Some(Reveal { pr, thread: id, middle: true })
 }
 

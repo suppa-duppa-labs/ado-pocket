@@ -56,7 +56,7 @@ priv fn PrView.stays(p: PrView, f: ChangedFile) -> bool {
 priv fn PrView.all_rows(p: PrView, hides: bool, tree: bool) -> Vec<FileRow> {
     let .Some(set) = p.files.value else { return [] }
     let leaves = hides && set.has_some_tests()
-    let which = [i for i in 0..set.files.len() if !leaves || p.file == .Some(set.files[i].path.clone()) || p.stays(set.files[i])]
+    let which = [i for i in 0..set.files.len() if !leaves || p.path() == .Some(set.files[i].path.clone()) || p.stays(set.files[i])]
     if tree { tree_of(set.files, which) } else { [FileRow.File { at: i, depth: 0 } for i in which] }
 }
 
@@ -89,7 +89,39 @@ pub fn PrView.file_list(p: PrView, prefs: Prefs) -> Vec<FileRow> {
 
 pub fn PrView.fold(mut p: PrView, of: Folder) { if p.is_folded(of) { p.folded.retain({ x => !of.has(x) }) } else { p.folded.push(of.path.clone()) } }
 
-pub fn PrView.reveal(mut p: PrView) { if p.file is .Some(path) { p.folded.retain({ x => !path.starts_with(x) }) } }
+pub fn PrView.path(p: PrView) -> Option<str> {
+    if p.file is .Some(path) { return .Some(path.clone()) }
+    if p.apart && p.run is .None && !p.under.is_empty() { .Some(p.under.clone()) } else { .None }
+}
+
+/// Goes to the conversation. Where that has its own column the file stays next to it, with the lines chosen in it.
+pub fn PrView.leave_file(mut p: PrView) {
+    if p.apart { if p.file is .Some(path) { p.under = path.clone() } } else { p.pick = .None }
+    p.file = .None
+}
+
+/// Tells an open pull request whether the conversation is next to the changes, which then show a file also when none was chosen.
+pub fn State.lay_beside(mut s: State) {
+    let apart = s.apart
+    let (turned, first) = (false, false)
+    let prefs = s.prefs.clone()
+    edit(mut s.pr, { mut p =>
+        turned = p.apart != apart
+        p.apart = apart
+        if !apart || p.file is .Some(_) || p.run is .Some(_) || p.files.value is .None || p.file_at() is .Some(_) { return }
+        let shown = p.shown(prefs)
+        let next = match p.files.value { .Some(set) => if shown.is_empty() { "" } else { set.files[shown[0]].path.clone() }, .None => "" }
+        if next == p.under { return }
+        p.under = next
+        p.reveal()
+        p.marks += 1
+        first = true
+    })
+    if first { s.leap(.Top) }
+    if first || turned && apart { load_shown(mut s) }
+}
+
+pub fn PrView.reveal(mut p: PrView) { if p.path() is .Some(path) { p.folded.retain({ x => !path.starts_with(x) }) } }
 
 /// The file to show in place of an open one that is left out with the test files.
 pub fn PrView.beside(p: PrView, prefs: Prefs) -> Option<str> {

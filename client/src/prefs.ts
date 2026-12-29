@@ -21,6 +21,7 @@ export type Prefs = {
   listOpen: boolean;
   listWidth: number;
   filesWidth: number;
+  talkWidth: number;
   ticketWidth: number | null;
   askedAboutNotifications: boolean;
 };
@@ -58,6 +59,7 @@ const defaults: Prefs = {
   listOpen: true,
   listWidth: 280,
   filesWidth: 310,
+  talkWidth: 440,
   ticketWidth: null,
   askedAboutNotifications: false,
 };

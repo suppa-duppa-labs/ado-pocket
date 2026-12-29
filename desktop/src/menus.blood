@@ -134,13 +134,13 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             items.push(.Do { label: "Remove", msg: change(p.id, "DELETE", "/reviewers/${person.id}"), danger: true })
         }
         .Status { thread } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { for t in d.threads { if t.id == thread { for x in STATUSES { items.push(mark(thread_label(x), t.status == x, change(p.id, "PATCH", "/threads/$thread", object([("status", quoted(thread_id(x)))])))) } } } } }
-        .Comment { thread, comment } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { for t in d.threads { if t.id == thread { for c in t.comments { if c.id == comment {
-            items.push(item("Edit", .Write { area: "edit:${p.id}:$thread:$comment", first: with_names(c.content, d.mentions) }))
+        .Comment { thread, comment, talk } => if s.pr is .Some(p) { if p.detail.value is .Some(d) { for t in d.threads { if t.id == thread { for c in t.comments { if c.id == comment {
+            items.push(item("Edit", .Write { area: "edit:${p.id}:$thread:$comment", first: with_names(c.content, d.mentions), talk }))
             items.push(.Do { label: "Delete", danger: true, msg: .Open { sheet: .Delete { what: "Delete comment?", call: Call { method: "DELETE", path: "/api/prs/${p.id}/threads/$thread/comments/$comment" } } } })
         } } } } } }
-        .Draft { id } => if s.pr is .Some(p) { for x in p.drafts { if x.id == id {
+        .Draft { id, talk } => if s.pr is .Some(p) { for x in p.drafts { if x.id == id {
             let names = match p.detail.value { .Some(d) => with_names(x.content, d.mentions), .None => x.content.clone() }
-            items.push(item("Edit", .Write { area: "draft:${p.id}:$id", first: names }))
+            items.push(item("Edit", .Write { area: "draft:${p.id}:$id", first: names, talk }))
             items.push(.Do { label: "Delete", danger: true, msg: change(p.id, "DELETE", "/drafts/$id") })
         } } }
         .Run => run_menu(s, mut items)

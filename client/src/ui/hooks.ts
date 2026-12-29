@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { usePrefs } from '../prefs';
-import { safeInsets } from '../size';
+import { safeInsets, scaled } from '../size';
 
 function useMedia(query: string): boolean {
   const subscribe = useCallback(
@@ -36,6 +36,25 @@ export function useRoomy(bar: RefObject<HTMLElement | null>) {
     [bar],
   );
   return useSyncExternalStore(subscribe, () => usableWidth() >= 11 * size);
+}
+
+const LEAST_DIFF = 700;
+const LEAST_TALK = 360;
+
+export function useBeside(main: HTMLElement | null): boolean {
+  usePrefs();
+  const subscribe = useCallback(
+    (fn: () => void) => {
+      const observer = new ResizeObserver(fn);
+      if (main) observer.observe(main);
+      return () => observer.disconnect();
+    },
+    [main],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => main !== null && main.clientWidth >= scaled(LEAST_DIFF + LEAST_TALK),
+  );
 }
 export const useTouch = () => useMedia('(hover: none)');
 
