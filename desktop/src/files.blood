@@ -67,7 +67,7 @@ priv fn files_in(rows: [FileRow]) -> Vec<u64> {
 }
 
 /// The files under review as places in the set, in the order of the list.
-pub fn PrView.shown(p: PrView, prefs: Prefs) -> Vec<u64> { files_in(p.all_rows(prefs.hideTests, prefs.fileTree)) }
+pub fn PrView.shown(p: PrView, prefs: Prefs) -> Vec<u64> { files_in(p.all_rows(prefs.hideTests, prefs.inFolders)) }
 
 /// Whether `folder` is one of those that share the row.
 priv fn Folder.has(f: Folder, folder: str) -> bool { f.path.starts_with(folder) && folder.len() > f.path.len() - f.name.len() - 1 }
@@ -78,7 +78,7 @@ pub fn PrView.file_list(p: PrView, prefs: Prefs) -> Vec<FileRow> {
     let set: Vec<ChangedFile> = match p.files.value { .Some(x) => x.files.clone(), .None => [] }
     let rows: Vec<FileRow> = []
     let within = ""
-    for r in p.all_rows(prefs.hideTests, prefs.fileTree) {
+    for r in p.all_rows(prefs.hideTests, prefs.inFolders) {
         let path = match r { .File { at, .. } => set[at].path.clone(), .Folder { of } => of.path.clone() }
         if !within.is_empty() && path.starts_with(within) { continue }
         within = match r { .Folder { of } => if p.is_folded(of) { path } else { "" }, .File { .. } => "" }
@@ -96,7 +96,7 @@ pub fn PrView.beside(p: PrView, prefs: Prefs) -> Option<str> {
     let .Some(at) = p.file_at() else { return .None }
     let .Some(set) = p.files.value else { return .None }
     if !set.has_some_tests() || p.stays(set.files[at]) { return .None }
-    let all = files_in(p.all_rows(false, prefs.fileTree))
+    let all = files_in(p.all_rows(false, prefs.inFolders))
     let here = all.find_index({ i => i == at }) ?? 0
     for i in here..all.len() { if p.stays(set.files[all[i]]) { return .Some(set.files[all[i]].path.clone()) } }
     let i = here

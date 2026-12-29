@@ -15,7 +15,8 @@ export type Prefs = {
   split: boolean;
   ignoreSpace: boolean;
   hideTests: boolean;
-  fileTree: boolean;
+  /** Not `fileTree`: 0.8.0 saved that as false for everyone, chosen or not. */
+  inFolders: boolean;
   newestFirst: boolean;
   listOpen: boolean;
   listWidth: number;
@@ -48,7 +49,7 @@ const defaults: Prefs = {
   split: false,
   ignoreSpace: false,
   hideTests: false,
-  fileTree: false,
+  inFolders: true,
   newestFirst: true,
   listOpen: true,
   listWidth: 280,

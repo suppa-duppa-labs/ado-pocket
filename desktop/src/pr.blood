@@ -82,13 +82,13 @@ priv fn file_rows(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: P
         v.spacer("mid", .Fill, .Fixed(1.0))
         let was = s.prefs
         if tests { toggle_button(look, mut v, "tests", if was.hideTests { "beaker-slash" } else { "beaker" }, "Hide test files", was.hideTests, .Change { prefs: Prefs { hideTests: !was.hideTests, ..was.clone() } }) }
-        toggle_button(look, mut v, "tree", "file-directory", "Folders", was.fileTree, .Change { prefs: Prefs { fileTree: !was.fileTree, ..was.clone() } })
+        toggle_button(look, mut v, "tree", "file-directory", "Folders", was.inFolders, .Change { prefs: Prefs { inFolders: !was.inFolders, ..was.clone() } })
         if !compares { find_button(look, mut v) }
     }
     rule(look, mut v, "files-head-line")
     let rows = p.file_list(s.prefs)
     v.scroll("files${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for i in 0..rows.len() { match rows[i] {
-        .File { at, depth } => file_row(mut look, mut v, p, d, set.files[at], i, wide, depth, s.prefs.fileTree)
+        .File { at, depth } => file_row(mut look, mut v, p, d, set.files[at], i, wide, depth, s.prefs.inFolders)
         .Folder { of } => folder_row(mut look, mut v, p, d, set, of, i, wide)
     } } }
 }

@@ -585,7 +585,6 @@ test('turns through the files of the list, in folders and without test files', a
   const page = await app.open('/pr/101/changes');
   await page.setViewportSize({ width: 320, height: 640 });
   await here(page).getByRole('button', { name: 'Hide test files' }).tap();
-  await here(page).getByRole('button', { name: 'Folders' }).tap();
   const folder = here(page).getByRole('button', { name: /^a\/b/ });
   await folder.tap();
   await expect(folder).toHaveAttribute('aria-expanded', 'false');

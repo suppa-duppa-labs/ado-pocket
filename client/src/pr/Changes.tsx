@@ -106,12 +106,12 @@ export function FileList({ pr, compare, selected, onSearch }: Props) {
   const { navigation } = useSpace();
   const setViewed = useSetViewed(pr.id);
   const list = useRef<HTMLUListElement>(null);
-  const { hideTests, fileTree } = usePrefs();
+  const { hideTests, inFolders } = usePrefs();
   const { shown, stays } = useShownFiles(pr, query.data?.files, selected);
   const { isFolded, toggle, reveal } = useFolds(pr.id);
   const route = useRoute();
   const open = selected ?? (route.pr === pr.id ? route.file : null);
-  const rows = fileTree ? unfolded(treeOf(shown), isFolded) : shown.map((file) => ({ file, depth: 0 }));
+  const rows = inFolders ? unfolded(treeOf(shown), isFolded) : shown.map((file) => ({ file, depth: 0 }));
   const isListed = rows.some((r) => 'file' in r && r.file.path === selected);
   useKeptPlace(`files/${pr.id}`, list, query.data !== undefined);
   useLayoutEffect(() => {
@@ -190,14 +190,14 @@ export function FileList({ pr, compare, selected, onSearch }: Props) {
           className="icon-button"
           aria-label="Folders"
           title="Folders"
-          aria-pressed={fileTree}
-          onClick={() => setPrefs({ fileTree: !fileTree })}
+          aria-pressed={inFolders}
+          onClick={() => setPrefs({ inFolders: !inFolders })}
         >
           <FileDirectoryIcon />
         </button>
         {!compares && search}
       </div>
-      <ul ref={list} data-tree={fileTree || undefined}>
+      <ul ref={list} data-tree={inFolders || undefined}>
         {rows.map((row) =>
           'folder' in row ? (
             <FolderRow
@@ -213,7 +213,7 @@ export function FileList({ pr, compare, selected, onSearch }: Props) {
               key={row.file.path}
               file={row.file}
               depth={row.depth}
-              inTree={fileTree}
+              inTree={inFolders}
               comments={commentsOn([row.file])}
               current={row.file.path === selected}
               to={paths.file(pr.id, row.file.path, compare)}
@@ -424,12 +424,12 @@ type PagerProps = {
 
 /** The files to turn through. They stay while the pager is open, or the page on screen would move away. */
 function usePages(pr: PrDetail, set: FileSet, selected: string): ChangedFile[] {
-  const { fileTree } = usePrefs();
+  const { inFolders } = usePrefs();
   const { shown } = useShownFiles(pr, set.files, selected);
   const pages = useRef<Set<string>>(null);
   pages.current ??= new Set(shown.map((f) => f.path));
   pages.current.add(selected);
-  const all = useMemo(() => inOrder(set.files, fileTree), [set.files, fileTree]);
+  const all = useMemo(() => inOrder(set.files, inFolders), [set.files, inFolders]);
   return all.filter((f) => pages.current?.has(f.path));
 }
 

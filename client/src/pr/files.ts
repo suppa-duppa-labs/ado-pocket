@@ -51,8 +51,8 @@ export function treeOf(files: ChangedFile[]): Row[] {
   return rowsIn(root, 0);
 }
 
-export const inOrder = (files: ChangedFile[], fileTree: boolean) =>
-  fileTree ? treeOf(files).flatMap((r) => ('file' in r ? [r.file] : [])) : files;
+export const inOrder = (files: ChangedFile[], inFolders: boolean) =>
+  inFolders ? treeOf(files).flatMap((r) => ('file' in r ? [r.file] : [])) : files;
 
 /** Whether there are test files to leave out, and something to review without them. */
 export const hasSomeTests = (files: ChangedFile[]) => files.some((f) => f.test) && files.some((f) => !f.test);
@@ -64,7 +64,7 @@ const NO_FILES: ChangedFile[] = [];
  * or somebody waits for an answer in it.
  */
 export function useShownFiles(pr: PrDetail | undefined, files = NO_FILES, open: string | null = null) {
-  const { hideTests, fileTree } = usePrefs();
+  const { hideTests, inFolders } = usePrefs();
   const drafts = useDrafts(pr?.id ?? null).data;
   const threads = pr?.threads;
   const stays = useMemo(() => {
@@ -75,8 +75,8 @@ export function useShownFiles(pr: PrDetail | undefined, files = NO_FILES, open: 
   }, [files, threads, drafts]);
   const shown = useMemo(() => {
     const left = hideTests ? files.filter((f) => f.path === open || stays(f)) : files;
-    return inOrder(left, fileTree);
-  }, [files, stays, hideTests, fileTree, open]);
+    return inOrder(left, inFolders);
+  }, [files, stays, hideTests, inFolders, open]);
   return { shown, stays };
 }
 

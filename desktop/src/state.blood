@@ -71,7 +71,8 @@ pub struct Prefs {
     pub split: bool = false
     pub ignoreSpace: bool = false
     pub hideTests: bool = false
-    pub fileTree: bool = false
+    /// Not `fileTree`: 0.8.0 saved that as false for everyone, chosen or not.
+    pub inFolders: bool = true
     pub newestFirst: bool = true
     pub notify: bool = true
     pub listOpen: bool = true

@@ -1918,7 +1918,7 @@ priv fn listed_files(s: State) -> Vec<str> {
 }
 
 priv fn hiding(mut s: State, on: bool) { goes(mut s, [.Change { prefs: Prefs { hideTests: on, ..s.prefs.clone() } }]) }
-priv fn in_folders(mut s: State) { goes(mut s, [.Change { prefs: Prefs { fileTree: true, ..s.prefs.clone() } }]) }
+priv fn in_folders(mut s: State) { goes(mut s, [.Change { prefs: Prefs { inFolders: true, ..s.prefs.clone() } }]) }
 priv fn folder_at(s: State, name: str) -> Folder {
     if s.pr is .Some(p) { for r in p.file_list(s.prefs) { if r is .Folder { of } { if of.name == name { return of.clone() } } } }
     Folder { path: "", name: "", depth: 0, files: [] }
@@ -2002,4 +2002,18 @@ test "a folder stays folded when it comes to share its row" {
     goes(mut s, [.FoldFolder { of: folder_at(s, "a/b") }])
     hiding(mut s, false)
     assert listed_files(s) == ["0 a/", "1 b/", "2 c", "1 x.test"]
+}
+
+priv fn read_prefs(text: str) -> Prefs { try { std.json.decode<Prefs>(text)? } catch { std.json.Bad { .. } => Prefs {} } }
+
+test "settings of 0.8.0 show folders, and the list that is chosen after that stays" {
+    let old = "{\"account\":\"token\",\"server\":\"\",\"organization\":\"acme\",\"tenant\":\"\",\"projectId\":\"p1\",\"project\":\"Web Shop\",\"phone\":\"\",\"space\":\"\",\"rooms\":[],\"tokens\":[],\"appearance\":\"dark\",\"theme\":\"nord\",\"size\":115,\"repos\":[],\"prFilters\":[],\"prReviewer\":null,\"prTags\":[],\"prOrder\":\"newest\",\"collapsed\":[],\"runsView\":\"deployments\",\"boardTeam\":\"\",\"boardLevel\":\"\",\"boardSprints\":[],\"boardMine\":false,\"wrap\":true,\"split\":false,\"ignoreSpace\":false,\"hideTests\":true,\"fileTree\":false,\"newestFirst\":false,\"notify\":false,\"listOpen\":true,\"listWidth\":280,\"filesWidth\":330,\"ticketWidth\":0,\"skipped\":\"\",\"toldBlocked\":true}"
+    let s = reviewing(["a/b", "c"])
+    s.prefs = read_prefs(old)
+    assert listed_files(s) == ["0 a/", "1 b", "0 c"]
+    let kept = Prefs { account: .token, organization: "acme", projectId: "p1", project: "Web Shop", appearance: .dark, theme: "nord", size: 115, wrap: true, hideTests: true, newestFirst: false, notify: false, filesWidth: 330, toldBlocked: true }
+    assert s.prefs == kept
+    goes(mut s, [.Change { prefs: Prefs { inFolders: false, ..s.prefs.clone() } }])
+    s.prefs = read_prefs(std.json.encode<Prefs>(s.prefs))
+    assert listed_files(s) == ["0 b", "0 c"] && s.prefs == Prefs { inFolders: false, ..kept }
 }

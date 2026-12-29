@@ -10,6 +10,11 @@ const head = (page: Page) => page.locator('.files-head');
 const testFiles = (page: Page) => page.getByRole('button', { name: 'Hide test files' });
 const folders = (page: Page) => page.getByRole('button', { name: 'Folders' });
 
+const asList = async (page: Page) => {
+  await folders(page).click();
+  await expect(folders(page)).toHaveAttribute('aria-pressed', 'false');
+};
+
 const TESTS = ['src/__tests__/totals.ts', 'src/orders.test.ts'];
 const OTHERS = ['shot.png', 'added.sql', 'new-name.ts', 'removed.py', 'values.ts'];
 
@@ -27,7 +32,9 @@ test('gives up the folder first, then the lines, and never the name', async ({ a
   await app.commit('feature/values', 'src/a/quite/deep/folder/a-name-that-takes-all-of-it.component.ts', 40);
   await app.commit('feature/values', 'src/a/quite/deep/folder/a-name-with-room-left.ts', 40);
   const page = await app.open('/');
-  await page.evaluate(() => localStorage.setItem('prefs', JSON.stringify({ filesWidth: 270 })));
+  await page.evaluate(() =>
+    localStorage.setItem('prefs', JSON.stringify({ filesWidth: 270, inFolders: false })),
+  );
   await page.goto(`${app.url}/pr/101/changes`);
   const fits = (name: string) =>
     row(page, name).evaluate((el) => {
@@ -49,6 +56,7 @@ test('leaves test files out of the list, the counts, the keys and what is marked
 }) => {
   await app.commit('feature/values', TESTS, 10);
   const page = await app.open('/pr/101/changes');
+  await asList(page);
   await expect(head(page)).toContainText('7 files');
   await testFiles(page).click();
   await expect(testFiles(page)).toHaveAttribute('aria-pressed', 'true');
@@ -77,6 +85,7 @@ test('leaves test files out of the list, the counts, the keys and what is marked
 test('opens a test file that is left out from a link, and goes on from there', async ({ app }) => {
   await app.commit('feature/values', TESTS);
   const page = await app.open('/pr/101/changes/src/orders.test.ts');
+  await asList(page);
   await expect(row(page, 'orders.test.ts')).toHaveAttribute('aria-current', 'true');
   await testFiles(page).click();
   await expect(page).toHaveURL(/removed\.py$/);
@@ -93,6 +102,7 @@ test('keeps a test file with an open comment in the list', async ({ app }) => {
   await app.commit('feature/values', TESTS);
   await app.addThread(101, 'Is this rounded?', 0, 'src/orders.test.ts');
   const page = await app.open('/pr/101/changes');
+  await asList(page);
   await testFiles(page).click();
   await expect(names(page)).toHaveCount(6);
   await expect(row(page, 'orders.test.ts').locator('.pr-comments')).toHaveText('1');
@@ -101,6 +111,7 @@ test('keeps a test file with an open comment in the list', async ({ app }) => {
 test('shows a change that only has test files as it is', async ({ app }) => {
   await app.commit('feature/values', TESTS);
   const page = await app.open('/pr/101/changes');
+  await asList(page);
   await testFiles(page).click();
   await page.getByRole('button', { name: 'Compare' }).click();
   await page.getByRole('menuitemradio', { name: 'Since update 2' }).click();
@@ -112,7 +123,6 @@ test('shows the files in folders that fold, in the order of the keys', async ({ 
   await app.commit('feature/values', ['src/shop/basket/total.ts', 'src/shop/basket/total.test.ts', 'zoo.md']);
   await app.addThread(101, 'Is this rounded?', 0, 'src/shop/basket/total.ts');
   const page = await app.open('/pr/101/changes/src/removed.py');
-  await folders(page).click();
   await expect(names(page)).toHaveText([
     ...['docs', 'shot.png', 'src', 'added.sql', 'new-name.ts', 'removed.py'],
     ...['shop/basket', 'total.test.ts', 'total.ts', 'values.ts', 'zoo.md'],
@@ -139,4 +149,36 @@ test('shows the files in folders that fold, in the order of the keys', async ({ 
   );
   await page.reload();
   await expect(folders(page)).toHaveAttribute('aria-pressed', 'true');
+});
+
+const SAVED_BY_0_8_0 = {
+  theme: 'dark',
+  colors: 'gruvbox',
+  size: 115,
+  wrap: true,
+  split: true,
+  ignoreSpace: true,
+  hideTests: true,
+  fileTree: false,
+  newestFirst: false,
+  listOpen: true,
+  listWidth: 300,
+  filesWidth: 330,
+  ticketWidth: 400,
+  askedAboutNotifications: true,
+};
+
+test('shows folders to who has settings of 0.8.0, and the list once it is chosen', async ({ app }) => {
+  const page = await app.open('/');
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('prefs') ?? '{}'));
+  await page.evaluate((prefs) => localStorage.setItem('prefs', JSON.stringify(prefs)), SAVED_BY_0_8_0);
+  await page.goto(`${app.url}/pr/101/changes`);
+  await expect(folders(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(names(page)).toContainText(['docs', 'src']);
+  await asList(page);
+  await expect(names(page)).toHaveText(OTHERS);
+  expect(await saved()).toMatchObject(SAVED_BY_0_8_0);
+  await page.reload();
+  await expect(names(page)).toHaveText(OTHERS);
+  await expect(folders(page)).toHaveAttribute('aria-pressed', 'false');
 });
