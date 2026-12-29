@@ -10,6 +10,7 @@ import * as ado from './ado';
 import { createComments, peopleIn, readComment } from './comments';
 import { createFinder } from './find';
 import {
+  ASSIGNED_TO_ME,
   areaTokens,
   assignee,
   boardColumns,
@@ -18,14 +19,19 @@ import {
   field,
   isPlaced,
   lanesOf,
+  narrowedTo,
+  type Phase,
+  phasesOf,
   placeName,
   placeOf,
+  type Search,
   sprintList,
   type Types,
   ticketQuery,
   ticketRef,
 } from './map';
 import { besides, changesFor, neighbours, rankBetween } from './move';
+import { createNames } from './names';
 import { htmlToMarkdown, mentionedIn } from './text';
 
 const SETUP_MS = 10 * 60_000;
@@ -34,7 +40,11 @@ const LINKED_PRS = 30;
 const CONCURRENCY = 6;
 const IN_FULL = 1000;
 const LIMITS = { incoming: 200, inProgress: IN_FULL, outgoing: 50 };
-const PHASES = ['incoming', 'inProgress', 'outgoing'] as const;
+const STEP = 200;
+/** A query finds 20,000 tickets at most, without saying that there are more. */
+const MOST = 19_999;
+const MOVED_MS = 60 * 60_000;
+const PHASES: Phase[] = ['incoming', 'inProgress', 'outgoing'];
 const TEXTS = [
   ['Description', 'System.Description'],
   ['Repro steps', 'Microsoft.VSTS.TCM.ReproSteps'],
@@ -54,9 +64,18 @@ function remembered<T>(maxAgeMs: number, load: (key: string) => Promise<T>) {
   return Object.assign(read, { forget: () => all.clear() });
 }
 
+/** What a board is asked for beyond the usual: tickets that fit a filter, and how often a column was loaded further. */
+export type BoardAsk = {
+  filter: { people: string[]; types: string[]; tags: string[]; text: string } | null;
+  further: Record<string, number>;
+};
+type Reading = { board: Omit<Board, 'sprints'>; items: ado.RawWorkItem[]; more: Set<Phase> };
+const USUAL: BoardAsk = { filter: null, further: {} };
+
 export type Boards = ReturnType<typeof createBoards>;
 
 export function createBoards() {
+  const names = createNames();
   const types = cached(SETUP_MS, async (): Promise<Types> => {
     return new Map((await ado.itemTypes()).map((t) => [t.name, t]));
   });
@@ -130,29 +149,68 @@ export function createBoards() {
     }
     return lastSprints.get(team) ?? [];
   };
-  const cards = remembered(
-    CARDS_MS,
-    async (key): Promise<{ board: Omit<Board, 'sprints'>; items: ado.RawWorkItem[] }> => {
-      const [team = '', id = '', sprint = ''] = key.split('/');
-      const [{ levels, areas, order }, raw, known] = await Promise.all([
-        setup(team),
-        layout(`${team}/${id}`),
-        types(),
-      ]);
-      const more = new Set<(typeof PHASES)[number]>();
+  const hasOlder = remembered(SETUP_MS, async (wiql) => (await ado.query(wiql, 1)).length > 0);
+  const moved = new Map<number, { board: string; at: number }>();
+  const movedOn = (board: string) =>
+    [...moved].filter(([, m]) => m.board === board && Date.now() - m.at < MOVED_MS).map(([id]) => id);
+
+  /** What was read of a board stays for all that is asked of it, until it is read anew. */
+  const cards = remembered(CARDS_MS, async (key) => {
+    const [team = '', id = '', sprint = ''] = key.split('/');
+    const [{ levels, areas, order }, raw, known] = await Promise.all([
+      setup(team),
+      layout(`${team}/${id}`),
+      types(),
+    ]);
+    const read = new Map<number, ado.RawWorkItem>();
+    const ids = remembered(Number.POSITIVE_INFINITY, (asked) => {
+      const [wiql, top] = JSON.parse(asked) as [string, number];
+      return ado.query(wiql, top);
+    });
+    const find = async (phase: Phase, top: number, how: Pick<Search, 'age' | 'also'>) => {
+      const wiql = boardQuery(raw, areas, phase, { order, sprint, ...how });
+      return wiql ? ids(JSON.stringify([wiql, top])) : [];
+    };
+    const goesFurtherBack = async (phase: Phase) => {
+      const wiql =
+        phase === 'outgoing' && !sprint && boardQuery(raw, areas, phase, { order, sprint, age: 'old' });
+      if (!wiql) return false;
+      return hasOlder(wiql).catch((e: Error) => {
+        console.error('Could not look for older tickets:', e.message);
+        return false;
+      });
+    };
+    return remembered(Number.POSITIVE_INFINITY, async (asked): Promise<Reading> => {
+      const { filter, further } = JSON.parse(asked) as BoardAsk;
+      const also = filter && narrowedTo({ ...filter, people: await names.of(filter.people) }, raw);
+      const more = new Set<Phase>();
       const found = await Promise.all(
         PHASES.map(async (phase) => {
-          const wiql = boardQuery(raw, areas, phase, { order, sprint });
-          if (!wiql) return [];
-          const limit = sprint ? IN_FULL : LIMITS[phase];
-          const ids = await ado.query(wiql, limit + 1);
-          if (ids.length <= limit) return ids;
+          const usual = sprint ? IN_FULL : LIMITS[phase];
+          const steps = raw.columns
+            .filter((c) => phasesOf(raw, c).includes(phase))
+            .map((c) => further[c.id] ?? 0);
+          const most = Math.min(MOST, usual + Math.max(0, ...steps) * STEP);
+          const isFurther = !also && most > usual;
+          const top = also ? usual : most;
+          const all = await find(phase, top + 1, { age: isFurther ? 'any' : 'recent' });
+          const isCut = all.length > top;
+          if (!isCut && (isFurther || !(await goesFurtherBack(phase)))) return all;
+          if (also) {
+            const chosen = await find(phase, most + 1, { age: 'any', also });
+            if (chosen.length > most) more.add(phase);
+            return [...all.slice(0, top), ...chosen.slice(0, most)];
+          }
           more.add(phase);
-          const mine = boardQuery(raw, areas, phase, { order, sprint, mine: true });
-          return [...ids.slice(0, limit), ...(mine ? await ado.query(mine, limit) : [])];
+          const mine = isCut ? await find(phase, usual, { also: [ASSIGNED_TO_ME] }) : [];
+          return [...all.slice(0, top), ...mine];
         }),
       );
-      const items = await ado.items([...new Set(found.flat())], boardFields(raw, order));
+      const wanted = new Set([...found.flat(), ...(sprint ? [] : movedOn(`${team}/${id}`))]);
+      const unread = [...wanted].filter((one) => !read.has(one));
+      for (const item of await ado.items(unread, boardFields(raw, order))) read.set(item.id, item);
+      const items = [...wanted].flatMap((one) => read.get(one) ?? []);
+      names.learn(items);
       const [writable] = await inWritableAreas(items);
       const board = {
         team,
@@ -162,9 +220,10 @@ export function createBoards() {
         canMove: writable !== undefined && (await canWrite(writable)),
         columns: boardColumns(raw, items, known, { order, more }),
       };
-      return { board, items };
-    },
-  );
+      return { board, items, more };
+    });
+  });
+  const readBoard = async (key: string, ask: BoardAsk = USUAL) => (await cards(key))(JSON.stringify(ask));
 
   async function columnOf(item: ado.RawWorkItem, team: string): Promise<string | null> {
     const { levels } = await setup(team);
@@ -216,7 +275,12 @@ export function createBoards() {
     teams,
     comments: createComments(),
     ...createFinder({ types, inWritableAreas, canWrite }),
-    async board(wantedTeam?: string, wantedLevel?: string, wantedSprint?: string): Promise<Board> {
+    async board(
+      wantedTeam?: string,
+      wantedLevel?: string,
+      wantedSprint?: string,
+      ask?: BoardAsk,
+    ): Promise<Board> {
       const all = await teams();
       const team = all.find((t) => t.id === wantedTeam) ?? all[0];
       if (!team) throw new AdoError('There is no board to show', 404);
@@ -225,7 +289,7 @@ export function createBoards() {
       if (!level)
         return { team: team.id, level: '', levels: [], sprints: [], lanes: [], canMove: false, columns: [] };
       const sprint = listed.find((s) => (wantedSprint === 'current' ? s.when : s.id) === wantedSprint);
-      const { board } = await cards(`${team.id}/${level.id}/${sprint?.path ?? ''}`);
+      const { board } = await readBoard(`${team.id}/${level.id}/${sprint?.path ?? ''}`, ask);
       return {
         ...board,
         sprints: listed.map(({ id, name, when }) => ({ id, name, when })),
@@ -250,11 +314,11 @@ export function createBoards() {
       };
       const changed = () => new AdoError('This ticket was changed meanwhile, so it was not moved', 409);
       try {
-        const named = [id, to.after, to.before].filter((one) => one !== null);
+        const wanted = [id, to.after, to.before].filter((one) => one !== null);
         const wiql = ticketQuery(id, raw, areas);
-        const [{ items }, fresh, found, known] = await Promise.all([
-          cards(`${key}/`),
-          ado.items([...new Set(named)], boardFields(raw, order)),
+        const [{ items, more }, fresh, found, known] = await Promise.all([
+          readBoard(`${key}/`),
+          ado.items([...new Set(wanted)], boardFields(raw, order)),
           wiql ? ado.query(wiql, 1) : [],
           types(),
         ]);
@@ -266,8 +330,30 @@ export function createBoards() {
         const type = field(item, 'System.WorkItemType');
         if (!column.stateMappings[type])
           throw new AdoError(`${type} tickets do not go in ${column.name}`, 400);
-        const all = new Map([...items, ...fresh].map((one) => [one.id, one]));
-        const columns = boardColumns(raw, [...all.values()], known, { order, more: new Set() });
+        const nextTo = async (
+          one: ado.RawWorkItem | undefined,
+          on: ado.RawColumn | undefined,
+          backwards: boolean,
+        ) => {
+          const rank = order && one?.fields[order];
+          const phase = on && phasesOf(raw, on).find((p) => p !== 'outgoing' && more.has(p));
+          if (typeof rank !== 'number' || !phase) return [];
+          const also = [`[${order}] ${backwards ? '<' : '>'} ${rank}`];
+          const wiql = boardQuery(raw, areas, phase, { order, sprint: '', also, backwards });
+          return wiql ? ado.query(wiql, 2) : [];
+        };
+        const named = (other: number | null) => fresh.find((one) => one.id === other);
+        const unknown = await Promise.all([
+          nextTo(named(to.after ?? to.before), column, to.after === null),
+          nextTo(item, placeOf(item, raw)?.column, true),
+        ])
+          .then((ids) => ado.items([...new Set(ids.flat())], boardFields(raw, order)))
+          .catch((e: Error) => {
+            console.error('Could not read what is next to a ticket:', e.message);
+            return [];
+          });
+        const all = new Map([...items, ...unknown, ...fresh].map((one) => [one.id, one]));
+        const columns = boardColumns(raw, [...all.values()], known, { order, more });
         const beside = order ? neighbours(columns, id, to) : null;
         const rank = beside && rankBetween(beside);
         const from = beside && rank !== null ? besides(columns, id) : { after: null, before: null };
@@ -282,6 +368,7 @@ export function createBoards() {
             throw now.rev === item.rev ? e : changed();
           }
         }
+        moved.set(id, { board: key, at: Date.now() });
         if (!beside || rank !== 'unranked') return { rev, unordered: null, from };
         const parent = (await read('System.Parent')).fields['System.Parent'];
         const unordered = await ado
@@ -347,7 +434,7 @@ export function createBoards() {
       };
     },
     forget() {
-      for (const held of [teams, types, setup, layout, tokens, sprints, cards]) held.forget();
+      for (const held of [teams, types, setup, layout, tokens, sprints, cards, hasOlder]) held.forget();
       mayChange = null;
     },
   };

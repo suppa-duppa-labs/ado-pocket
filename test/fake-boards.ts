@@ -201,9 +201,9 @@ const HIDDEN: Record<string, string[]> = { [STOREFRONT]: ['Microsoft.EpicCategor
 
 /** Reads the part of WIQL that the app writes: comparisons joined by AND and OR, with brackets around them. */
 function matcher(where: string, me: RawIdentity, project: string, isIteration: (path: string) => boolean) {
-  const tokens = [...where.matchAll(/\[[^\]]+\]|'(?:[^']|'')*'|@\w+(?:\s*-\s*\d+)?|>=|[=(),]|\w+/g)].map(
-    ([t]) => t,
-  );
+  const tokens = [
+    ...where.matchAll(/\[[^\]]+\]|'(?:[^']|'')*'|@\w+(?:\s*-\s*\d+)?|>=|[=<>(),]|-?\d+(?:\.\d+)?|\w+/g),
+  ].map(([t]) => t);
   let at = 0;
   const next = () => {
     const token = tokens[at++];
@@ -220,7 +220,7 @@ function matcher(where: string, me: RawIdentity, project: string, isIteration: (
     if (token === '@project') return project;
     const [, days] = /^@today\s*-\s*(\d+)$/.exec(token) ?? [];
     if (days) return ago(Number(days) * DAY);
-    if (/^\d+$/.test(token)) return token;
+    if (/^-?\d+(\.\d+)?$/.test(token)) return token;
     if (!token.startsWith("'")) throw new Error(`TF51006: ${token} is not a value.`);
     return token.slice(1, -1).replaceAll("''", "'");
   };
@@ -232,6 +232,7 @@ function matcher(where: string, me: RawIdentity, project: string, isIteration: (
       return inner;
     }
     const name = next().slice(1, -1);
+    const person = (fields: Record<string, unknown>) => fields[name] as RawIdentity | undefined;
     const held = (fields: Record<string, unknown>) => {
       const found = fields[name];
       return typeof found === 'object' && found ? (found as RawIdentity).id : String(found ?? '');
@@ -249,11 +250,28 @@ function matcher(where: string, me: RawIdentity, project: string, isIteration: (
       return (fields) => all.includes(held(fields)) === (operator === 'IN');
     }
     if (operator === 'CONTAINS') {
-      if (name !== 'System.Title') throw new Error(`TF51006: CONTAINS does not work with ${name}.`);
+      if (!['System.Title', 'System.Tags', 'System.AssignedTo'].includes(name))
+        throw new Error(`TF51006: CONTAINS does not work with ${name}.`);
       const part = value().toLowerCase();
+      if (name === 'System.Tags' && part.startsWith('@')) throw new Error(`TF51006: ${part} is not a macro.`);
+      if (name === 'System.AssignedTo')
+        return (fields) => (person(fields)?.displayName ?? '').toLowerCase().includes(part);
       return (fields) => held(fields).toLowerCase().includes(part);
     }
+    const isNamed = tokens[at]?.startsWith("'");
     const wanted = value();
+    if (name === 'System.AssignedTo' && operator === '=' && isNamed)
+      return (fields) => {
+        const { displayName = '', uniqueName } = person(fields) ?? {};
+        return [displayName, `${displayName} <${uniqueName}>`].includes(wanted);
+      };
+    if (/^[<>]$/.test(operator)) {
+      const compare = (a: string) =>
+        Number.isNaN(Number(wanted)) ? a.localeCompare(wanted) : Number(a) - Number(wanted);
+      return (fields) =>
+        fields[name] !== undefined &&
+        (operator === '<' ? compare(held(fields)) < 0 : compare(held(fields)) > 0);
+    }
     if (name === 'System.IterationPath' && !isIteration(wanted))
       throw new Error('TF51011: The specified iteration path does not exist.');
     if (operator === '=') return (fields) => held(fields) === wanted;
@@ -293,8 +311,16 @@ export function createFakeBoards(o: {
   mayEdit: (areaToken: string) => boolean;
 }) {
   const { me, ana, lee, project } = o;
-  const priya: RawIdentity = { id: 'aaaaaaaa-0000-4000-8000-000000000004', displayName: 'Priya Shah - Acme' };
-  const noah: RawIdentity = { id: 'aaaaaaaa-0000-4000-8000-000000000005', displayName: 'Noah Lind' };
+  const priya: RawIdentity = {
+    id: 'aaaaaaaa-0000-4000-8000-000000000004',
+    displayName: 'Priya Shah - Acme',
+    uniqueName: 'priya@acme.example',
+  };
+  const noah: RawIdentity = {
+    id: 'aaaaaaaa-0000-4000-8000-000000000005',
+    displayName: 'Noah Lind',
+    uniqueName: 'noah@acme.example',
+  };
   const tickets = new Map<number, Spec>();
   /** A `reader` has an access token that cannot write tickets. */
   const state = {
@@ -879,6 +905,7 @@ export function createFakeBoards(o: {
   api.post(`/${project.name}/_apis/wit/wiql`, async (c) => {
     const { query } = await c.req.json<{ query: string }>();
     state.queries.push(query);
+    if (query.length > 32_000) return c.json({ message: 'TF51006: The query statement is too long.' }, 400);
     const [, where = '', by = '', direction] =
       /^SELECT \[System\.Id\] FROM WorkItems WHERE (.+) ORDER BY \[([^\]]+)\] (ASC|DESC)$/.exec(query) ?? [];
     try {
@@ -887,7 +914,7 @@ export function createFakeBoards(o: {
       const compare = (a: Record<string, unknown>, b: Record<string, unknown>) =>
         String(a[by] ?? '').localeCompare(String(b[by] ?? ''), 'en', { numeric: true });
       found.sort((a, b) => (direction === 'DESC' ? compare(b, a) : compare(a, b)));
-      const top = Number(c.req.query('$top') ?? 20_000);
+      const top = Math.min(20_000, Number(c.req.query('$top') ?? 20_000));
       return c.json({
         queryType: 'flat',
         workItems: found.slice(0, top).map((f) => ({ id: f['System.Id'], url: `${base}/${f['System.Id']}` })),

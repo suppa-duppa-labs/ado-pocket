@@ -30,11 +30,16 @@ export function neighbours(columns: Board['columns'], id: number, to: TicketMove
   const below = after >= 0 ? beside + 1 : beside;
   const known = inGroup.indexOf(others[beside] as Card);
   const next = after >= 0 ? known + 1 : known;
+  const around = { above: others[below - 1], below: others[below] };
+  // Where a column goes on past what is known of it, the end of the group is not the end of the column.
+  const unknown = column.more ? around : { above: undefined, below: undefined };
   return {
     self,
-    above: others[below - 1],
-    below: others[below],
-    ...(known >= 0 && { previous: inGroup[next - 1], next: inGroup[next] }),
+    ...around,
+    ...(known >= 0 && {
+      previous: inGroup[next - 1] ?? unknown.above,
+      next: inGroup[next] ?? unknown.below,
+    }),
   };
 }
 

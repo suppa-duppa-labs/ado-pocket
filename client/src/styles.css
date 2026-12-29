@@ -1508,6 +1508,10 @@ button.failed-tests-more:hover {
 .board-cards section + section {
   padding-top: 8px;
 }
+.board-column .button.wide {
+  width: calc(100% - 16px);
+  margin: 0 8px 12px;
+}
 .card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -4285,6 +4289,10 @@ select:focus-visible {
   }
   .board-cards {
     padding: 10px 0 16px;
+  }
+  .board-column .button.wide {
+    width: 100%;
+    margin: 0 0 16px;
   }
   .board-cards h3 {
     padding: 8px 4px;

@@ -453,6 +453,11 @@ pub struct State {
     pub teams: Vec<Team> = []
     pub board: Loaded<Board> = unloaded<Board>()
     pub board_asked: i64 = 0
+    pub board_of: str = ""
+    pub board_cut: Vec<str> = []
+    pub board_text: str = ""
+    pub further: Vec<Further> = []
+    pub furthering: Option<Further> = .None
     pub sprints: Vec<Sprint> = []
     pub ticket: Option<TicketView> = .None
     /// The width a ticket goes back to from its widest.
@@ -593,6 +598,7 @@ pub enum Msg {
     Rested { step: u64 }
     Status { to: PrStatus }
     More
+    MoreOf { column: str }
     OpenPr { id: u64 }
     OpenFile { path: str }
     Conversation

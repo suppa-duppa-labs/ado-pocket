@@ -7,6 +7,7 @@ priv const COLUMN_HEAD: f32 = 34.0
 priv const GROUP_HEAD: f32 = 27.0
 priv const CARD_SIDE: f32 = 8.0
 priv const CARD_GAP: f32 = 6.0
+priv const MORE: f32 = 40.0
 priv const INSIDE: f32 = 10.0
 priv const TITLE_LINE: f32 = 18.0
 priv const BESIDE: f32 = 1100.0
@@ -57,7 +58,7 @@ pub fn State.pick_sprint(s: State, sprint: str) -> Msg {
 pub fn State.load_board(mut s: State) {
     if !s.has_board() { return }
     s.board_asked = s.clock.now
-    let path = s.board_path()
+    let path = s.board_ask()
     s.net.ask(.Board { path: path.clone() }, "GET", path)
 }
 
@@ -96,9 +97,15 @@ pub fn teams_came(mut s: State, teams: Vec<Team>) {
 }
 
 pub fn board_came(mut s: State, path: str, status: i32, body: [u8]) {
-    if path != s.board_path() || !settle(mut s.board, status, body) { return }
-    if s.board.value is .Some(b) { s.sprints = b.sprints.clone() }
+    s.further_came(path, status, body)
+    if path != s.board_ask() || !settle(mut s.board, status, body) { return }
+    s.board_of = path.clone()
+    if s.board.value is .Some(b) {
+        s.sprints = b.sprints.clone()
+        if path == s.board_path() { s.board_cut = [c.id.clone() for c in b.columns if c.more] }
+    }
     s.put_moves()
+    s.ask_board()
 }
 
 pub fn ticket_came(mut s: State, path: str, status: i32, body: [u8]) {
@@ -115,7 +122,7 @@ pub fn State.board_name(s: State) -> str {
 
 pub fn State.has_boards(s: State) -> bool { s.teams.len() > 1 || (match s.board.value { .Some(b) => b.levels.len() > 1, .None => false }) }
 
-enum Slot { Name { text: str }, Ticket { card: Card, lines: Setting }, Room { tall: f32 } }
+enum Slot { Name { text: str }, Ticket { card: Card, lines: Setting }, Room { tall: f32 }, More { column: str } }
 /// One lane and half of a column: its tickets are the slots `from` until `to`, under a heading at `head` if it has one.
 struct LanePart { lane: str, done: bool, head: u64, from: u64, to: u64 }
 struct Lane { id: str, name: str, count: str, slots: Vec<Slot> = [], reel: Reel, parts: Vec<LanePart> = [], takes: bool = true, latest_first: bool = false }
@@ -145,13 +152,14 @@ pub fn State.board_cards(s: State, g: CardGroup) -> Vec<Card> {
     [c.clone() for c in g.cards if chosen.fits(c) && card_fits(c, words)]
 }
 
-priv fn slot_id(x: Slot) -> u64 { match x { .Ticket { card, .. } => card.id, .Name { .. } | .Room { .. } => 0 } }
+priv fn slot_id(x: Slot) -> u64 { match x { .Ticket { card, .. } => card.id, .Name { .. } | .Room { .. } | .More { .. } => 0 } }
 
 priv fn slot_tall(slots: [Slot], i: u64) -> f32 {
     let last = i + 1 == slots.len
     match slots[i] {
         .Name { .. } => GROUP_HEAD
         .Room { tall } => tall
+        .More { .. } => MORE
         .Ticket { lines, .. } => 2.0 + 8.0 + 20.0 + 5.0 + lines.lines.to_f32() * TITLE_LINE + 9.0 + (if last { 2.0 * CARD_GAP } else { CARD_GAP })
     }
 }
@@ -167,7 +175,7 @@ fn held(before: Lane, after: [Slot], tops: Reel) -> f32 {
     before.reel.y
 }
 
-priv fn lay_lanes(mut look: Look, s: State, b: Board, complete: bool, wide: f32, lifted: Option<Carry>) -> Vec<Lane> needs { Mac } {
+priv fn lay_lanes(mut look: Look, s: State, b: Board, wide: f32, lifted: Option<Carry>) -> Vec<Lane> needs { Mac } {
     let out: Vec<Lane> = []
     let room = wide - 2.0 * CARD_SIDE - 2.0 * INSIDE - 2.0
     for c in b.columns {
@@ -185,9 +193,11 @@ priv fn lay_lanes(mut look: Look, s: State, b: Board, complete: bool, wide: f32,
             for x in cards { if x.id != up { slots.push(.Ticket { card: x.clone(), lines: title_lines(mut look, x.title, room) }) } }
             parts.push(LanePart { lane: g.lane.clone(), done: g.done, head, from, to: slots.len() })
         }
+        let more = s.goes_on(c)
+        if more { slots.push(.More { column: c.id.clone() }) }
         if lifted is .Some(x) { slots.push(.Room { tall: x.tall + 2.0 * CARD_GAP }) }
         let takes = match lifted { .Some(x) => c.types.contains(x.card.r#type.name), .None => true }
-        out.push(Lane { id: c.id.clone(), name: c.name.clone(), count: "$n${if c.more && !complete { "+" } else { "" }}", slots: move slots, reel: Reel.new(), parts: move parts, takes, latest_first: c.latestFirst })
+        out.push(Lane { id: c.id.clone(), name: c.name.clone(), count: "$n${if more { "+" } else { "" }}", slots: move slots, reel: Reel.new(), parts: move parts, takes, latest_first: c.latestFirst })
     }
     out
 }
@@ -202,10 +212,10 @@ priv fn relay_board(mut look: Look, s: State, b: Board, wide: f32, tall: f32) ne
     let of = "${b.team} ${b.level} ${s.sprint_choice()} ${s.board_filter().key()} $typed"
     let lifted: Option<Carry> = match s.carry { .Some(c) => if c.lifted { .Some(c.clone()) } else { .None }, .None => .None }
     let up: u64 = match lifted { .Some(c) => c.card.id, .None => 0 }
-    let key = if up != 0 { "$up ${look.worn} $wide" } else { "${s.board.rev} ${look.worn} $wide $of" }
+    let key = if up != 0 { "$up ${look.worn} $wide" } else { "${s.board.rev} ${look.worn} $wide $of ${s.is_board_answered()}" }
     if look.board.key == key { return }
     let same = look.board.of == of
-    let lanes = lay_lanes(mut look, s, b, s.is_mine_only() || !typed.is_empty(), wide, lifted)
+    let lanes = lay_lanes(mut look, s, b, wide, lifted)
     let carried = up != 0 || look.board.lifted != 0
     if up != look.board.lifted { look.board.home = home_of(lanes, b, up); look.board.aim = look.board.home.clone(); look.board.lifted = up; look.board.hauled = s.clock.now }
     let old = std.mem.replace(mut look.board.lanes, [])
@@ -501,7 +511,7 @@ priv fn draw_lane(mut look: Look, mut v: ui.View<Msg>, s: State, lane: Lane, wid
                 lane.reel.draw(p.faint, mut v, "rows", { by => .Drag { column: lane.id.clone(), by } }, { mut v, i =>
                     let by = match gap { .Some(at) => if i >= at { push } else { 0.0 }, .None => 0.0 }
                     let down = if carries { pushed(mut v, s.still, by) } else { 0.0 }
-                    draw_slot(mut look, mut v, lane.slots[i], shown, room, down)
+                    draw_slot(mut look, mut v, s, lane.slots[i], shown, room, down)
                 })
             }
         }
@@ -518,9 +528,18 @@ priv fn draw_gap(look: Look, mut v: ui.View<Msg>, top: f32, tall: f32, wide: f32
     }
 }
 
-priv fn draw_slot(mut look: Look, mut v: ui.View<Msg>, slot: Slot, shown: u64, wide: f32, down: f32) needs { Mac } {
+priv fn draw_slot(mut look: Look, mut v: ui.View<Msg>, s: State, slot: Slot, shown: u64, wide: f32, down: f32) needs { Mac } {
     match slot {
         .Room { .. } => {}
+        .More { column } => v.row("more", ui.Box { w: .Fill, h: .Fixed(28.0 + down), gap: 8.0, align: .Center, justify: .Center, pad: inset(CARD_SIDE, down, CARD_SIDE, 0.0) }) { mut v =>
+            if !s.is_board_answered() && s.board.why.is_empty() {
+                spinner(mut v, "turning", 14.0, look.p.muted)
+                say(mut v, "text", "Searching", regular(BODY), look.p.muted)
+            } else {
+                let loading = s.further_of()
+                button(look, mut v, "go", if loading == column { "Loading" } else { "Load more" }, .Plain, .MoreOf { column: column.clone() }, .Fill, !loading.is_empty())
+            }
+        }
         .Name { text } => v.row("group", ui.Box { w: .Fill, h: .Fixed(GROUP_HEAD + down), align: .Center, pad: inset(EDGE, down, EDGE, 0.0) }) { mut v => fit(mut v, "text", text, semibold(SMALL), look.p.muted) }
         .Ticket { card, lines } => v.col("at", ui.Box { w: .Fill, h: .Fill, pad: inset(CARD_SIDE, down, CARD_SIDE, 0.0) }) { mut v => draw_card(mut look, mut v, card, lines, card.id == shown, wide, true) }
     }

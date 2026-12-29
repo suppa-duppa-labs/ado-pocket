@@ -5,6 +5,71 @@ priv const UNASSIGNED: str = ""
 /// What the board is narrowed to. Any of the people, the types and the tags will do.
 pub struct BoardFilter { pub people: Vec<Person>, pub types: Vec<str>, pub tags: Vec<str> }
 
+/// How often a column was loaded further in one view of the board, which is the path it is asked for with.
+pub struct Further { pub view: str, pub column: str, pub times: u64 }
+
+/// The board as it is narrowed and searched: the usual one has every ticket that fits unless a column of it is cut.
+priv fn State.board_view(s: State) -> str {
+    let path = s.board_path()
+    if s.board_cut.is_empty() { return path }
+    let f = s.board_filter()
+    let me = s.me().id
+    let asks: Vec<(str, str)> = [("people", if p.id == me { "me" } else { p.id.clone() }) for p in f.people]
+    for t in f.types { asks.push(("types", t.clone())) }
+    for t in f.tags { asks.push(("tags", t.clone())) }
+    if !s.board_text.is_empty() { asks.push(("text", s.board_text.clone())) }
+    for x in asks { path.push("${if path.contains("?") { "&" } else { "?" }}${x.0}=${encode(x.1)}") }
+    path
+}
+
+priv fn with_further(view: str, all: Vec<Further>) -> str {
+    let path = view.clone()
+    for x in all { if x.view == view { path.push("${if path.contains("?") { "&" } else { "?" }}more=${encode("${x.column}:${x.times}")}") } }
+    path
+}
+
+pub fn State.board_ask(s: State) -> str { if s.board_cut.is_empty() { s.board_path() } else { with_further(s.board_view(), s.further) } }
+
+priv fn stepped(all: Vec<Further>, step: Further) -> Vec<Further> {
+    let out = [x.clone() for x in all if x.view != step.view || x.column != step.column]
+    out.push(step.clone())
+    out
+}
+
+pub fn State.load_further(mut s: State, column: str) {
+    let view = s.board_view()
+    let times: u64 = 1
+    for x in s.further { if x.view == view && x.column == column { times = x.times + 1 } }
+    let step = Further { view, column: column.clone(), times }
+    let path = with_further(step.view, stepped(s.further, step))
+    s.furthering = .Some(step)
+    s.net.ask(.Board { path: path.clone() }, "GET", path)
+}
+
+/// Takes the answer to `load_further`, also when the board is narrowed to something else by now.
+pub fn State.further_came(mut s: State, path: str, status: i32, body: [u8]) {
+    let .Some(step) = s.furthering.clone() else { return }
+    let all = stepped(s.further, step)
+    if with_further(step.view, all) != path { return }
+    s.furthering = .None
+    if status == 200 { s.further = move all } else { s.say(problem(status, body), true) }
+}
+
+pub fn State.further_of(s: State) -> str {
+    let .Some(step) = s.furthering else { return "" }
+    if step.view == s.board_view() && s.net.asking(with_further(step.view, stepped(s.further, step))) { step.column.clone() } else { "" }
+}
+
+pub fn State.is_board_answered(s: State) -> bool { s.board_of == s.board_ask() && s.board_text == s.text("board").trim() }
+
+pub fn State.goes_on(s: State, c: BoardColumn) -> bool { if s.is_board_answered() { c.more } else { s.board_cut.contains(c.id) } }
+
+pub fn State.ask_board(mut s: State) {
+    if s.board.value is .None || s.board_of == s.board_ask() { return }
+    s.board.why = ""
+    s.load_board()
+}
+
 pub fn board_cleared(prefs: Prefs) -> Prefs { Prefs { boardMine: false, boardPeople: [], boardTypes: [], boardTags: [], ..prefs.clone() } }
 
 priv fn holder(c: Card) -> Person { match c.assignee { .Some(p) => p.clone(), .None => Person { id: UNASSIGNED, name: "Unassigned" } } }

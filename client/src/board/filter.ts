@@ -47,6 +47,18 @@ export function choicesOn(board: Board | undefined, { people, types, tags }: Cho
   };
 }
 
+/** What to ask for besides the usual board, where that leaves out tickets that fit. */
+export function askFor(board: Board, saved: Saved, text: string): string {
+  const ask = new URLSearchParams();
+  const known = typesOf(board);
+  if (saved.boardMine) ask.append('people', 'me');
+  for (const { id } of saved.boardPeople) ask.append('people', id);
+  for (const type of saved.boardTypes) if (known.includes(type)) ask.append('types', type);
+  for (const tag of saved.boardTags) ask.append('tags', tag);
+  if (text) ask.append('text', text);
+  return `${ask}`;
+}
+
 export function toggledPerson({ boardMine, boardPeople }: Saved, person: Person, me: Person): Partial<Saved> {
   if (person.id === me.id) return { boardMine: !boardMine };
   const rest = boardPeople.filter((p) => p.id !== person.id);

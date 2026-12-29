@@ -658,6 +658,19 @@ test('swipes through the board, opens a ticket and comes back to the same place'
   await expect.poll(() => card.boundingBox()).toEqual(before);
 });
 
+test('loads the rest of a column at its end', async ({ app }) => {
+  const page = await app.open('/board');
+  await named(page, /^Closed/).tap();
+  const more = column(page, 'Closed').getByRole('button', { name: 'Load more' });
+  await more.scrollIntoViewIfNeeded();
+  const card = column(page, 'Closed').locator('li[data-ticket="4051"]');
+  const before = await card.boundingBox();
+  await more.tap();
+  await expect(named(page, /^Closed/)).toHaveText('Closed141');
+  await expect(more).toHaveCount(0);
+  expect(await card.boundingBox()).toEqual(before);
+});
+
 test('keeps the chosen column name in view while the text size changes', async ({ app }) => {
   const page = await app.open('/board');
   const larger = async () => {

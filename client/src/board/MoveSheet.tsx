@@ -7,7 +7,7 @@ import { useMoved } from './moves';
 import { accepts, find, inGroup, type Place } from './places';
 
 export function useTicketBoard(id: number): Board | null {
-  const board = useMoved(useChosenBoard(true).query.data);
+  const board = useMoved(useChosenBoard(true).board);
   return board?.canMove && find(board.columns, id) ? board : null;
 }
 

@@ -511,13 +511,25 @@ export const useTeams = () => {
   });
 };
 
-export const useBoard = (team: string, level: string, sprint: string, enabled: boolean) => {
-  const call = useCall();
+export type BoardAt = { team: string; level: string; sprint: string };
+
+export const boardQuery = (call: Call, { team, level, sprint }: BoardAt, ask = '') => ({
+  queryKey: ['board', team, level, sprint, ...(ask ? [ask] : [])],
+  queryFn: () =>
+    call<Board>('GET', `/board?${new URLSearchParams({ team, level, sprint })}${ask && `&${ask}`}`),
+  ...(ask && { gcTime: 10 * 60_000 }),
+});
+export const isBoardFurther = (key: readonly unknown[]) => key[0] === 'board' && key.length > 4;
+
+export const useBoard = (at: BoardAt, ask: string, usual: Board | undefined, enabled: boolean) => {
+  const { team, level, sprint } = at;
   return useQuery({
-    queryKey: ['board', team, level, sprint],
-    queryFn: () => call<Board>('GET', `/board?${new URLSearchParams({ team, level, sprint })}`),
-    placeholderData: (before, query) =>
-      query?.queryKey[1] === team && query.queryKey[2] === level ? before : undefined,
+    ...boardQuery(useCall(), at, ask),
+    placeholderData: (before: Board | undefined, query) => {
+      const [, ...was] = query?.queryKey ?? [];
+      const isSame = was[0] === team && was[1] === level;
+      return isSame && was[2] === sprint ? before : (usual ?? (isSame ? before : undefined));
+    },
     enabled,
     refetchInterval: BOARD_POLL_MS,
   });

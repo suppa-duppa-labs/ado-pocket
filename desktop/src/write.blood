@@ -208,7 +208,7 @@ pub fn choose_ref(mut s: State) { if s.run_ref() is .Some(x) { let _ = s.load_pa
 pub fn typed(mut s: State, name: str, text: str) {
     if name == "people" { s.load_people(text) }
     if name == "item" || name == "tag" { s.chooser.at = "" }
-    if name == "prs" { s.search_anew() }
+    if name == "prs" || name == "board" { s.search_anew() }
     if name == "run-ref" { choose_ref(mut s) }
     if name == "server" { s.why = "" }
 }

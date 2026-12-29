@@ -1,4 +1,4 @@
-export type RawIdentity = { id: string; displayName: string; isContainer?: boolean };
+export type RawIdentity = { id: string; displayName: string; uniqueName?: string; isContainer?: boolean };
 export type RawLabel = { name: string; active: boolean };
 export type RawReviewer = RawIdentity & { vote: number; isRequired?: boolean };
 

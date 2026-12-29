@@ -37,6 +37,7 @@ import type {
   List,
   RawCommit,
   RawEvaluation,
+  RawIdentity,
   RawIteration,
   RawLabel,
   RawPolicy,
@@ -253,6 +254,26 @@ async function workItems(pr: PrRef): Promise<WorkItem[]> {
   }));
 }
 
+type RawFoundIdentity = {
+  id: string;
+  providerDisplayName: string;
+  properties?: { Account?: { $value?: string } };
+};
+
+export async function identities(ids: string[]): Promise<RawIdentity[]> {
+  const { value } = await ado<List<RawFoundIdentity | null>>(`${IDENTITY_BASE}/_apis/identities`, {
+    query: { identityIds: ids.join(',') },
+    refusable: true,
+  });
+  return value
+    .filter((i) => i !== null)
+    .map((i) => ({
+      id: i.id,
+      displayName: i.providerDisplayName,
+      uniqueName: i.properties?.Account?.$value,
+    }));
+}
+
 const names = new Map<string, string>();
 export async function resolveMentions(texts: string[], known: Person[]): Promise<Record<string, string>> {
   for (const p of known) names.set(p.id.toLowerCase(), p.name);
@@ -260,11 +281,8 @@ export async function resolveMentions(texts: string[], known: Person[]): Promise
   for (const text of texts) for (const m of text.matchAll(MENTION)) if (m[1]) ids.add(m[1].toLowerCase());
   const unknown = [...ids].filter((id) => !names.has(id));
   if (unknown.length > 0) {
-    const found = await ado<List<{ id: string; providerDisplayName: string } | null>>(
-      `${IDENTITY_BASE}/_apis/identities`,
-      { query: { identityIds: unknown.join(',') } },
-    ).catch(() => ({ value: [] }));
-    for (const i of found.value) if (i) names.set(i.id.toLowerCase(), shortName(i.providerDisplayName));
+    const found = await identities(unknown).catch(() => []);
+    for (const i of found) names.set(i.id.toLowerCase(), shortName(i.displayName));
   }
   return Object.fromEntries([...ids].map((id) => [id, names.get(id) ?? 'someone']));
 }
