@@ -42,6 +42,17 @@ const titles = [
   'Let guests follow their order',
 ];
 
+const inTitle = ['[S2] ', '', '[S1][BUG] ', '[S10] ', ''];
+const labels = [
+  ['bug', 'checkout'],
+  ['accessibility'],
+  ['mobile', 'performance'],
+  [],
+  ['search', 'needs design'],
+  ['accounts'],
+  ['waiting for the new contract with the delivery company', 'payments'],
+];
+
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 
 /** What Azure DevOps itself writes among the comments when someone pushes or votes. */
@@ -93,7 +104,7 @@ export function addManyPrs(ado: ReturnType<typeof createFakeAdo>) {
     const id = 110 + i;
     const isDraft = i % 2 === 1;
     const isApproved = i % 6 === 0;
-    add(id, title, me, {
+    add(id, `${inTitle[i % inTitle.length]}${title}`, me, {
       isDraft,
       creationDate: hoursAgo(20 * (titles.length - i)),
       sourceRefName: 'refs/heads/fix/mine',
@@ -107,6 +118,7 @@ export function addManyPrs(ado: ReturnType<typeof createFakeAdo>) {
         lastMergeTargetCommit: { commitId: ado.api.prod },
       }),
     });
+    ado.state.labels.set(id, labels[i % labels.length] ?? []);
     if (isApproved) ado.state.threads.get(id)?.push(notes('VoteUpdate', asked(i), hoursAgo(5 + i)));
     if (i % 5 === 2) ado.addThread(id, ana, 'Could this be shorter?', hoursAgo(2 + i));
   });

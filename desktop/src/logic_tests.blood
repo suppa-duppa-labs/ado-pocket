@@ -713,6 +713,47 @@ test "a reviewer is chosen from those on the list, and filters apply to a search
     assert offered(s) == ["All pull requests", "Reviewer: Ana Torres"]
 }
 
+priv fn with_tags() -> State {
+    let s = signed_in()
+    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_pr(4, "Order 4", "active", ",\"tags\":[\"BUG\",\"S10\"]")},${a_pr(3, "Order 3", "active", ",\"tags\":[\"bug\"]")},${a_pr(2, "Order 2", "active", ",\"tags\":[\"S2\"]")},${a_pr(1, "Order 1", "active", ",\"tags\":[]")}]}")
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    s
+}
+
+test "a tag is one however it is written, any of the chosen ones will do, and one that is gone can be taken off" {
+    let s = with_tags()
+    s.prefs.prTags = ["gone"]
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert shown_ids(s).is_empty() && s.narrowing() == 1
+    pick(mut s, "Tag: gone")
+    assert offered(s) == ["Any tag", "BUG", "gone", "S2", "S10"]
+    pick(mut s, "gone")
+    assert offered(s) == ["Any tag", "BUG", "S2", "S10"] && s.narrowing() == 0
+    pick(mut s, "BUG")
+    assert shown_ids(s) == [4, 3]
+    pick(mut s, "S2")
+    assert shown_ids(s) == [4, 3, 2] && s.narrowing() == 1
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert offered(s).contains("Tags: BUG, S2")
+    pick(mut s, "Hide drafts")
+    assert s.narrowing() == 2
+    pick(mut s, "All pull requests")
+    assert shown_ids(s).len() == 4 && s.prefs.prTags.is_empty()
+}
+
+test "tags are no filter for closed pull requests, or with a server older than the app" {
+    let s = with_tags()
+    s.prefs.prTags = ["bug"]
+    assert s.narrowing() == 1
+    handle(mut s, .Status { to: .completed })
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert s.narrowing() == 0 && offered(s) == ["All pull requests", "Reviewer…"]
+    let old = with_mixed()
+    old.prefs.prTags = ["bug"]
+    handle(mut old, .OpenMenu { at: AT, menu: .Filters })
+    assert shown_ids(old).len() == 4 && old.narrowing() == 0 && !offered(old).contains("Tag: bug")
+}
+
 test "an unread pull request stays in the list while it is read, and stays open when its row goes" {
     let s = with_mixed()
     s.prefs.prFilters = [.unread]

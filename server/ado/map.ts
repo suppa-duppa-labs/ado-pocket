@@ -16,7 +16,7 @@ import type {
   Vote,
 } from '../../shared/types';
 import { config } from '../config';
-import type { RawEvaluation, RawIdentity, RawIteration, RawPr, RawStatus, RawThread } from './raw';
+import type { RawEvaluation, RawIdentity, RawIteration, RawLabel, RawPr, RawStatus, RawThread } from './raw';
 
 export type Me = Person & { teams: string[] };
 
@@ -79,6 +79,20 @@ export function summary(
     ...extra,
   };
 }
+
+export const labelNames = (labels: RawLabel[]) => labels.filter((l) => l.active).map((l) => l.name);
+
+/** The tags in brackets at the start of a title, as in `[S1] [BUG] Fix array[0]`. */
+export function titleTags(title: string): string[] {
+  const [start = ''] = /^(\s*\[[^[\]]*\])*/.exec(title) ?? [];
+  return [...start.matchAll(/\[([^\]]*)\]/g)]
+    .map(([, name = '']) => name.trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+}
+
+/** Azure DevOps lists the labels of open pull requests; whether it does for closed ones is not known. */
+export const tagsOf = (pr: RawPr): string[] | null =>
+  pr.status === 'active' ? [...titleTags(pr.title), ...labelNames(pr.labels ?? [])] : null;
 
 const threadStatuses: ThreadStatus[] = ['active', 'pending', 'fixed', 'wontFix', 'closed', 'byDesign'];
 

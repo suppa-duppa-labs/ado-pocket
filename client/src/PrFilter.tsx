@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { matches } from '../../shared/search';
 import type { Person, PrStatus } from '../../shared/types';
 import { Search } from './ListFrame';
-import { type PrFilter, toggled, usefulFor } from './narrow';
+import { hasTag, type PrFilter, toggled, toggledTag, usefulFor } from './narrow';
 import { type SpacePrefs, useSpacePrefs } from './prefs';
 import { useSpace } from './space';
 import { usePhone } from './ui/hooks';
@@ -28,16 +28,27 @@ const orders: { id: SpacePrefs['prOrder']; label: string }[] = [
 ];
 const MANY = 8;
 
-export const cleared = { prFilters: [], prReviewer: null };
+const tagsLabel = (chosen: string[]) => {
+  if (chosen.length === 0) return 'Tags…';
+  if (chosen.length > 2) return `${chosen.length} tags`;
+  return `${chosen.length === 1 ? 'Tag' : 'Tags'}: ${chosen.join(', ')}`;
+};
 
-type Props = { status: PrStatus; reviewers: Person[] };
+export const cleared = { prFilters: [], prReviewer: null, prTags: [] };
 
-export function PrFilterMenu({ status, reviewers }: Props) {
+type Props = {
+  status: PrStatus;
+  reviewers: Person[];
+  tags: string[];
+};
+
+export function PrFilterMenu({ status, reviewers, tags }: Props) {
   const { prefs } = useSpace();
-  const { prFilters, prReviewer, prOrder } = useSpacePrefs();
-  const [choosing, setChoosing] = useState(false);
+  const { prFilters, prReviewer, prTags, prOrder } = useSpacePrefs();
+  const [choosing, setChoosing] = useState<'reviewer' | 'tags' | null>(null);
   const place = useRef<HTMLDivElement>(null);
-  const on = usefulFor(status, prFilters).length + (prReviewer ? 1 : 0);
+  const chosen = tags.filter((tag) => hasTag(prTags, tag));
+  const on = usefulFor(status, prFilters).length + (prReviewer ? 1 : 0) + (chosen.length > 0 ? 1 : 0);
   const items: MenuItem[] = [
     { label: 'All pull requests', checked: on === 0, onSelect: () => prefs.set(cleared) },
     ...groups.flatMap((group): MenuItem[] => {
@@ -57,9 +68,16 @@ export function PrFilterMenu({ status, reviewers }: Props) {
     {
       label: prReviewer ? `Reviewer: ${prReviewer.name}` : 'Reviewer…',
       checked: prReviewer !== null,
-      onSelect: () => setChoosing(true),
+      onSelect: () => setChoosing('reviewer'),
     },
   ];
+  if (tags.length > 0) {
+    items.push({
+      label: tagsLabel(chosen),
+      checked: chosen.length > 0,
+      onSelect: () => setChoosing('tags'),
+    });
+  }
   if (status === 'active') {
     items.push(
       'divider',
@@ -70,6 +88,7 @@ export function PrFilterMenu({ status, reviewers }: Props) {
       })),
     );
   }
+  const onClose = () => setChoosing(null);
   return (
     <div ref={place} className="pr-filter" data-on={on > 0 || undefined}>
       <Menu
@@ -81,38 +100,56 @@ export function PrFilterMenu({ status, reviewers }: Props) {
         <FilterIcon />
         {on > 0 && <span>{on}</span>}
       </Menu>
-      {choosing && (
-        <ReviewerMenu
-          reviewers={reviewers}
-          chosen={prReviewer}
-          anchor={place.current}
-          onClose={() => setChoosing(false)}
+      {choosing === 'reviewer' && (
+        <Choices
+          title="Reviewer"
+          name="reviewers"
+          any={{ label: 'Anyone', checked: !prReviewer, onSelect: () => prefs.set({ prReviewer: null }) }}
+          choices={reviewers.map((r) => ({
+            key: r.id,
+            label: r.name,
+            checked: r.id === prReviewer?.id,
+            onSelect: () => prefs.set({ prReviewer: r }),
+          }))}
+          {...{ anchor: place.current, onClose }}
+        />
+      )}
+      {choosing === 'tags' && (
+        <Choices
+          title="Tags"
+          name="tags"
+          any={{ label: 'Any tag', checked: chosen.length === 0, onSelect: () => prefs.set({ prTags: [] }) }}
+          choices={tags.map((tag) => ({
+            label: tag,
+            checked: hasTag(prTags, tag),
+            staysOpen: true,
+            onSelect: () => prefs.set({ prTags: toggledTag(prTags, tag) }),
+          }))}
+          {...{ anchor: place.current, onClose }}
         />
       )}
     </div>
   );
 }
 
-type ReviewerProps = {
-  reviewers: Person[];
-  chosen: Person | null;
+type Choice = Exclude<MenuItem, 'divider'>;
+type ChoicesProps = {
+  title: string;
+  name: string;
+  any: Choice;
+  choices: Choice[];
   anchor: HTMLElement | null;
   onClose: () => void;
 };
 
-function ReviewerMenu({ reviewers, chosen, anchor, onClose }: ReviewerProps) {
-  const { prefs } = useSpace();
+function Choices({ title, name, any, choices, anchor, onClose }: ChoicesProps) {
   const phone = usePhone();
   const [text, setText] = useState('');
-  const choose = (prReviewer: Person | null) => () => prefs.set({ prReviewer });
-  const items: MenuItem[] = reviewers
-    .filter((r) => matches(text, r.name))
-    .map((r) => ({ label: r.name, checked: r.id === chosen?.id, onSelect: choose(r) }));
-  if (text.trim() === '')
-    items.unshift({ label: 'Anyone', checked: !chosen, onSelect: choose(null) }, 'divider');
+  const items: MenuItem[] = choices.filter(({ label }) => matches(text, label));
+  if (text.trim() === '') items.unshift(any, 'divider');
   const content = (
-    <div className="reviewer-menu">
-      {reviewers.length > MANY && <Search name="reviewers" text={text} onText={setText} />}
+    <div className="choice-menu">
+      {choices.length > MANY && <Search name={name} text={text} onText={setText} />}
       <MenuRows items={items} onDone={phone ? dismissSheet : onClose} />
     </div>
   );
@@ -124,7 +161,7 @@ function ReviewerMenu({ reviewers, chosen, anchor, onClose }: ReviewerProps) {
     );
   }
   return (
-    <Sheet title="Reviewer" onClose={onClose}>
+    <Sheet title={title} onClose={onClose}>
       {content}
     </Sheet>
   );

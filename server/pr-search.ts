@@ -51,6 +51,7 @@ const kept = (pr: RawPr): RawPr => ({
     isContainer: r.isContainer,
   })),
   autoCompleteSetBy: pr.autoCompleteSetBy && identity(pr.autoCompleteSetBy),
+  labels: pr.labels?.map(({ name, active }) => ({ name, active })),
 });
 
 const textOf = (pr: RawPr) =>

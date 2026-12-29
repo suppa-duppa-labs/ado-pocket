@@ -17,6 +17,7 @@ import {
   branchName,
   checks,
   isHuman,
+  labelNames,
   lastActivity,
   lastReviewedUpdate,
   type Me,
@@ -36,6 +37,7 @@ import type {
   RawCommit,
   RawEvaluation,
   RawIteration,
+  RawLabel,
   RawPolicy,
   RawPr,
   RawRef,
@@ -255,7 +257,7 @@ export async function detail(
     rawEvaluations(ref.id),
     rawStatuses(ref),
     ado<List<RawCommit>>(`${path}/commits`, { query: { $top: 250 } }),
-    ado<List<{ name: string; active: boolean }>>(`${path}/labels`),
+    readLabels(ref),
     workItems(ref),
     repositories(),
   ]);
@@ -299,7 +301,7 @@ export async function detail(
     threads,
     timeline: raw.map(timelineEvent).filter((e) => e !== null),
     workItems: items,
-    labels: labels.value.filter((l) => l.active).map((l) => l.name),
+    labels: labelNames(labels),
     conflictFiles: conflicts.value.map((c) => c.conflictPath.replace(/^\//, '')),
     ...permissions,
     completion: {
@@ -479,6 +481,7 @@ export async function attach(pr: PrRef, fileName: string, data: ArrayBuffer): Pr
   return url;
 }
 
+export const readLabels = async (pr: PrRef) => (await ado<List<RawLabel>>(`${prPath(pr)}/labels`)).value;
 export const addLabel = (pr: PrRef, name: string) =>
   ado(`${prPath(pr)}/labels`, { method: 'POST', body: { name } });
 export const removeLabel = (pr: PrRef, name: string) =>

@@ -6,7 +6,7 @@ import { type PrPage, useFoundPrs, usePrs, usePublish } from './api';
 import { findIn } from './finding';
 import { ago, plural } from './format';
 import { ListFrame, ListRow } from './ListFrame';
-import { narrowed, reviewersOf, usefulFor } from './narrow';
+import { narrowed, reviewersOf, tagsIn, usefulFor, usefulTags } from './narrow';
 import { cleared, PrFilterMenu } from './PrFilter';
 import { prRowMenu } from './pr/PrMenu';
 import { useSpacePrefs } from './prefs';
@@ -48,7 +48,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   const [status, setStatus] = useKept<PrStatus>('prs/status', 'active');
   const [text, setText] = useKept('prs/text', '');
   const { call, queryClient, prefs } = useSpace();
-  const { repos, collapsed, prFilters, prReviewer, prOrder } = useSpacePrefs();
+  const { repos, collapsed, prFilters, prReviewer, prTags, prOrder } = useSpacePrefs();
   const query = usePrs(status);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -73,16 +73,18 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
       answered,
     });
   }, [query.data, open.data, pages, answered, repos, searching, typed]);
-  const shown = useMemo(
-    () =>
-      narrowed(all, { filters: usefulFor(status, prFilters), reviewer: prReviewer }, { me, open: selected }),
-    [all, status, prFilters, prReviewer, me, selected],
-  );
-  const isNarrowed = prReviewer !== null || usefulFor(status, prFilters).length > 0;
-  const reviewers = useMemo(() => {
-    const known = [...(open.data?.prs ?? []), ...(query.data?.prs ?? [])];
-    return reviewersOf([...known.filter((pr) => inRepos(repos, pr.repo.id)), ...all], me, prReviewer);
-  }, [open.data, query.data, all, repos, me, prReviewer]);
+  const shown = useMemo(() => {
+    const filters = usefulFor(status, prFilters);
+    const how = { filters, reviewer: prReviewer, tags: usefulTags(status, prTags) };
+    return narrowed(all, how, { me, open: selected });
+  }, [all, status, prFilters, prReviewer, prTags, me, selected]);
+  const isNarrowed =
+    prReviewer !== null || usefulTags(status, prTags).length > 0 || usefulFor(status, prFilters).length > 0;
+  const { reviewers, tags } = useMemo(() => {
+    const loaded = [...(open.data?.prs ?? []), ...(query.data?.prs ?? [])];
+    const known = [...loaded.filter((pr) => inRepos(repos, pr.repo.id)), ...all];
+    return { reviewers: reviewersOf(known, me, prReviewer), tags: usefulTags(status, tagsIn(known, prTags)) };
+  }, [open.data, query.data, all, repos, me, prReviewer, prTags, status]);
 
   const byActivity = status === 'active' && prOrder === 'activity';
   const { inUse, leave, handlers } = useInUse(covered || hidden);
@@ -144,7 +146,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
       name="Pull requests"
       hidden={hidden}
       views={<Segmented label="Status" value={status} options={statuses} onChange={setStatus} />}
-      filter={<PrFilterMenu status={status} reviewers={reviewers} />}
+      filter={<PrFilterMenu status={status} reviewers={reviewers} tags={tags} />}
       text={text}
       onText={setText}
       addLabel="New pull request"

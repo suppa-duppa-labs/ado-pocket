@@ -1,4 +1,5 @@
 export type RawIdentity = { id: string; displayName: string; isContainer?: boolean };
+export type RawLabel = { name: string; active: boolean };
 export type RawReviewer = RawIdentity & { vote: number; isRequired?: boolean };
 
 export type RawPr = {
@@ -21,6 +22,8 @@ export type RawPr = {
   lastMergeTargetCommit?: { commitId: string };
   lastMergeCommit?: { commitId: string };
   reviewers: RawReviewer[];
+  /** Lists leave it out for a pull request without any. */
+  labels?: RawLabel[];
   autoCompleteSetBy?: RawIdentity;
   completionOptions?: {
     mergeStrategy?: string;

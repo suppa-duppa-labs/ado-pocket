@@ -29,6 +29,7 @@ pub struct Room {
     pub repos: Vec<str> = []
     pub prFilters: Vec<PrFilter> = []
     pub prReviewer: Option<Person> = .None
+    pub prTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
@@ -58,6 +59,7 @@ pub struct Prefs {
     pub repos: Vec<str> = []
     pub prFilters: Vec<PrFilter> = []
     pub prReviewer: Option<Person> = .None
+    pub prTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
@@ -286,8 +288,8 @@ pub struct Menu {
     /// The address of the pull request whose row was right-clicked.
     pub row: str = ""
 }
-@derive(Copy, Eq)
-pub enum MenuOf { Once, Repos, Filters }
+@derive(Copy, Eq, Show)
+pub enum MenuOf { Once, Repos, Filters, Tags }
 
 pub enum Sheet {
     Settings
@@ -644,6 +646,7 @@ pub enum MenuKind {
     Repos
     Filters
     Reviewers
+    Tags
     Pr
     /// `draft` is the pull request that can be published.
     PrRow { title: str, url: str, draft: Option<u64> = .None }

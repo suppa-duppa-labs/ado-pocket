@@ -23,6 +23,10 @@ pub fn stage_opens(r: RunView, id: str) -> bool {
     false
 }
 
+priv fn tags_label(chosen: Vec<str>) -> str {
+    match chosen.len() { 0 => "Tags…", 1 => "Tag: ${chosen[0]}", 2 => "Tags: ${chosen[0]}, ${chosen[1]}", n => "$n tags" }
+}
+
 pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
     let items: Vec<Item> = []
     let stays: MenuOf = .Once
@@ -43,6 +47,11 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             }
             items.push(.Line)
             items.push(mark(match s.prefs.prReviewer { .Some(who) => "Reviewer: ${who.name}", .None => "Reviewer…" }, s.prefs.prReviewer is .Some(_), .OpenMenu { at, menu: .Reviewers }))
+            let tags = s.tags()
+            if !tags.is_empty() {
+                let chosen = [t.clone() for t in tags if has_tag(s.prefs.prTags, t)]
+                items.push(mark(tags_label(chosen), !chosen.is_empty(), .OpenMenu { at, menu: .Tags }))
+            }
             if s.knows_activity() {
                 items.push(.Line)
                 for x in ORDERS { items.push(mark(x.1, s.prefs.prOrder == x.0, .Change { prefs: Prefs { prOrder: x.0, ..s.prefs.clone() } })) }
@@ -53,6 +62,12 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             items.push(mark("Anyone", now.is_empty(), .Change { prefs: Prefs { prReviewer: .None, ..s.prefs.clone() } }))
             items.push(.Line)
             for who in s.reviewers() { items.push(mark(who.name, who.id == now, .Change { prefs: Prefs { prReviewer: .Some(who.clone()), ..s.prefs.clone() } })) }
+        }
+        .Tags => {
+            stays = .Tags
+            items.push(mark("Any tag", s.chosen_tags().is_empty(), .Change { prefs: Prefs { prTags: [], ..s.prefs.clone() } }))
+            items.push(.Line)
+            for tag in s.tags() { items.push(mark(tag, has_tag(s.prefs.prTags, tag), .Change { prefs: Prefs { prTags: toggled_tag(s.prefs.prTags, tag), ..s.prefs.clone() } })) }
         }
         .Pr => pr_menu(s, mut items)
         .PrRow { title, url, draft } => {

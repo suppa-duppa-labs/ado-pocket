@@ -212,6 +212,12 @@ export function createFakeAdo(root: string, port = 0) {
     }
   };
 
+  const labelsOf = (pr: number) =>
+    (state.labels.get(pr) ?? []).map((name) => {
+      const tag = `00000000-0000-4000-8000-${Bun.hash.crc32(name).toString(16).padStart(12, '0')}`;
+      return { id: tag, name, active: true, url: `${base}/_apis/tagging/scopes/${PROJECT}/tags/${tag}` };
+    });
+
   const attachment = (pr: number, name: string) =>
     `${base}/${PROJECT}/_apis/git/repositories/${REPO}/pullRequests/${pr}/attachments/${name}`;
 
@@ -476,7 +482,13 @@ export function createFakeAdo(root: string, port = 0) {
     });
     const skip = Number(query.$skip ?? 0);
     const top = Number(query.$top ?? 100);
-    const page = found.sort((a, b) => b.pullRequestId - a.pullRequestId).slice(skip, skip + top);
+    const page = found
+      .sort((a, b) => b.pullRequestId - a.pullRequestId)
+      .slice(skip, skip + top)
+      .map((p) => {
+        const labels = labelsOf(p.pullRequestId);
+        return labels.length > 0 ? { ...p, labels } : p;
+      });
     return c.json({ value: page, count: page.length }, 200, state.listHeaders);
   });
   git.get('/pullrequests/:pr', (c) => {
@@ -562,9 +574,10 @@ export function createFakeAdo(root: string, port = 0) {
   });
   pr.get('/statuses', (c) => c.json({ value: [] }));
   pr.get('/conflicts', (c) => c.json({ value: [{ conflictPath: '/src/values.ts' }] }));
-  pr.get('/labels', (c) =>
-    c.json({ value: state.labels.get(c.get('pr').pullRequestId)?.map((name) => ({ name, active: true })) }),
-  );
+  pr.get('/labels', (c) => {
+    const value = labelsOf(c.get('pr').pullRequestId);
+    return c.json({ value, count: value.length });
+  });
   pr.post('/labels', async (c) => {
     state.labels.get(c.get('pr').pullRequestId)?.push((await c.req.json<{ name: string }>()).name);
     return c.json({});

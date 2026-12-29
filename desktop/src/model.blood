@@ -105,6 +105,8 @@ pub struct PrSummary {
     pub canPublish: bool = false
     /// When someone last pushed, commented or voted; nothing for a closed one or from a server older than the app.
     pub activeAt: Option<str> = .None
+    /// Those of the title and of Azure DevOps; nothing for a closed one or from a server older than the app.
+    pub tags: Option<Vec<str>> = .None
 }
 @derive(std.Json)
 pub struct Lines { pub additions: u64, pub deletions: u64 }

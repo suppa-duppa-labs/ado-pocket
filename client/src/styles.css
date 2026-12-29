@@ -937,10 +937,10 @@ svg {
   color: var(--on-accent);
   font-variant-numeric: tabular-nums;
 }
-.reviewer-menu .search {
+.choice-menu .search {
   margin: 5px 5px 0;
 }
-.popover .reviewer-menu {
+.popover .choice-menu {
   width: 260px;
 }
 
@@ -3173,6 +3173,7 @@ select:focus-visible {
 .menu-rows {
   display: grid;
   padding: 5px;
+  overflow-wrap: anywhere;
 }
 .menu-rows:empty {
   display: none;
@@ -3918,7 +3919,7 @@ select:focus-visible {
   .pr-filter[data-on] .button {
     padding: 0 12px;
   }
-  .reviewer-menu .search {
+  .choice-menu .search {
     margin: 0 0 12px;
   }
   .list-pane .group h2 {

@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { narrowed, type PrFilter, reviewersOf, toggled, usefulFor } from '../client/src/narrow';
+import {
+  narrowed,
+  type PrFilter,
+  reviewersOf,
+  tagsIn,
+  toggled,
+  toggledTag,
+  usefulFor,
+  usefulTags,
+} from '../client/src/narrow';
 import type { ListedPr, Person, Reviewer, Vote } from '../shared/types';
 
 const me = { id: 'sam', name: 'Sam Reid' };
@@ -33,7 +42,7 @@ const prs = [
   pr(4, { reviewers: [by(team)], group: 'review', unread: true }),
 ];
 const left = (filters: PrFilter[], reviewer: Person | null = null, open: number | null = null) =>
-  narrowed(prs, { filters, reviewer }, { me, open }).map((p) => p.id);
+  narrowed(prs, { filters, reviewer, tags: [] }, { me, open }).map((p) => p.id);
 
 test('every filter that is on has to fit', () => {
   expect(left([])).toEqual([1, 2, 3, 4]);
@@ -69,4 +78,24 @@ test('drafts are either hidden or alone, and closed pull requests keep only what
   expect(toggled(['ready', 'unread'], 'ready')).toEqual(['unread']);
   expect(usefulFor('abandoned', ['ready', 'unread'])).toEqual(['ready']);
   expect(usefulFor('completed', ['ready', 'unread'])).toEqual([]);
+});
+
+test('a tag is one however it is written, and any of the chosen ones will do', () => {
+  const tagged = [
+    pr(1, { tags: ['BUG', 'S10'] }),
+    pr(2, { tags: ['bug'], isDraft: true }),
+    pr(3, { tags: ['S2'] }),
+    pr(4, { tags: null }),
+  ];
+  const having = (tags: string[], filters: PrFilter[] = []) =>
+    narrowed(tagged, { filters, reviewer: null, tags }, { me, open: null }).map((p) => p.id);
+  expect(tagsIn(tagged, [])).toEqual(['BUG', 'S2', 'S10']);
+  expect(tagsIn(tagged, ['bug', 'gone'])).toEqual(['BUG', 'gone', 'S2', 'S10']);
+  expect(having(['Bug'])).toEqual([1, 2]);
+  expect(having(['bug', 'S2'])).toEqual([1, 2, 3]);
+  expect(having(['bug', 'S2'], ['ready'])).toEqual([1, 3]);
+  expect(having(['gone'])).toEqual([]);
+  expect(toggledTag(['bug'], 'S2')).toEqual(['bug', 'S2']);
+  expect(toggledTag(['bug', 'S2'], 'BUG')).toEqual(['S2']);
+  expect(usefulTags('completed', ['bug'])).toEqual([]);
 });

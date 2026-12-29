@@ -21,7 +21,7 @@ import type {
 import { inOrganization } from './ado/address';
 import * as api from './ado/api';
 import { AdoError, adoFetch } from './ado/client';
-import { type Me, summary } from './ado/map';
+import { type Me, summary, tagsOf } from './ado/map';
 import type { RawPr } from './ado/raw';
 import { createBoards } from './board/service';
 import { codeFile, findFiles, searchCode } from './code';
@@ -112,6 +112,7 @@ export function createApp(deps: Deps) {
     lines: totals.of(pr),
     canPublish: drafts.has(pr.pullRequestId),
     activeAt: null,
+    tags: tagsOf(pr),
   });
 
   app.onError((e, c) => {
@@ -591,11 +592,17 @@ export function createApp(deps: Deps) {
   action('DELETE', '/reviewers/:person', async (ref, _body, param) => {
     await api.removeReviewer(ref, guid(param('person'), 'person'));
   });
+  const showLabels = async (ref: api.PrRef) => {
+    const labels = await api.readLabels(ref).catch(() => null);
+    if (labels) watcher.put({ pullRequestId: ref.id, labels });
+  };
   action('POST', '/labels', async (ref, body: { name: string }) => {
     await api.addLabel(ref, body.name.trim());
+    await showLabels(ref);
   });
   action('DELETE', '/labels/:name', async (ref, _body, param) => {
     await api.removeLabel(ref, param('name'));
+    await showLabels(ref);
   });
   action('PUT', '/work-items/:item', async (ref, _body, param) => {
     await api.linkWorkItem(ref, Number(param('item')));

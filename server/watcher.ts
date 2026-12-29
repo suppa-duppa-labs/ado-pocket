@@ -1,6 +1,15 @@
 import type { Check, ListedPr, Thread } from '../shared/types';
-import { listPrs, type PrRef, publishable, rawPr, repositories, reviewState, whoAmI } from './ado/api';
-import { classify, type Me, needsResolving, summary } from './ado/map';
+import {
+  listPrs,
+  type PrRef,
+  publishable,
+  rawPr,
+  readLabels,
+  repositories,
+  reviewState,
+  whoAmI,
+} from './ado/api';
+import { classify, type Me, needsResolving, summary, tagsOf } from './ado/map';
 import type { RawPr } from './ado/raw';
 import { type Alert, alertsFor, type Tracked, track } from './alerts';
 import type { Events } from './events';
@@ -121,21 +130,24 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
           lines: totals.of(pr),
           canPublish: pr.isDraft && drafts.has(pr.pullRequestId),
           activeAt,
+          tags: tagsOf(pr),
         };
       });
     },
     /** Shows an edit at once, also when a list asked for before it comes later. */
-    put(pr: RawPr) {
+    put(pr: Partial<RawPr> & Pick<RawPr, 'pullRequestId'>) {
       const known = active.find((p) => p.pullRequestId === pr.pullRequestId);
       if (!known) return;
       const next = { ...known, ...pr };
       edited.set(pr.pullRequestId, next);
       search.save([next]);
       place(next);
+      emit({ type: 'list' });
     },
     async touch(ref: PrRef) {
       await running?.catch(() => {});
-      const [me, pr] = await Promise.all([whoAmI(), rawPr(ref)]);
+      const [me, pr, labels] = await Promise.all([whoAmI(), rawPr(ref), readLabels(ref)]);
+      pr.labels = labels;
       search.save([pr]);
       if (pr.status === 'active') {
         const state = await reviewState(pr, me);

@@ -11,9 +11,9 @@ priv fn is_useful(f: PrFilter, status: PrStatus) -> bool { match status { .activ
 
 pub fn State.filters(s: State) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, s.status)] }
 /// How many filters narrow the list on screen.
-pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) }
+pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags().is_empty() { 0 } else { 1 }) }
 
-pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prReviewer: .None, ..prefs.clone() } }
+pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prReviewer: .None, prTags: [], ..prefs.clone() } }
 
 pub fn toggled(filters: Vec<PrFilter>, f: PrFilter) -> Vec<PrFilter> {
     let other: PrFilter = match f { .ready => .drafts, .drafts => .ready, _ => f }
@@ -46,13 +46,76 @@ priv fn State.passes(s: State, pr: PrSummary, f: PrFilter) -> bool {
     }
 }
 
+/// Whether the list can go by tags. Those of closed ones are not known, and a server older than the app says nothing of them.
+priv fn State.knows_tags(s: State) -> bool {
+    if !(s.status is .active) { return false }
+    let .Some(page) = s.active.value else { return true }
+    for pr in page.prs { if pr.tags is .Some(_) { return true } }
+    page.prs.is_empty()
+}
+
+pub fn has_tag(tags: Vec<str>, tag: str) -> bool {
+    for t in tags { if fold(t) == fold(tag) { return true } }
+    false
+}
+
+pub fn toggled_tag(tags: Vec<str>, tag: str) -> Vec<str> {
+    let rest = [t.clone() for t in tags if fold(t) != fold(tag)]
+    if rest.len() == tags.len() { rest.push(tag.clone()) }
+    rest
+}
+
+/// The chosen tags that narrow the list on screen.
+pub fn State.chosen_tags(s: State) -> Vec<str> { if s.knows_tags() { s.prefs.prTags.clone() } else { [] } }
+
+/// Every tag to choose from, once however it is written, and none where they are not known.
+pub fn State.tags(s: State) -> Vec<str> {
+    if !s.knows_tags() { return [] }
+    let all = s.prefs.prTags.clone()
+    for pr in s.known_prs() { for t in pr.tags ?? [] { all.push(t.clone()) } }
+    let out: Vec<(str, str)> = []
+    for t in all {
+        let key = fold(t)
+        match out.find_index({ x => x.0 == key }) {
+            .Some(at) => if t < out[at].1 { out[at] = (key, t.clone()) }
+            .None => out.push((key, t.clone()))
+        }
+    }
+    out.sort_by({ a, b => by_number(a.0).cmp(by_number(b.0)) })
+    [x.1.clone() for x in out]
+}
+
+/// The text with its numbers filled up with zeros, so that 2 comes before 10.
+priv fn by_number(text: str) -> str {
+    let (out, digits) = ("", "")
+    let at: u64 = 0
+    while at < text.len() {
+        let to = next_char(text, at)
+        if text.byte(at) >= '0' && text.byte(at) <= '9' { digits.push(text[at..to]) } else { out.push(filled(digits)); out.push(text[at..to]); digits = "" }
+        at = to
+    }
+    out.push(filled(digits))
+    out
+}
+priv fn filled(digits: str) -> str { if digits.is_empty() || digits.len() >= 9 { digits.clone() } else { "${"000000000"[digits.len()..]}$digits" } }
+
 /// Whether a pull request fits the filters. The teams of others are not known, so only the user counts as a reviewer for being in one that was asked.
 pub fn State.fits(s: State, pr: PrSummary) -> bool {
     for f in s.filters() { if !s.passes(pr, f) { return false } }
+    let tags = s.chosen_tags()
+    if !tags.is_empty() && (pr.tags ?? []).find_index({ t => has_tag(tags, t) }) is .None { return false }
     let .Some(who) = s.prefs.prReviewer else { return true }
     if who.id == s.me().id && pr.group is .review { return true }
     for r in pr.reviewers { if r.id == who.id { return true } }
     false
+}
+
+/// All that is loaded of the chosen repositories.
+priv fn State.known_prs(s: State) -> Vec<PrSummary> {
+    let pages: Vec<Vec<PrSummary>> = [match s.active.value { .Some(page) => page.prs.clone(), .None => [] }, match s.page().value { .Some(page) => page.prs.clone(), .None => [] }, match s.found.value { .Some(f) => f.prs.clone(), .None => [] }]
+    let out: Vec<PrSummary> = []
+    for prs in pages { for pr in prs { if s.in_repos(pr.repo.id) { out.push(pr.clone()) } } }
+    out
 }
 
 /// Everyone to choose from as a reviewer, the user first.
@@ -60,11 +123,7 @@ pub fn State.reviewers(s: State) -> Vec<Person> {
     let me = s.me()
     let out: Vec<Person> = []
     if s.prefs.prReviewer is .Some(who) { if who.id != me.id { out.push(who.clone()) } }
-    let pages: Vec<Vec<PrSummary>> = [match s.active.value { .Some(page) => page.prs.clone(), .None => [] }, match s.page().value { .Some(page) => page.prs.clone(), .None => [] }, match s.found.value { .Some(f) => f.prs.clone(), .None => [] }]
-    for prs in pages { for pr in prs {
-        if !s.in_repos(pr.repo.id) { continue }
-        for r in pr.reviewers { if r.id != me.id && out.find_index({ x => x.id == r.id }) is .None { out.push(Person { id: r.id.clone(), name: r.name.clone() }) } }
-    } }
+    for pr in s.known_prs() { for r in pr.reviewers { if r.id != me.id && out.find_index({ x => x.id == r.id }) is .None { out.push(Person { id: r.id.clone(), name: r.name.clone() }) } } }
     out.sort_by({ a, b => fold(a.name).cmp(fold(b.name)) })
     let all = [me]
     for p in out { all.push(p.clone()) }

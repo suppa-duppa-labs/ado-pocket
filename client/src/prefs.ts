@@ -25,6 +25,7 @@ export type SpacePrefs = {
   repos: string[];
   prFilters: PrFilter[];
   prReviewer: Person | null;
+  prTags: string[];
   prOrder: 'newest' | 'activity';
   runsView: 'deployments' | 'all' | 'environments';
   collapsed: string[];
@@ -55,6 +56,7 @@ const spaceDefaults: SpacePrefs = {
   repos: [],
   prFilters: [],
   prReviewer: null,
+  prTags: [],
   prOrder: 'newest',
   runsView: 'deployments',
   collapsed: [],

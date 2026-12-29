@@ -90,3 +90,41 @@ test('the order by activity waits while the pointer is over the list', async ({ 
   await expect(mineRows.first()).toContainText('Retry a payment that timed out');
   await expect(mineRows.first()).toContainText('now');
 });
+
+test('shows what has any of the chosen tags, of the title or of Azure DevOps, and follows a tag that is added', async ({
+  app,
+}) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const tag = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true });
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Tags…' }).click();
+  await expect(tag('S1')).toHaveCount(1);
+  await expect(tag('bug')).toHaveCount(0);
+  await tag('BUG').click();
+  await expect(mine(page)).toHaveText('Mine6');
+  await page.getByLabel('Filter tags').fill('s1');
+  await expect(page.getByRole('menuitemcheckbox')).toHaveText(['S1', 'S10']);
+  await tag('S10').click();
+  await page.keyboard.press('Escape');
+  await expect(mine(page)).toHaveText('Mine10');
+  await expect(filters(page)).toHaveText('1');
+
+  await row(page, 'Remember the chosen currency').waitFor({ state: 'detached' });
+  await page.goto(`${app.url}/pr/111`);
+  await page.getByRole('button', { name: 'Add to tags' }).click();
+  await page.getByRole('textbox', { name: 'Tag' }).fill('Bug');
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'Remember the chosen currency')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove Bug' }).click();
+  await expect(row(page, 'Remember the chosen currency')).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await expect(rows(page)).toHaveCount(50);
+  await expect(filters(page)).toHaveText('');
+  await page.getByRole('tab', { name: 'Open' }).click();
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Tags: BUG, S10' }).click();
+  await page.getByRole('menuitemradio', { name: 'Any tag' }).click();
+  await expect(mine(page)).toHaveText('Mine22');
+});

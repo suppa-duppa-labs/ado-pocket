@@ -253,7 +253,7 @@ priv fn draw_menu(mut look: Look, mut v: ui.View<Msg>, menu: Menu) needs { Mac }
     v.on_input { move e => match e.kind { .Down { button: .Right, .. } => .Send(.CloseMenu), _ => .Pass } }
     v.describe(0u8, "Close menu")
     v.col("menu-place", ui.Box { w: .Fill, h: .Fill, pad: inset(x, y, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
-        v.scroll("menu", ui.Box { w: .Fixed(wide), h: .Fixed(high), pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(p.toolbar), border: .Some(p.field_line), border_w: 1.0, radius: 9.0, clip_children: true, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.35 }) }) { mut v =>
+        v.scroll("menu-${menu.stays}", ui.Box { w: .Fixed(wide), h: .Fixed(high), pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(p.toolbar), border: .Some(p.field_line), border_w: 1.0, radius: 9.0, clip_children: true, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.35 }) }) { mut v =>
             for i in 0..menu.items.len() {
                 match menu.items[i] {
                     .Line => v.col("line$i", ui.Box { w: .Fill, h: .Fixed(9.0), justify: .Center }) { mut v => rule(look, mut v, "rule") }
