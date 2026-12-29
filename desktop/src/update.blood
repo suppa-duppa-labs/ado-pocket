@@ -227,7 +227,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Viewed { paths, on } => viewed(mut s, paths, on)
         .FoldFolder { of } => edit(mut s.pr, { mut p => p.fold(of) })
         .Vote { vote } => edit(mut s.pr, { mut p => p.vote = vote; p.voted = true })
-        .FoldThread { id, open } => edit(mut s.pr, { mut p => p.folds.insert(id, open); p.touched = true; p.marks += 1 })
+        .FoldThread { id, open } => { s.turned = id; s.turns += 1; edit(mut s.pr, { mut p => p.folds.insert(id, open); p.touched = true; p.marks += 1 }) }
         .Pick { pick } => {
             s.over = .None
             s.swipe = .None

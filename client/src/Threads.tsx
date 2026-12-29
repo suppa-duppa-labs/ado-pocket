@@ -2,18 +2,21 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CommentIcon,
-  FileIcon,
+  FileDiffIcon,
   KebabHorizontalIcon,
   ThumbsupIcon,
 } from '@primer/octicons-react';
 import { useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { suggestionsIn } from '../../shared/suggestions';
 import type { Comment, Draft, PrDetail, Thread, ThreadStatus } from '../../shared/types';
 import { fetchLines, useFiles, usePrAction, useSuggestions } from './api';
-import { Composer, toNames } from './Composer';
+import { Composer, toNames, unsentAt } from './Composer';
+import { useFold } from './folds';
 import { ago, fullDate, plural, splitPath, threadLabel } from './format';
 import { Markdown } from './Markdown';
 import { newId } from './plain';
+import { changeBelow } from './pr/still';
 import { Tokens } from './pr/Tokens';
 import { everything, paths } from './router';
 import { SuggestedIn } from './Suggestion';
@@ -39,13 +42,17 @@ export const peopleIn = (pr: PrDetail) => {
   return all.filter((p, i) => all.findIndex((o) => o.id === p.id) === i);
 };
 
-type Props = { pr: PrDetail; thread: Thread; showPlace?: boolean };
+type Props = { pr: PrDetail; thread: Thread; showPlace?: boolean; inAllChanges?: boolean };
 
-export function ThreadCard({ pr, thread, showPlace = false }: Props) {
-  const { call, queryClient } = useSpace();
+export function ThreadCard({ pr, thread, showPlace = false, inAllChanges = false }: Props) {
+  const { call, queryClient, storage } = useSpace();
   const act = usePrAction(pr.id);
   const own = `thread/${thread.id}/${showPlace}`;
-  const [open, setOpen] = useKept(`${own}/open`, isOpen(thread) || thread.status === 'unknown');
+  const [usual] = useKept(`${own}/open`, isOpen(thread) || thread.status === 'unknown');
+  const [chosen, setOpen] = useFold(pr, thread.id);
+  const open = chosen ?? usual;
+  const wasOpen = useRef(false);
+  if (open) wasOpen.current = true;
   const [replying, setReplying] = useKept(`${own}/reply`, false);
   const first = thread.comments[0];
   if (!first) return null;
@@ -63,20 +70,13 @@ export function ThreadCard({ pr, thread, showPlace = false }: Props) {
     onSelect: () => setStatus(s),
   }));
 
-  if (!open) {
-    return (
-      <button type="button" className="thread folded" data-thread={thread.id} onClick={() => setOpen(true)}>
-        <CheckIcon className="tone-good" />
-        <span className="ellipsis">
-          {first.author.name}: {toNames(first.content, pr.mentions)}
-        </span>
-        <span className="tag">{threadLabel[thread.status]}</span>
-      </button>
-    );
-  }
-  return (
-    <article className="thread" data-thread={thread.id}>
-      {showPlace && thread.anchor && <Place pr={pr} thread={thread} />}
+  const replyKey = `reply:${pr.id}:${thread.id}`;
+  const unsent = replying && storage.get(unsentAt(replyKey))?.trim();
+  const place = showPlace ? thread.anchor : null;
+  const comments = plural(thread.comments.length, 'comment');
+  const body = (
+    <div className="thread-body" hidden={!open}>
+      {place && <Snippet pr={pr} anchor={place} />}
       <div className="thread-comments">
         {thread.comments.map((c) => (
           <CommentView
@@ -92,7 +92,7 @@ export function ThreadCard({ pr, thread, showPlace = false }: Props) {
       {replying ? (
         <Composer
           subject={`/prs/${pr.id}`}
-          storageKey={`reply:${pr.id}:${thread.id}`}
+          storageKey={replyKey}
           placeholder="Reply"
           people={peopleIn(pr)}
           autoFocus
@@ -155,53 +155,94 @@ export function ThreadCard({ pr, thread, showPlace = false }: Props) {
           </footer>
         )
       )}
+    </div>
+  );
+  return (
+    <article className={open ? 'thread' : 'thread folded'} data-thread={thread.id}>
+      <header className="thread-head">
+        <button
+          type="button"
+          className="thread-fold"
+          aria-expanded={open}
+          title={place?.path}
+          onClick={(e) => changeBelow(e.currentTarget, () => setOpen(!open))}
+        >
+          <ChevronDownIcon className="twist" />
+          {isOpen(thread) || thread.status === 'unknown' ? (
+            <CommentIcon />
+          ) : (
+            <CheckIcon className="tone-good" />
+          )}
+          <span className="ellipsis">
+            {open
+              ? place
+                ? placeName(place)
+                : comments
+              : `${first.author.name}: ${toNames(first.content, pr.mentions)}`}
+          </span>
+          {!open && (
+            <span className={unsent ? 'tag tone-warn' : 'tag'}>
+              {unsent ? 'Not posted' : threadLabel[thread.status]}
+            </span>
+          )}
+        </button>
+        {place && !inAllChanges && <ShowInChanges pr={pr} path={place.path} />}
+      </header>
+      {wasOpen.current && body}
     </article>
   );
 }
 
-function Place({ pr, thread }: { pr: PrDetail; thread: Thread }) {
-  const space = useSpace();
-  const { navigate } = space.navigation;
-  const { anchor } = thread;
-  const files = useFiles(pr, everything);
-  const file = files.data?.files.find((f) => f.path === anchor?.path || f.oldPath === anchor?.path);
-  const lines = anchor && 'side' in anchor ? anchor : null;
-  const sha = lines?.side === 'left' ? file?.oldSha : file?.newSha;
-  const from = lines ? Math.max(lines.start, lines.end - 4) : 0;
-  const code = useQuery({
-    queryKey: ['snippet', sha, anchor?.path, from, lines?.end],
-    queryFn: () => fetchLines(space, pr.repo.id, anchor?.path ?? '', sha ?? '', from, lines?.end ?? from),
-    enabled: Boolean(lines && sha),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-  if (!anchor) return null;
+type Anchor = NonNullable<Thread['anchor']>;
+
+function placeName(anchor: Anchor) {
   const [, name] = splitPath(anchor.path);
-  const range = lines ? (lines.start === lines.end ? `:${lines.end}` : `:${lines.start}-${lines.end}`) : '';
+  if (!('side' in anchor)) return name;
+  return `${name}:${anchor.start === anchor.end ? anchor.end : `${anchor.start}-${anchor.end}`}`;
+}
+
+function useAnchored(pr: PrDetail, path: string) {
+  return useFiles(pr, everything).data?.files.find((f) => f.path === path || f.oldPath === path);
+}
+
+function ShowInChanges({ pr, path }: { pr: PrDetail; path: string }) {
+  const { navigate } = useSpace().navigation;
+  const file = useAnchored(pr, path);
   return (
     <button
       type="button"
-      className="place"
-      title={anchor.path}
-      onClick={() => navigate(paths.file(pr.id, file?.path ?? anchor.path))}
+      className="icon-button"
+      aria-label="Show in changes"
+      title="Show in changes"
+      onClick={() => navigate(paths.file(pr.id, file?.path ?? path))}
     >
-      <span className="place-name">
-        <FileIcon />
-        <span className="ellipsis">
-          {name}
-          {range}
-        </span>
-      </span>
-      {code.data && code.data.length > 0 && (
-        <code className="snippet">
-          {code.data.map((tokens, i) => (
-            <span key={i}>
-              <i>{from + i}</i>
-              <Tokens tokens={tokens} />
-            </span>
-          ))}
-        </code>
-      )}
+      <FileDiffIcon />
     </button>
+  );
+}
+
+function Snippet({ pr, anchor }: { pr: PrDetail; anchor: Anchor }) {
+  const space = useSpace();
+  const file = useAnchored(pr, anchor.path);
+  const lines = 'side' in anchor ? anchor : null;
+  const sha = lines?.side === 'left' ? file?.oldSha : file?.newSha;
+  const from = lines ? Math.max(lines.start, lines.end - 4) : 0;
+  const code = useQuery({
+    queryKey: ['snippet', sha, anchor.path, from, lines?.end],
+    queryFn: () => fetchLines(space, pr.repo.id, anchor.path, sha ?? '', from, lines?.end ?? from),
+    enabled: Boolean(lines && sha),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  if (!code.data || code.data.length === 0) return null;
+  return (
+    <code className="snippet">
+      {code.data.map((tokens, i) => (
+        <span key={i}>
+          <i>{from + i}</i>
+          <Tokens tokens={tokens} />
+        </span>
+      ))}
+    </code>
   );
 }
 

@@ -13,6 +13,10 @@ pub struct TalkLook {
     priv held: Vec<TalkRow> = []
     priv held_for: str = ""
     priv start: f32 = 0.0
+    priv turns: u64 = 0
+    /// Room after the end, until it is scrolled out of sight, and what of it was drawn.
+    priv spare: f32 = 0.0
+    priv spared: f32 = 0.0
 }
 
 /// A thread to bring into view once it is drawn: to the middle, or only as far as it takes.
@@ -78,7 +82,9 @@ pub fn State.talk_made(s: State, name: str, wide: f32) -> str { "$name $wide ${s
 
 pub fn draw_talk(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
     look.spots.insert("talk", v.scope_id().child("timeline"))
-    look.talk.made = s.talk_made("${d.id}", wide)
+    let made = s.talk_made("${d.id}", wide)
+    if look.talk.made != made { look.talk.spare = 0.0 }
+    look.talk.made = move made
     look.talk.wide = wide
     look.talk.drawn = talk_rows(mut look, s, p, d, wide)
     v.col("timeline", ui.Box { w: .Fill, h: .Hug, gap: TALK_GAP }) { mut v =>
@@ -91,6 +97,11 @@ pub fn draw_talk(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
             }
         }
     }
+}
+
+pub fn draw_spare(mut look: Look, mut v: ui.View<Msg>) {
+    look.talk.spared = look.talk.spare
+    if look.talk.spare > 0.0 { v.spacer("spare", .Fill, .Fixed(look.talk.spare)) }
 }
 
 priv fn event_icon(k: EventKind) -> str { match k { .vote => "eye", .push => "repo-push", .reviewers => "people", .status => "git-merge", .other => "eye" } }
@@ -141,6 +152,33 @@ priv fn shift_of(was: [TalkRow], now: [TalkRow], area: str, from: f32, view: f32
     if folded { now[j].top + now[j].tall - was[i].top - was[i].tall } else { now[j].top - was[i].top }
 }
 
+/// Leaves the head of a thread that was folded or opened where it is, also where too little is left to scroll.
+priv fn hold_head(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut look: Look, list: ui.Id, column: ui.Id, turned: bool) needs { ui.WindowHost } {
+    if !turned && (look.talk.spare == 0.0 || look.talk.spare != look.talk.spared) { return }
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let taken = r.take_slot(at)
+    let .Some(w) = move taken else { return }
+    if node_of(w.session.scene, list) is .Some(i) { if node_of(w.session.scene, column) is .Some(j) {
+        let id = w.session.scene.slab.v.decl.id[i]
+        let frame = w.session.scene.slab.laid.target[i]
+        let y = w.session.scene.eph.scroll_of(id)
+        let view = ui.engine.scroll_viewport_h(w.session.scene.slab.v.decl, i, frame)
+        if turned {
+            look.talk.spare = view
+            if look.talk.drawn.find_index({ q => q.key == "thread${s.turned}" }) is .Some(k) {
+                let top = w.session.scene.slab.laid.target[j].y - frame.y + look.talk.drawn[k].top
+                if top < y { let _ = w.session.scene.eph.scroll_by(id, top - y, y, w.session.scene.now_ns); w.session.scene.scroll_moved = true }
+            }
+        } else {
+            let tall = ui.engine.content_h_laid(w.session.scene.slab.v.decl, i, w.session.scene.slab.laid.target) - look.talk.spared
+            look.talk.spare = std.num.clamp(y + view - tall, 0.0, look.talk.spare)
+        }
+        if look.talk.spare != look.talk.spared { w.session.invalidate() }
+    } }
+    r.restore_slot(at, move w)
+    if look.talk.spare != look.talk.spared { r.wake_now() }
+}
+
 /// Runs between two frames, so what is above can come, go or fold without a frame in which the rest has moved.
 pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost, Mac } {
     let id: u64 = match s.pr { .Some(p) => if s.section is .prs && p.file is .None && p.reading is .None { p.id } else { 0 }, .None => 0 }
@@ -148,6 +186,9 @@ pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look:
     let name = match ticket { .Some(d) => "ticket${d.id}", .None => if id == 0 { "" } else { "$id" } }
     let list = look.spots.lookup_str("talk-list")
     let column = look.spots.lookup_str("talk")
+    let turned = look.talk.turns != s.turns
+    look.talk.turns = s.turns
+    if id != 0 && look.talk.made == s.talk_made(name, look.talk.wide) { if list is .Some(l) { if column is .Some(c) { hold_head(mut r, s, mut look, l, c, turned) } } }
     if !s.prefs.newestFirst { s.reveal = .None }
     if !s.prefs.newestFirst || name.is_empty() || list is .None || column is .None || look.talk.made != s.talk_made(name, look.talk.wide) { s.scrolled = false; return }
     let now: Vec<TalkRow> = []
@@ -174,7 +215,7 @@ pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look:
         let over = px >= frame.x && px < frame.x + frame.w && py >= frame.y && py < frame.y + frame.h
         let eye = from + (if over && from + py - frame.y >= 0.0 { py - frame.y } else { frame.h / 2.0 })
         let reads = y > 0.0 && eye >= 0.0
-        let by: f32 = if same { shift_of(was, now, s.typing(), from, frame.h, if reads { .Some(eye) } else { .None }) + (if reads { above } else { 0.0 }) } else { 0.0 }
+        let by: f32 = if same && !turned { shift_of(was, now, s.typing(), from, frame.h, if reads { .Some(eye) } else { .None }) + (if reads { above } else { 0.0 }) } else { 0.0 }
         let to = std.num.max(y + by, 0.0)
         let most = to
         if by == 0.0 { if s.reveal is .Some(x) { if x.pr == id {

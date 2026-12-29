@@ -434,6 +434,9 @@ pub struct State {
     pub still: bool = false
     pub scrolled: bool = false
     pub reveal: Option<Reveal> = .None
+    /// The thread that was last folded or opened by its head, and how often that happened.
+    pub turned: u64 = 0
+    pub turns: u64 = 0
 
     pub texts: Map<str, str> = std.Map.new<str, str>()
     pub areas: Map<str, TextArea> = std.Map.new<str, TextArea>()

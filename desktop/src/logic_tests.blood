@@ -1609,6 +1609,49 @@ test "an answer brings its thread up, but not from under the eyes of who reads" 
     assert in_talk(s) == ["box", "1", "2", "e9"]
 }
 
+priv fn unfolded(s: State) -> Vec<bool> {
+    let .Some(p) = s.pr else { return [] }
+    match p.detail.value { .Some(d) => [thread_open(p, t) for t in d.threads], .None => [] }
+}
+
+test "a thread folds and opens by its head for as long as the pull request is there, which is no place to go back to" {
+    let s = signed_in()
+    handle(mut s, .OpenPr { id: 5 })
+    let threads = "${said(1, ["01"])},${said(2, ["03"]).replace("\"active\"", "\"fixed\"")}"
+    comes(mut s, .Pr { id: 5 }, 200, talk(5, threads))
+    s.remember(.Went)
+    let stops = s.trail.back.len()
+    assert unfolded(s) == [true, false]
+    handle(mut s, .FoldThread { id: 1, open: false })
+    handle(mut s, .FoldThread { id: 2, open: true })
+    s.remember(.Went)
+    assert unfolded(s) == [false, true] && s.trail.back.len() == stops
+    comes(mut s, .Pr { id: 5 }, 200, talk(5, threads))
+    assert unfolded(s) == [false, true]
+    handle(mut s, .FoldThread { id: 2, open: false })
+    handle(mut s, .OpenPath { path: "/pr/5?thread=2" })
+    comes(mut s, .Pr { id: 5 }, 200, talk(5, threads))
+    assert unfolded(s) == [false, true]
+}
+
+test "a head that is pressed stays where it is, also at the end and when it was out of sight" {
+    let r = Reel.new()
+    r.fill([100.0, 600.0, 100.0])
+    r.follow(Wheel {}, 300.0)
+    r.go(450.0)
+    assert r.shows(1) && !r.shows(0)
+    r.turn(1, [100.0, 54.0, 100.0])
+    assert r.y == 100.0
+    r.turn(1, [100.0, 600.0, 100.0])
+    assert r.y == 100.0
+    r.go(80.0)
+    r.turn(1, [100.0, 54.0, 100.0])
+    assert r.y == 80.0
+    r.go(40.0)
+    r.go(500.0)
+    assert r.y == 40.0
+}
+
 test "a link to a comment on the whole pull request brings it into view" {
     let s = signed_in()
     handle(mut s, .OpenPath { path: "/pr/5?thread=2" })

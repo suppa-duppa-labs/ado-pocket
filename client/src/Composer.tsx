@@ -108,7 +108,7 @@ export function Composer(props: Props) {
     const el = area.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
-      if (el.clientWidth === fitted.current) return;
+      if (el.clientWidth === 0 || el.clientWidth === fitted.current) return;
       fitted.current = el.clientWidth;
       fit(el);
     });

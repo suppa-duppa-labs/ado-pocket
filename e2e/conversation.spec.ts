@@ -241,6 +241,100 @@ test('a comment that is sent appears under the box, in view', async ({ app }) =>
   await expect(box).toHaveValue('');
 });
 
+const head = (page: Page, id: number) => thread(page, id).locator('.thread-fold');
+const longText = 'It could read a little better than it does now. '.repeat(60);
+
+/** Presses where the head was, as someone does who leaves the mouse there. */
+async function pressAt(page: Page, el: Locator) {
+  const box = await el.boundingBox();
+  if (!box) throw new Error('Nothing to press');
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  return () => page.mouse.click(x, y);
+}
+
+for (const newestFirst of [true, false])
+  test(`a second press on the head of a thread undoes the first, ${newestFirst ? 'newest' : 'oldest'} first`, async ({
+    app,
+    page,
+  }) => {
+    await page.addInitScript((prefs) => localStorage.setItem('prefs', JSON.stringify(prefs)), {
+      newestFirst,
+    });
+    const ids = await longTalk(app);
+    const last = await app.addThread(101, longText, newestFirst ? 90 : 0);
+    await app.open('/pr/101');
+    for (const id of [ids[6] ?? 0, last]) {
+      await expect(head(page, id)).toHaveAttribute('aria-expanded', 'true');
+      await thread(page, id).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      const at = await topOf(head(page, id));
+      const press = await pressAt(page, head(page, id));
+      for (const open of ['false', 'true', 'false']) {
+        await press();
+        await expect(head(page, id)).toHaveAttribute('aria-expanded', open);
+        await page.waitForTimeout(100);
+        await expectAt(head(page, id), at);
+      }
+    }
+    await expect(page).toHaveURL(/pr\/101$/);
+  });
+
+test('a thread stays folded or open while the pull request is, and its file is a press away', async ({
+  app,
+}) => {
+  const page = await app.open('/pr/101');
+  const place = page.locator('.timeline .thread', { has: page.locator('.snippet') });
+  const first = Number(await place.getAttribute('data-thread'));
+  await expect(head(page, first)).toHaveAccessibleName('values.ts:100');
+  await thread(page, first).getByRole('button', { name: 'Resolve' }).click();
+  await expect(head(page, first)).toHaveAttribute('aria-expanded', 'false');
+  await head(page, first).focus();
+  await page.keyboard.press('Enter');
+  await expect(thread(page, first)).toContainText('Should this stay a number?');
+  await refresh(page);
+  await thread(page, first).getByRole('button', { name: 'Show in changes' }).click();
+  await expect(page).toHaveURL(/changes\/src\/values\.ts$/);
+  const inDiff = page.locator(`.line-notes [data-thread="${first}"] .thread-fold`);
+  await expect(inDiff).toHaveAttribute('aria-expanded', 'true');
+  await inDiff.click();
+  await expect(inDiff).toHaveAttribute('aria-expanded', 'false');
+  await page.goBack();
+  await expect(head(page, first)).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('a reply that is not sent survives folding, and a link opens the thread', async ({ app }) => {
+  const [id = 0] = await longTalk(app);
+  const page = await app.open('/pr/101');
+  await thread(page, id).getByRole('button', { name: 'Reply' }).click();
+  await thread(page, id).getByLabel('Reply').fill('Half a sen');
+  await head(page, id).click();
+  await expect(head(page, id)).toContainText('Not posted');
+  await expect(thread(page, id).getByLabel('Reply')).toBeHidden();
+  await page.evaluate((path) => {
+    history.pushState(null, '', path);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, `/pr/101?thread=${id}`);
+  await expect(thread(page, id)).toHaveClass(/flash/);
+  await expect(thread(page, id).getByLabel('Reply')).toHaveValue('Half a sen');
+  await head(page, id).click();
+  await expect(head(page, id)).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('a long thread that is folded from the keyboard stays in view', async ({ app }) => {
+  const ids = await longTalk(app);
+  const tall = await app.addThread(101, longText.repeat(3), 34.5);
+  const page = await app.open('/pr/101');
+  await expect(thread(page, ids[0] ?? 0)).toBeVisible();
+  await head(page, tall).focus();
+  await thread(page, tall).evaluate((el) => el.closest('.scroll')?.scrollBy(0, el.clientHeight / 2));
+  await page.waitForTimeout(300);
+  await expect(head(page, tall)).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(head(page, tall)).toHaveAttribute('aria-expanded', 'false');
+  await page.waitForTimeout(300);
+  await expect(head(page, tall)).toBeInViewport({ ratio: 0.9 });
+});
+
 const said = (page: Page) => page.locator('.ticket-talk [data-comment]');
 const comment = (page: Page, text: string) => said(page).filter({ hasText: text });
 const comeBack = (page: Page) =>

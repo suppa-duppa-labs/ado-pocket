@@ -29,6 +29,7 @@ pub struct DiffLook {
     priv x: f32 = 0.0
     priv followed: f32 = 0.0
     priv jumps: u64 = 0
+    priv turns: u64 = 0
 }
 pub fn DiffLook.new() -> DiffLook { DiffLook { reel: Reel.new() } }
 
@@ -157,6 +158,9 @@ priv fn measure_rows(mut look: Look, s: State, p: PrView, d: PrDetail, across: A
     let each: Vec<u64> = []
     let place = look.diff.reel.place(each)
     let same = heights.len() == look.diff.reel.len()
+    let turned = look.diff.turns != s.turns
+    look.diff.turns = s.turns
+    if same && turned { if look.diff.rows.find_index({ r => r is .Thread { at, .. } && d.threads[at].id == s.turned }) is .Some(row) { if look.diff.reel.shows(row) { look.diff.reel.turn(row, heights); return } } }
     look.diff.reel.fill(heights)
     if same { look.diff.reel.go_back(place, each) }
 }

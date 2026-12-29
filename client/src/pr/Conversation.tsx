@@ -9,6 +9,7 @@ import {
 import { useEffect, useMemo, useRef } from 'react';
 import type { PrDetail, Thread, TimelineEvent } from '../../../shared/types';
 import { useDrafts } from '../api';
+import { useFold } from '../folds';
 import { ago, fullDate, plural } from '../format';
 import { Markdown } from '../Markdown';
 import { usePrefs } from '../prefs';
@@ -65,15 +66,21 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
   const reached = useKeptRef<number | null>(`pr/${pr.id}/reached`, null);
 
   const loaded = pr.threads.some((t) => t.id === focus);
+  const [opened, setOpened] = useFold(pr, focus);
   useEffect(() => {
     if (focus === null) reached.current = null;
     if (focus === null || !loaded || reached.current === focus) return;
     const target = root.current?.querySelector(`[data-thread="${focus}"]`);
     if (!target) return;
+    if (!opened) {
+      setOpened(true);
+      return;
+    }
     reached.current = focus;
-    mover.current(() => target.scrollIntoView({ block: 'center' }));
+    const fits = target.clientHeight < (target.closest('.scroll')?.clientHeight ?? 0);
+    mover.current(() => target.scrollIntoView({ block: fits ? 'center' : 'start' }));
     target.classList.add('flash');
-  }, [focus, loaded, mover, reached]);
+  }, [focus, loaded, opened, mover, reached]);
 
   const sent = useRef<number | null>(null);
   useEffect(() => {

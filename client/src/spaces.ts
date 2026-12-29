@@ -3,6 +3,7 @@ import { persistQueryClient } from '@tanstack/react-query-persist-client';
 import type { Session, Space } from '../../shared/types';
 import { createMoves } from './board/moves';
 import { entranceClient, newQueryClient, refreshEntrance } from './entrance';
+import { createFolds } from './folds';
 import { createSpacePrefs, SPACE_PREFS } from './prefs';
 import { createCall } from './request';
 import { forgetNavigation, navigationAt } from './router';
@@ -71,6 +72,7 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
     prefs: createSpacePrefs(storage),
     moves: createMoves(call, queryClient),
     kept: new Map(),
+    folds: createFolds(),
   };
   clients.set(id, {
     client,

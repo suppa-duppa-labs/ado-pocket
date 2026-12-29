@@ -307,7 +307,7 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
         {orphans.length > 0 && (
           <div className="orphans">
             {orphans.map((t) => (
-              <ThreadCard key={t.id} pr={pr} thread={t} showPlace />
+              <ThreadCard key={t.id} pr={pr} thread={t} showPlace inAllChanges={sides.left && sides.right} />
             ))}
           </div>
         )}

@@ -234,6 +234,7 @@ pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs {
             }
             if two { v.col("side", ui.Box { w: .Fixed(SIDE), h: .Hug }) { mut v => details(mut look, mut v, s, p, d, SIDE) } }
         }
+        draw_spare(mut look, mut v)
     }
 }
 
