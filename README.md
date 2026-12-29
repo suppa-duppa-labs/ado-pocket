@@ -35,7 +35,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - The pull requests that are live in one environment and still wait for the next.
 - Follow a run until it finishes, or a pull request until it is in production, and be told once.
 - Notifications only for what needs you or what you follow, and one switch to turn them off.
-- An icon in the Mac menu bar with the number of pull requests waiting for your review, and a menu of those, your own and new ones nobody reviews yet, with a dot on those with news. Settings can switch it off.
+- An icon in the Mac menu bar with the number of pull requests waiting for your review, and a menu of those, your own and new ones nobody reviews yet, narrowed by the filters of the list, with a dot on those with news. Settings can switch it off.
 - Azure DevOps links open in the Mac app instead of the browser, with [Finicky](#open-links-in-the-mac-app).
 - Several projects, organizations and accounts at once, each as a [space](#spaces) of its own.
 - On your phone from the Mac app, or from a server of your own.

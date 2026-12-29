@@ -67,7 +67,7 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
         }
         .Tags => {
             stays = .Tags
-            items.push(mark("Any tag", s.chosen_tags().is_empty(), .Change { prefs: Prefs { prTags: [], ..s.prefs.clone() } }))
+            items.push(mark("Any tag", s.chosen_tags(s.status).is_empty(), .Change { prefs: Prefs { prTags: [], ..s.prefs.clone() } }))
             items.push(.Line)
             for tag in s.tags() { items.push(mark(tag, has_tag(s.prefs.prTags, tag), .Change { prefs: Prefs { prTags: toggled_tag(s.prefs.prTags, tag), ..s.prefs.clone() } })) }
         }

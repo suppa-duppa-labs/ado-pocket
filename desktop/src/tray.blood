@@ -14,21 +14,30 @@ pub struct TrayItem { pub kind: TrayKind = .item, pub text: str = "", pub act: s
 /// Pull requests show only once signed in to a space, and then those of the space on screen.
 priv fn State.lists_prs(s: State) -> bool { s.phase is .In && s.space() is .Some(_) }
 
+/// Those that fit the filters of the list as it shows open pull requests, whatever it shows now; `hidden` counts the rest.
+priv fn State.fitting(s: State, mut hidden: u64, prs: Vec<PrSummary>) -> Vec<PrSummary> {
+    let out = [pr.clone() for pr in prs if s.fits(pr, .active)]
+    hidden += prs.len() - out.len()
+    out
+}
+
 pub fn State.tray(s: State) -> Vec<TrayItem> {
-    let (out, checked): (Vec<TrayItem>, i64) = ([], 0)
+    let (out, checked, hidden): (Vec<TrayItem>, i64, u64) = ([], 0, 0)
     let page: Option<PrPage> = if s.lists_prs() { s.active.value.clone() } else { .None }
     if page is .Some(page) {
         checked = page.refreshedAt
         let at = if s.net.space.is_empty() { "" } else { "/s/${s.net.space}" }
         let prs = [pr.clone() for pr in page.prs if s.in_repos(pr.repo.id)]
-        let review = [tray_line(at, pr, short_name(pr.author.name)) for pr in s.to_review()]
+        let review = s.to_review()
         if review.is_empty() { out.push(TrayItem { kind: .head, text: "No reviews waiting" }) }
-        tray_group(mut out, "Waiting for your review", review)
-        tray_group(mut out, "Your open PRs", [tray_line(at, pr, standing(pr)) for pr in prs if pr.group is .mine])
+        tray_group(mut out, "Waiting for your review", [tray_line(at, pr, short_name(pr.author.name)) for pr in s.fitting(mut hidden, review)])
+        let mine = [pr.clone() for pr in prs if pr.group is .mine]
+        tray_group(mut out, "Your open PRs", [tray_line(at, pr, standing(pr)) for pr in s.fitting(mut hidden, mine)])
         let fresh = [pr.clone() for pr in prs if pr.group is .other && !pr.isDraft && pr.reviewers.is_empty() && s.clock.now - time_of(pr.createdAt) < NEW_FOR]
-        tray_group(mut out, "Open with no reviewer yet", [tray_line(at, pr, short_name(pr.author.name)) for pr in fresh])
+        tray_group(mut out, "Open with no reviewer yet", [tray_line(at, pr, short_name(pr.author.name)) for pr in s.fitting(mut hidden, fresh)])
     }
     if !out.is_empty() { out.push(TrayItem { kind: .rule }) }
+    if hidden > 0 { out.push(TrayItem { text: "$hidden hidden by filters" }) }
     if checked > 0 { out.push(TrayItem { text: "Last updated ${s.clock.time(checked)}" }) }
     out.push(TrayItem { text: "Check now", act: "check", key: "r" })
     out.push(TrayItem { text: "Open ADO Pocket", act: "show" })

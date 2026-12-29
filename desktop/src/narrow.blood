@@ -9,9 +9,9 @@ pub const ORDERS: Vec<(PrOrder, str)> = [(.newest, "Newest first"), (.activity, 
 /// Whether a filter can tell the pull requests of a status apart: the rest is not known of closed ones, or the same for all.
 priv fn is_useful(f: PrFilter, status: PrStatus) -> bool { match status { .active => true, .abandoned => f is .ready | .drafts, .completed => false } }
 
-pub fn State.filters(s: State) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, s.status)] }
+pub fn State.filters(s: State, status: PrStatus) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, status)] }
 /// How many filters narrow the list on screen.
-pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags().is_empty() { 0 } else { 1 }) }
+pub fn State.narrowing(s: State) -> u64 { s.filters(s.status).len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags(s.status).is_empty() { 0 } else { 1 }) }
 
 pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prReviewer: .None, prTags: [], ..prefs.clone() } }
 
@@ -47,8 +47,8 @@ priv fn State.passes(s: State, pr: PrSummary, f: PrFilter) -> bool {
 }
 
 /// Whether the list can go by tags. Those of closed ones are not known, and a server older than the app says nothing of them.
-priv fn State.knows_tags(s: State) -> bool {
-    if !(s.status is .active) { return false }
+priv fn State.knows_tags(s: State, status: PrStatus) -> bool {
+    if !(status is .active) { return false }
     let .Some(page) = s.active.value else { return true }
     for pr in page.prs { if pr.tags is .Some(_) { return true } }
     page.prs.is_empty()
@@ -65,12 +65,12 @@ pub fn toggled_tag(tags: Vec<str>, tag: str) -> Vec<str> {
     rest
 }
 
-/// The chosen tags that narrow the list on screen.
-pub fn State.chosen_tags(s: State) -> Vec<str> { if s.knows_tags() { s.prefs.prTags.clone() } else { [] } }
+/// The chosen tags that narrow the pull requests of a status.
+pub fn State.chosen_tags(s: State, status: PrStatus) -> Vec<str> { if s.knows_tags(status) { s.prefs.prTags.clone() } else { [] } }
 
 /// Every tag to choose from, once however it is written, and none where they are not known.
 pub fn State.tags(s: State) -> Vec<str> {
-    if !s.knows_tags() { return [] }
+    if !s.knows_tags(s.status) { return [] }
     let all = s.prefs.prTags.clone()
     for pr in s.known_prs() { for t in pr.tags ?? [] { all.push(t.clone()) } }
     distinct_tags(all)
@@ -103,10 +103,10 @@ priv fn by_number(text: str) -> str {
 }
 priv fn filled(digits: str) -> str { if digits.is_empty() || digits.len() >= 9 { digits.clone() } else { "${"000000000"[digits.len()..]}$digits" } }
 
-/// Whether a pull request fits the filters. The teams of others are not known, so only the user counts as a reviewer for being in one that was asked.
-pub fn State.fits(s: State, pr: PrSummary) -> bool {
-    for f in s.filters() { if !s.passes(pr, f) { return false } }
-    let tags = s.chosen_tags()
+/// Whether a pull request fits the filters that count for a status. The teams of others are not known, so only the user counts as a reviewer for being in one that was asked.
+pub fn State.fits(s: State, pr: PrSummary, status: PrStatus) -> bool {
+    for f in s.filters(status) { if !s.passes(pr, f) { return false } }
+    let tags = s.chosen_tags(status)
     if !tags.is_empty() && (pr.tags ?? []).find_index({ t => has_tag(tags, t) }) is .None { return false }
     let .Some(who) = s.prefs.prReviewer else { return true }
     if who.id == s.me().id && pr.group is .review { return true }

@@ -72,17 +72,109 @@ test "before the list loads, signed out or without a space the menu holds only i
     }
 }
 
-test "filters and the order of the list leave the menu and its number alone" {
-    let prs: Vec<PrSummary> = [made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]), PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) }, PrSummary { isDraft: true, ..made_up(106, "Footer links", "Sam Reid", .mine, []) }]
-    let s = tray_of([PrSummary { tags: .Some(["bug"]), ..pr.clone() } for pr in prs])
-    let before = s.tray_text()
-    s.prefs.prTags = ["release"]
-    assert s.shown_prs().is_empty() && s.tray_text() == before
-    s.prefs.prFilters = [.drafts, .approved]
-    s.prefs.prReviewer = .Some(Person { id: "lee", name: "Lee" })
-    s.prefs.prOrder = .activity
-    assert s.shown_prs().is_empty()
-    assert s.tray_text() == before && before.starts_with("1\tnew\n")
+priv fn narrow(mut s: State, prefs: Prefs) { goes(mut s, [.Change { prefs: prefs.clone() }]) }
+priv fn numbers(s: State) -> Vec<str> { [i.text.split("  ")[0].clone() for i in s.tray() if i.act.contains("/pr/")] }
+priv fn hidden_in(s: State) -> Vec<str> { [i.text.clone() for i in s.tray() if i.text.contains("hidden") && i.act.is_empty()] }
+
+priv fn assorted() -> State {
+    let prs: Vec<PrSummary> = [
+        PrSummary { failedChecks: 1, tags: .Some(["Bug"]), ..made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0), by("lee", 10)]) },
+        PrSummary { unread: true, ..made_up(102, "Gift cards", "Ana", .review, [by("sam", 0)]) },
+        PrSummary { activeThreads: 1, tags: .Some(["bug"]), ..made_up(104, "Basket totals", "Sam Reid", .mine, [by("lee", 10)]) },
+        PrSummary { isDraft: true, unread: true, ..made_up(105, "Search box", "Sam Reid", .mine, []) },
+        PrSummary { conflicts: true, tags: .Some(["release"]), ..made_up(107, "Price labels", "Lee", .other, []) },
+    ]
+    tray_of(prs)
+}
+
+test "every filter of the list narrows each group of the menu, which says how many it hides, and the number stays" {
+    let s = assorted()
+    let all = s.tray_text()
+    assert numbers(s) == ["#101", "#102", "#104", "#105", "#107"] && hidden_in(s).is_empty()
+    let plain = s.prefs.clone()
+    let lee: Option<Person> = .Some(Person { id: "lee", name: "Lee" })
+    let cases: Vec<(Prefs, Vec<str>, str)> = [
+        (Prefs { prFilters: [.ready], ..plain.clone() }, ["#101", "#102", "#104", "#107"], "1 hidden by filters"),
+        (Prefs { prFilters: [.drafts], ..plain.clone() }, ["#105"], "4 hidden by filters"),
+        (Prefs { prFilters: [.approved], ..plain.clone() }, ["#101", "#104"], "3 hidden by filters"),
+        (Prefs { prFilters: [.problems], ..plain.clone() }, ["#101", "#107"], "3 hidden by filters"),
+        (Prefs { prFilters: [.comments], ..plain.clone() }, ["#104"], "4 hidden by filters"),
+        (Prefs { prFilters: [.unread], ..plain.clone() }, ["#102", "#105"], "3 hidden by filters"),
+        (Prefs { prReviewer: lee.clone(), ..plain.clone() }, ["#101", "#104"], "3 hidden by filters"),
+        (Prefs { prTags: ["bug"], ..plain.clone() }, ["#101", "#104"], "3 hidden by filters"),
+        (Prefs { prFilters: [.comments], prReviewer: lee.clone(), prTags: ["release"], ..plain.clone() }, [], "5 hidden by filters"),
+    ]
+    for c in cases {
+        narrow(mut s, c.0)
+        assert numbers(s) == c.1 && hidden_in(s) == [c.2.clone()]
+        assert top(s).starts_with("2\t") && !shown_in(s).contains("No reviews waiting")
+    }
+    assert shown_in(s) == ["5 hidden by filters", "Last updated 09:05", "Check now", "Open ADO Pocket", "Quit"]
+    narrow(mut s, cleared(s.prefs))
+    assert s.tray_text() == all
+}
+
+test "a filter that hides nothing is not mentioned, and one that hides only my own still says that no review waits" {
+    let s = tray_of([made_up(104, "Basket totals", "Sam Reid", .mine, []), PrSummary { isDraft: true, ..made_up(109, "Has a reviewer", "Lee", .other, [by("ana", 0)]) }])
+    let all = s.tray_text()
+    narrow(mut s, Prefs { prFilters: [.ready], ..s.prefs.clone() })
+    assert s.tray_text() == all
+    narrow(mut s, Prefs { prFilters: [.drafts], ..s.prefs.clone() })
+    assert shown_in(s) == ["No reviews waiting", "—", "1 hidden by filters", "Last updated 09:05", "Check now", "Open ADO Pocket", "Quit"]
+}
+
+test "the menu keeps the filters of open pull requests while the list shows closed ones" {
+    let s = assorted()
+    for prefs in [Prefs { prFilters: [.problems], ..s.prefs.clone() }, Prefs { prTags: ["bug"], ..s.prefs.clone() }] {
+        narrow(mut s, prefs)
+        let open = s.tray_text()
+        assert hidden_in(s) == ["3 hidden by filters"]
+        for to in [PrStatus.completed, PrStatus.abandoned] {
+            goes(mut s, [.Status { to }])
+            assert s.narrowing() == 0 && s.tray_text() == open
+        }
+        goes(mut s, [.Status { to: .active }])
+        assert s.narrowing() == 1 && s.tray_text() == open
+    }
+}
+
+test "what is searched for and the order of the list leave the menu alone" {
+    let s = assorted()
+    let all = s.tray_text()
+    goes(mut s, [.Type { name: "prs", text: "nothing like it" }])
+    assert s.shown_prs().is_empty() && s.tray_text() == all
+    narrow(mut s, Prefs { prOrder: .activity, ..s.prefs.clone() })
+    assert s.tray_text() == all
+}
+
+test "the dot beside the icon goes with the lines that a filter hides, and the menu is sent as soon as one changes" {
+    let s = assorted()
+    let sent = ""
+    assert s.tray_change(mut sent) is .Some(_) && top(s) == "2\tnew"
+    narrow(mut s, Prefs { prFilters: [.approved], ..s.prefs.clone() })
+    assert s.tray_change(mut sent) is .Some(now) && now.starts_with("2\t\n") && marked(s).is_empty()
+    narrow(mut s, cleared(s.prefs))
+    assert s.tray_change(mut sent) is .Some(now) && now.starts_with("2\tnew\n")
+}
+
+test "each space narrows the menu by its own filters" {
+    let s = assorted()
+    narrow(mut s, Prefs { prFilters: [.approved], ..s.prefs.clone() })
+    goes(mut s, [.GoSpace { id: "b" }])
+    listing(mut s, [made_up(201, "Coupons", "Ana", .review, [by("sam", 0)])])
+    assert numbers(s) == ["#201"] && hidden_in(s).is_empty()
+    goes(mut s, [.GoSpace { id: "a" }])
+    assert numbers(s) == ["#101", "#104"] && hidden_in(s) == ["3 hidden by filters"]
+}
+
+test "with only unread ones the menu keeps the pull request on screen, as the list does, without its dot" {
+    let s = assorted()
+    narrow(mut s, Prefs { prFilters: [.unread], ..s.prefs.clone() })
+    goes(mut s, [.Clicked { path: "/s/a/pr/102" }])
+    assert numbers(s) == ["#102", "#105"] && marked(s) == ["#105  Search box  ·  waiting"]
+    goes(mut s, [.OpenPr { id: 105 }])
+    assert numbers(s) == ["#105"] && marked(s).is_empty() && top(s) == "2\t"
+    assert hidden_in(s) == ["4 hidden by filters"] && !shown_in(s).contains("No reviews waiting")
 }
 
 test "the menu follows the space on screen, and its click opens the pull request there and can be gone back from" {

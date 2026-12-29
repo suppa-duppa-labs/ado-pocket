@@ -133,7 +133,7 @@ priv fn pr_matches(pr: PrSummary, words: [str]) -> bool {
 /// The loaded pull requests that fit what was typed, and what the server found besides them.
 pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
     let loaded: Vec<PrSummary> = match s.page().value { .Some(page) => page.prs.clone(), .None => [] }
-    if !s.is_searching() { return [pr.clone() for pr in loaded if s.in_repos(pr.repo.id) && s.fits(pr)] }
+    if !s.is_searching() { return [pr.clone() for pr in loaded if s.in_repos(pr.repo.id) && s.fits(pr, s.status)] }
     if !(s.status is .active) { if s.active.value is .Some(page) { for pr in page.prs { loaded.retain({ x => x.id != pr.id }); loaded.push(pr.clone()) } } }
     let q = s.text("prs").trim()
     let words = fold(q).split_whitespace()
@@ -147,7 +147,7 @@ pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
             out.push(match loaded.find_index({ x => x.id == pr.id }) { .Some(at) => loaded[at].clone(), .None => pr.clone() })
         }
     }
-    out.retain({ pr => s.fits(pr) })
+    out.retain({ pr => s.fits(pr, s.status) })
     let number = number_in(q)
     out.sort_by({ a, b =>
         let (x, y): (u64, u64) = (if a.id == number { 0 } else { 1 }, if b.id == number { 0 } else { 1 })
