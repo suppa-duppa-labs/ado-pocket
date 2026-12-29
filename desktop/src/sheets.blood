@@ -291,6 +291,8 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
                 button(look, mut v, "open", "Open System Settings", .Plain, .PermissionSettings)
             }
         } else { switch_row(look, mut v, "notify", "Notifications", was.notify, .Change { prefs: Prefs { notify: !was.notify, ..was.clone() } }) }
+        rule(look, mut v, "line-alerts")
+        switch_row(look, mut v, "menu-bar", "Menu bar icon", was.menuBar, .Change { prefs: Prefs { menuBar: !was.menuBar, ..was.clone() } })
     }
     if s.tied.is_empty() && !s.organizations().is_empty() {
         v.col("links", boxed(look, mut v)) { mut v => switch_row(look, mut v, "here", "Open Azure DevOps links here", s.links_here, .TurnLinks { on: !s.links_here }) }

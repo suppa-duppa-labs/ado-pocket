@@ -413,7 +413,7 @@ priv const KEPT: u64 = 12
 pub fn open_pr(mut s: State, id: u64) {
     let other = !s.shows_pr(id)
     show_pr(mut s, id)
-    if other { see_pr(mut s, id) } else { leave_run(mut s) }
+    if other { see_pr(mut s, id) } else { leave_run(mut s); if s.is_unread(id) { see_pr(mut s, id) } }
 }
 
 priv fn see_pr(mut s: State, id: u64) {
@@ -452,6 +452,11 @@ priv fn show_pr(mut s: State, id: u64) {
     s.texts.insert("find", "")
     s.leap(.Top)
     s.load_pr(id)
+}
+
+priv fn State.is_unread(s: State, id: u64) -> bool {
+    let .Some(page) = s.active.value else { return false }
+    page.prs.find_index({ pr => pr.id == id && pr.unread }) is .Some(_)
 }
 
 pub fn put_away_pr(mut s: State) {

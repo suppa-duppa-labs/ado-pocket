@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -908,4 +908,66 @@ void pocket_relaunch(void) {
     t.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
     t.arguments = @[ @"-c", @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open \"$2\"", @"sh", [NSString stringWithFormat:@"%d", getpid()], NSBundle.mainBundle.bundlePath ];
     [t launchAndReturnError:nil];
+}
+
+@interface PocketTray : NSObject
+@end
+@implementation PocketTray
+- (void)pick:(NSMenuItem *)item {
+    post(EventTray, 0, 0, [item.representedObject dataUsingEncoding:NSUTF8StringEncoding]);
+}
+@end
+
+// The first line is the count beside the icon and whether a line has news; each line after it is an item's kind, text,
+// what a click sends back, key, and whether it has news. Nothing at all takes the icon away.
+void pocket_tray(const uint8_t *menu, uint64_t len) {
+    static NSStatusItem *item;
+    static PocketTray *tray;
+    static NSImage *dot;
+    if (len == 0) {
+        if (item) [NSStatusBar.systemStatusBar removeStatusItem:item];
+        item = nil;
+        return;
+    }
+    if (!item) {
+        item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        NSImage *glyph = [NSImage imageWithSystemSymbolName:@"arrow.triangle.pull" accessibilityDescription:@"ADO Pocket"];
+        glyph.template = YES;
+        item.button.image = glyph;
+        item.button.imagePosition = NSImageLeading;
+    }
+    if (!tray) {
+        tray = [PocketTray new];
+        dot = [[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:@"New activity"] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightRegular]];
+        dot.template = YES;
+    }
+    NSArray<NSString *> *lines = [text_of(menu, len) componentsSeparatedByString:@"\n"];
+    NSArray<NSString *> *top = [lines.firstObject componentsSeparatedByString:@"\t"];
+    NSString *count = top.firstObject ?: @"";
+    BOOL news = top.count > 1 && top[1].length > 0;
+    item.button.title = news ? (count.length ? [count stringByAppendingString:@" •"] : @"•") : count;
+    NSMutableArray<NSString *> *said = [NSMutableArray arrayWithObject:@"ADO Pocket"];
+    if (count.length) [said addObject:[count stringByAppendingString:@" waiting for your review"]];
+    if (news) [said addObject:@"new activity"];
+    item.button.accessibilityLabel = [said componentsJoinedByString:@", "];
+    NSMenu *m = [NSMenu new];
+    m.autoenablesItems = NO;
+    for (NSUInteger i = 1; i < lines.count; i++) {
+        NSArray<NSString *> *f = [lines[i] componentsSeparatedByString:@"\t"];
+        if (f.count < 5) continue;
+        if ([f[0] isEqualToString:@"rule"]) [m addItem:NSMenuItem.separatorItem];
+        else if ([f[0] isEqualToString:@"head"]) [m addItem:[NSMenuItem sectionHeaderWithTitle:f[1]]];
+        else {
+            NSMenuItem *it = [m addItemWithTitle:f[1] action:@selector(pick:) keyEquivalent:f[3]];
+            it.target = tray;
+            it.representedObject = f[2];
+            it.enabled = f[2].length > 0;
+            if (f[4].length) {
+                it.onStateImage = dot;
+                it.state = NSControlStateValueOn;
+                it.accessibilityLabel = [@"New activity, " stringByAppendingString:f[1]];
+            }
+        }
+    }
+    item.menu = m;
 }

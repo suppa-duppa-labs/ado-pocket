@@ -34,11 +34,10 @@ pub fn section_tabs(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) ne
     tabs(mut look, mut v, "sections", all, match s.section { .prs => 0, .pipelines => 1, .board => 2 }, wide)
 }
 
-pub fn State.waiting_review(s: State) -> u64 {
-    let n: u64 = 0
+pub fn State.waiting_review(s: State) -> u64 { s.to_review().len() }
+pub fn State.to_review(s: State) -> Vec<PrSummary> {
     let me = s.me().id
-    if s.active.value is .Some(page) { for pr in page.prs { if pr.group is .review && !pr.isDraft && s.in_repos(pr.repo.id) && my_vote(pr.reviewers, me) == 0 { n += 1 } } }
-    n
+    match s.active.value { .Some(page) => [pr.clone() for pr in page.prs if pr.group is .review && !pr.isDraft && s.in_repos(pr.repo.id) && my_vote(pr.reviewers, me) == 0], .None => [] }
 }
 pub fn State.waiting_runs(s: State) -> u64 {
     let n: u64 = 0

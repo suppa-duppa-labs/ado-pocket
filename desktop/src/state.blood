@@ -82,6 +82,8 @@ pub struct Prefs {
     pub inFolders: bool = true
     pub newestFirst: bool = true
     pub notify: bool = true
+    /// The icon in the Mac menu bar.
+    pub menuBar: bool = true
     pub listOpen: bool = true
     pub listWidth: u32 = 280
     pub filesWidth: u32 = 310

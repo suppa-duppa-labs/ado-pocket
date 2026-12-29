@@ -1,0 +1,92 @@
+namespace pocket
+
+/// How long a pull request nobody reviews yet stays in the menu bar icon's menu.
+priv const NEW_FOR: i64 = 14 * 86_400_000
+
+@derive(Copy, Eq, Show)
+pub enum TrayKind { head, item, rule }
+
+/// A line of the menu bar icon's menu; `act` is what a click on it sends back, and a line without one is only read.
+/// `news` marks a pull request with something not seen yet.
+@derive(Eq, Show)
+pub struct TrayItem { pub kind: TrayKind = .item, pub text: str = "", pub act: str = "", pub key: str = "", pub news: bool = false }
+
+/// Pull requests show only once signed in to a space, and then those of the space on screen.
+priv fn State.lists_prs(s: State) -> bool { s.phase is .In && s.space() is .Some(_) }
+
+pub fn State.tray(s: State) -> Vec<TrayItem> {
+    let (out, checked): (Vec<TrayItem>, i64) = ([], 0)
+    let page: Option<PrPage> = if s.lists_prs() { s.active.value.clone() } else { .None }
+    if page is .Some(page) {
+        checked = page.refreshedAt
+        let at = if s.net.space.is_empty() { "" } else { "/s/${s.net.space}" }
+        let prs = [pr.clone() for pr in page.prs if s.in_repos(pr.repo.id)]
+        let review = [tray_line(at, pr, short_name(pr.author.name)) for pr in s.to_review()]
+        if review.is_empty() { out.push(TrayItem { kind: .head, text: "No reviews waiting" }) }
+        tray_group(mut out, "Waiting for your review", review)
+        tray_group(mut out, "Your open PRs", [tray_line(at, pr, standing(pr)) for pr in prs if pr.group is .mine])
+        let fresh = [pr.clone() for pr in prs if pr.group is .other && !pr.isDraft && pr.reviewers.is_empty() && s.clock.now - time_of(pr.createdAt) < NEW_FOR]
+        tray_group(mut out, "Open with no reviewer yet", [tray_line(at, pr, short_name(pr.author.name)) for pr in fresh])
+    }
+    if !out.is_empty() { out.push(TrayItem { kind: .rule }) }
+    if checked > 0 { out.push(TrayItem { text: "Last updated ${s.clock.time(checked)}" }) }
+    out.push(TrayItem { text: "Check now", act: "check", key: "r" })
+    out.push(TrayItem { text: "Open ADO Pocket", act: "show" })
+    out.push(TrayItem { text: "Quit", act: "quit" })
+    out
+}
+
+/// The menu as `pocket_tray` reads it: the count beside the icon and whether a line has news, then a line for each item.
+/// Empty when the icon is switched off, which takes it away.
+pub fn State.tray_text(s: State) -> str {
+    if !s.prefs.menuBar { return "" }
+    let n = if s.lists_prs() { s.waiting_review() } else { 0 }
+    let items = s.tray()
+    let news = items.find_index({ i => i.news }) is .Some(_)
+    let lines: Vec<str> = ["${if n > 0 { "$n" } else { "" }}\t${if news { "new" } else { "" }}"]
+    for i in items { lines.push("${match i.kind { .head => "head", .item => "item", .rule => "rule" }}\t${flat(i.text)}\t${flat(i.act)}\t${i.key}\t${if i.news { "new" } else { "" }}") }
+    std.text.join(lines, "\n")
+}
+
+/// What to send to the menu bar this turn, when it changed since `was`.
+pub fn State.tray_change(s: State, mut was: str) -> Option<str> {
+    let now = s.tray_text()
+    if now == was { return .None }
+    was = now.clone()
+    .Some(now)
+}
+
+priv fn flat(text: str) -> str { text.replace("\t", " ").replace("\r", " ").replace("\n", " ") }
+
+priv fn tray_group(mut out: Vec<TrayItem>, head: str, lines: Vec<TrayItem>) {
+    if lines.is_empty() { return }
+    out.push(TrayItem { kind: .head, text: head.clone() })
+    for l in lines { out.push(l.clone()) }
+}
+
+priv fn tray_line(at: str, pr: PrSummary, detail: str) -> TrayItem { TrayItem { text: "#${pr.id}  ${pr.title}  ·  $detail", act: "$at/pr/${pr.id}", news: pr.unread } }
+
+priv fn standing(pr: PrSummary) -> str {
+    let votes = [r.vote for r in pr.reviewers]
+    let word = if votes.find_index({ v => v < 0 }) is .Some(_) { "changes wanted" } else if votes.find_index({ v => v > 0 }) is .Some(_) { "approved" } else { "waiting" }
+    let parts: Vec<str> = [word]
+    if pr.conflicts { parts.push("conflicts") }
+    if pr.failedChecks > 0 { parts.push(plural(pr.failedChecks, "failed check")) }
+    if pr.activeThreads > 0 { parts.push(plural(pr.activeThreads, "comment")) }
+    std.text.join(parts, ", ")
+}
+
+/// A person's name without the organization after its last " - ", unless nothing would be left.
+priv fn short_name(name: str) -> str {
+    let cut = name.len()
+    for i in 0..name.len() { if i + 2 < name.len() && name.byte(i) == ' ' && name.byte(i + 1) == '-' && name.byte(i + 2) == ' ' { cut = i } }
+    let short = name[0..cut].trim()
+    if short.is_empty() { name.clone() } else { short }
+}
+
+/// The time of day, as 09:05.
+pub fn Clock.time(c: Clock, at: i64) -> str {
+    let minutes = (at + c.zone * 1000) / 60_000 % (24 * 60)
+    let (h, m) = (minutes / 60, minutes % 60)
+    "${if h < 10 { "0" } else { "" }}$h:${if m < 10 { "0" } else { "" }}$m"
+}

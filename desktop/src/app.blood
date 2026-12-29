@@ -14,6 +14,7 @@ pub struct Rig {
     pub web: str = ""
     pub round: u64 = 0
     pub badge: u64 = 0
+    pub tray: str = ""
     pub staying: bool = false
     pub live: bool = true
     pub held: u64 = 0
@@ -65,6 +66,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         while (try { ui.desktop.poll_notification_click()? } catch { _ => .None }) is .Some(path) { post(mut r, mut s, .Clicked { path }) }
         let n = if !s.prefs.notify { 0 } else if s.spaces.len() > 1 { s.waits_in_all() } else { s.waiting_review() + s.waiting_runs() }
         if n != g.badge { g.badge = n; let _ = try ui.desktop.set_dock_badge(if n > 0 { .Some("$n") } else { .None }) }
+        if s.tray_change(mut g.tray) is .Some(tray) { Mac.tray(tray) }
     }
     fit_size(mut r, mut s, look, mut g)
     fit_ticket(mut r, mut s, mut look, mut g)
@@ -109,6 +111,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .CopyLink => post(mut r, mut s, .CopyLink { url: s.open_link() })
         .Permission { now } => post(mut r, mut s, .Permission { now })
         .Copy => post(mut r, mut s, .CopySelected)
+        .Tray { act } => match act { "check" => post(mut r, mut s, .Refresh), "show" => Mac.show(), "quit" => r.request_quit(), _ => post(mut r, mut s, .Clicked { path: act.clone() }) }
     }
 }
 

@@ -35,6 +35,7 @@ pub extern service Mac {
     fn browser(mut out: [u8]) -> i32 = "pocket_browser"
     /// 2 when a configuration of Finicky opens an address in this app, 1 when it does not, and 0 when it cannot be read.
     fn finicky_opens(text: [u8], url: [u8]) -> i32 = "pocket_finicky_opens"
+    fn tray(menu: [u8]) = "pocket_tray"
 }
 
 pub enum Arrival {
@@ -52,6 +53,7 @@ pub enum Arrival {
     Travel { forward: bool }
     Permission { now: Permission }
     Copy
+    Tray { act: str }
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -73,6 +75,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         12 => .Travel { forward: status == 1 }
         13 => .Permission { now: match status { 0 => .Unasked, 1 => .Denied, _ => .Granted } }
         14 => .Copy
+        15 => .Tray { act: std.text.from_utf8_lossy(body) }
         _ => .Look
     })
 }

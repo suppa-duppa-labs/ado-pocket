@@ -1,0 +1,202 @@
+namespace pocket
+
+priv fn made_up(id: u64, title: str, author: str, group: Group, reviewers: Vec<Reviewer>) -> PrSummary {
+    PrSummary {
+        id, title: title.clone(), group, reviewers: reviewers.clone(), activeThreads: 0, isDraft: false, createdAt: "2026-12-28T09:00:00Z",
+        repo: Repo { id: "shop", name: "shop", short: "shop", defaultBranch: "main" }, author: Person { id: author.lower(), name: author.clone() },
+        status: .active, source: "feature", target: "main", conflicts: false, autoComplete: false, headSha: "abc", failedChecks: 0, unread: false
+    }
+}
+
+priv fn by(id: str, vote: i64) -> Reviewer { Reviewer { id: id.clone(), name: id.clone(), vote, required: false, team: false } }
+
+/// Signed in to two made-up spaces, "a" on screen, with `prs` as its open pull requests.
+priv fn tray_of(prs: Vec<PrSummary>) -> State {
+    let s = in_two()
+    s.clock = Clock { now: time_of("2026-12-29T12:00:00Z"), zone: 3600 }
+    listing(mut s, prs)
+    s
+}
+
+priv fn listing(mut s: State, prs: Vec<PrSummary>) {
+    s.session = .Some(Session { signedIn: true, me: .Some(Person { id: "sam", name: "Sam Reid" }) })
+    s.active = Loaded<PrPage> { value: .Some(PrPage { prs: prs.clone(), refreshedAt: time_of("2026-12-29T08:05:00Z") }) }
+}
+
+priv fn shown_in(s: State) -> Vec<str> { [if i.kind is .rule { "—" } else { i.text.clone() } for i in s.tray()] }
+
+test "the menu bar icon lists what waits for a review, my own pull requests and new ones nobody reviews" {
+    let s = tray_of([
+        made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]),
+        made_up(102, "Voted already", "Ana", .review, [by("sam", 10)]),
+        PrSummary { isDraft: true, ..made_up(103, "Still a draft", "Ana", .review, [by("sam", 0)]) },
+        PrSummary { activeThreads: 2, conflicts: true, failedChecks: 1, ..made_up(104, "Basket totals", "Sam Reid", .mine, [by("ana", 10), by("lee", 0)]) },
+        PrSummary { activeThreads: 1, failedChecks: 2, ..made_up(105, "Search box", "Sam Reid", .mine, [by("ana", 10), by("lee", -5)]) },
+        made_up(106, "Footer links", "Sam Reid", .mine, []),
+        made_up(107, "Price labels", "Lee Park - Acme", .other, []),
+        PrSummary { createdAt: "2026-12-01T09:00:00Z", ..made_up(108, "Old idea", "Lee", .other, []) },
+        made_up(109, "Has a reviewer", "Lee", .other, [by("ana", 0)]),
+        PrSummary { isDraft: true, ..made_up(110, "Draft idea", "Lee", .other, []) },
+    ])
+    assert shown_in(s) == [
+        "Waiting for your review", "#101  Faster checkout  ·  Ana",
+        "Your open PRs", "#104  Basket totals  ·  approved, conflicts, 1 failed check, 2 comments", "#105  Search box  ·  changes wanted, 2 failed checks, 1 comment", "#106  Footer links  ·  waiting",
+        "Open with no reviewer yet", "#107  Price labels  ·  Lee Park",
+        "—", "Last updated 09:05", "Check now", "Open ADO Pocket", "Quit",
+    ]
+    let acts = [i.act.clone() for i in s.tray() if !i.act.is_empty()]
+    assert acts == ["/s/a/pr/101", "/s/a/pr/104", "/s/a/pr/105", "/s/a/pr/106", "/s/a/pr/107", "check", "show", "quit"]
+    assert s.tray_text().starts_with("1\t\nhead\tWaiting for your review\t\t\t\nitem\t#101  Faster checkout  ·  Ana\t/s/a/pr/101\t\t\n")
+}
+
+test "empty groups are left out, and only a missing review is said" {
+    let s = tray_of([])
+    assert shown_in(s) == ["No reviews waiting", "—", "Last updated 09:05", "Check now", "Open ADO Pocket", "Quit"]
+    assert s.tray_text().starts_with("\t\nhead\tNo reviews waiting\t\t\t\nrule\t")
+    let mine = tray_of([made_up(104, "Basket totals", "Sam Reid", .mine, []), made_up(102, "Voted already", "Ana", .review, [by("sam", 10)])])
+    assert shown_in(mine) == ["No reviews waiting", "Your open PRs", "#104  Basket totals  ·  waiting", "—", "Last updated 09:05", "Check now", "Open ADO Pocket", "Quit"]
+}
+
+test "before the list loads, signed out or without a space the menu holds only its commands and no number" {
+    let waiting: Vec<PrSummary> = [made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])]
+    let s = tray_of(waiting)
+    s.active = unloaded<PrPage>()
+    assert shown_in(s) == ["Check now", "Open ADO Pocket", "Quit"]
+    let out = tray_of(waiting)
+    out.phase = .SignedOut
+    let none = tray_of(waiting)
+    none.spaces = []
+    for x in [out, none] {
+        assert shown_in(x) == ["Check now", "Open ADO Pocket", "Quit"]
+        assert x.tray_text().starts_with("\t\nitem\tCheck now\t")
+    }
+}
+
+test "filters and the order of the list leave the menu and its number alone" {
+    let prs: Vec<PrSummary> = [made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]), PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) }, PrSummary { isDraft: true, ..made_up(106, "Footer links", "Sam Reid", .mine, []) }]
+    let s = tray_of([PrSummary { tags: .Some(["bug"]), ..pr.clone() } for pr in prs])
+    let before = s.tray_text()
+    s.prefs.prTags = ["release"]
+    assert s.shown_prs().is_empty() && s.tray_text() == before
+    s.prefs.prFilters = [.drafts, .approved]
+    s.prefs.prReviewer = .Some(Person { id: "lee", name: "Lee" })
+    s.prefs.prOrder = .activity
+    assert s.shown_prs().is_empty()
+    assert s.tray_text() == before && before.starts_with("1\tnew\n")
+}
+
+test "the menu follows the space on screen, and its click opens the pull request there and can be gone back from" {
+    let s = tray_of([made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])])
+    let click = s.tray()[1].act.clone()
+    assert click == "/s/a/pr/101"
+    goes(mut s, [.Nothing, .GoSpace { id: "b" }])
+    assert shown_in(s) == ["Check now", "Open ADO Pocket", "Quit"]
+    listing(mut s, [made_up(201, "Gift cards", "Ana", .review, [by("sam", 0)]), made_up(202, "Coupons", "Lee", .review, [by("sam", 0)])])
+    assert s.tray_text().starts_with("2\t\n")
+    assert s.tray()[1].act == "/s/b/pr/201"
+    goes(mut s, [.Clicked { path: click }])
+    assert s.net.space == "a" && s.shows_pr(101)
+    assert s.tray_text().starts_with("1\t\n")
+    back(mut s)
+    assert s.net.space == "b" && s.tray_text().starts_with("2\t\n")
+}
+
+test "a title cannot break the menu's lines" {
+    let s = tray_of([made_up(101, "Two\tparts\non two lines", "Ana", .review, [by("sam", 0)])])
+    assert s.tray_text().contains("\nitem\t#101  Two parts on two lines  ·  Ana\t/s/a/pr/101\t\t\n")
+}
+
+test "names lose the organization after their last dash, and only that" {
+    assert short_name("Ana Torres - Acme") == "Ana Torres"
+    assert short_name("Ana Torres - Shop - Acme") == "Ana Torres - Shop"
+    assert short_name("Kim Smith-Jones") == "Kim Smith-Jones"
+    assert short_name("José Núñez - Acme") == "José Núñez"
+    assert short_name(" - Acme") == " - Acme"
+    assert short_name("Lee") == "Lee"
+}
+
+priv fn top(s: State) -> str { s.tray_text().split("\n")[0].clone() }
+priv fn marked(s: State) -> Vec<str> { [i.text.clone() for i in s.tray() if i.news] }
+
+test "a pull request with news is marked in every group, and the icon has a dot only for a line the menu shows" {
+    let s = tray_of([
+        PrSummary { unread: true, ..made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]) },
+        PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) },
+        made_up(105, "Search box", "Sam Reid", .mine, []),
+        PrSummary { unread: true, ..made_up(107, "Price labels", "Lee", .other, []) },
+    ])
+    assert marked(s) == ["#101  Faster checkout  ·  Ana", "#104  Basket totals  ·  waiting", "#107  Price labels  ·  Lee"]
+    assert top(s) == "1\tnew"
+    assert s.tray_text().contains("\t/s/a/pr/104\t\tnew\n") && s.tray_text().contains("\t/s/a/pr/105\t\t\n")
+    let unlisted = tray_of([
+        PrSummary { unread: true, ..made_up(102, "Voted already", "Ana", .review, [by("sam", 10)]) },
+        PrSummary { unread: true, ..made_up(109, "Has a reviewer", "Lee", .other, [by("ana", 0)]) },
+        PrSummary { unread: true, createdAt: "2026-12-01T09:00:00Z", ..made_up(108, "Old idea", "Lee", .other, []) },
+    ])
+    assert marked(unlisted).is_empty() && top(unlisted) == "\t"
+    let mine = tray_of([PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) }])
+    assert top(mine) == "\tnew"
+    mine.phase = .SignedOut
+    assert top(mine) == "\t" && marked(mine).is_empty()
+}
+
+test "the dot goes as soon as the pull request is opened, also when it was already open" {
+    let news: Vec<PrSummary> = [PrSummary { unread: true, ..made_up(104, "Basket totals", "Sam Reid", .mine, []) }, PrSummary { unread: true, ..made_up(105, "Search box", "Sam Reid", .mine, []) }]
+    let s = tray_of(news)
+    goes(mut s, [.Clicked { path: "/s/a/pr/104" }])
+    assert marked(s) == ["#105  Search box  ·  waiting"] && top(s) == "\tnew"
+    goes(mut s, [.OpenPr { id: 105 }])
+    assert marked(s).is_empty() && top(s) == "\t"
+    listing(mut s, news)
+    s.net.out = []
+    goes(mut s, [.Clicked { path: "/s/a/pr/105" }])
+    assert marked(s) == ["#104  Basket totals  ·  waiting"] && asked(s, "/api/prs/105/seen")
+    s.net.out = []
+    goes(mut s, [.OpenPr { id: 105 }])
+    assert !asked(s, "/api/prs/105/seen")
+}
+
+priv fn menu_bar(mut s: State, on: bool) { goes(mut s, [.Change { prefs: Prefs { menuBar: on, ..s.prefs.clone() } }]) }
+
+test "the menu bar icon is on by default, also with settings saved before there was a choice" {
+    assert Prefs {}.menuBar
+    assert read_prefs("{\"theme\":\"nord\",\"notify\":false}").menuBar
+    assert read_prefs("{\"account\":\"token\",\"organization\":\"acme\",\"project\":\"Web Shop\",\"notify\":true,\"toldBlocked\":true}").menuBar
+    assert read_prefs("not settings").menuBar
+}
+
+test "switching the menu bar icon off lasts through a restart and a change of space" {
+    let s = tray_of([made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])])
+    menu_bar(mut s, false)
+    assert !s.prefs.menuBar
+    handle(mut s, .GoSpace { id: "b" })
+    assert !s.prefs.menuBar
+    let again = read_prefs(std.json.encode<Prefs>(s.prefs.filed(s.home_space()))).opened()
+    assert !again.menuBar && again.space == "b"
+    menu_bar(mut s, true)
+    assert read_prefs(std.json.encode<Prefs>(s.prefs.filed(s.home_space()))).opened().menuBar
+}
+
+test "with the icon off nothing reaches the menu bar, not even at launch or when news comes" {
+    let s = tray_of([made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])])
+    s.prefs.menuBar = false
+    let sent = ""
+    assert s.tray_text() == "" && s.tray_change(mut sent) is .None
+    listing(mut s, [PrSummary { unread: true, ..made_up(102, "Basket totals", "Ana", .review, [by("sam", 0)]) }])
+    assert s.tray_change(mut sent) is .None && sent == ""
+}
+
+test "switching the icon off takes it away at once, and on again brings back the number, dot and menu as they are" {
+    let s = tray_of([made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)])])
+    let sent = ""
+    assert s.tray_change(mut sent) is .Some(_) && sent.starts_with("1\t\n")
+    menu_bar(mut s, false)
+    assert s.tray_change(mut sent) is .Some(off) && off == "" && sent == ""
+    listing(mut s, [made_up(101, "Faster checkout", "Ana", .review, [by("sam", 0)]), PrSummary { unread: true, ..made_up(102, "Basket totals", "Ana", .review, [by("sam", 0)]) }])
+    assert s.tray_change(mut sent) is .None
+    menu_bar(mut s, true)
+    let full = s.tray_text()
+    assert full.starts_with("2\tnew\nhead\tWaiting for your review\t") && full.contains("#102  Basket totals  ·  Ana\t/s/a/pr/102\t\tnew") && full.contains("item\tQuit\tquit\t")
+    assert s.tray_change(mut sent) is .Some(on) && on == full && sent == full
+    assert s.tray_change(mut sent) is .None
+}
