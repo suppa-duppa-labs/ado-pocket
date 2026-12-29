@@ -33,9 +33,14 @@ pub extern service Mac {
     fn edit_menu(copy: i32) = "pocket_edit_menu"
     fn finicky(mut out: [u8]) -> i32 = "pocket_finicky"
     fn browser(mut out: [u8]) -> i32 = "pocket_browser"
-    /// 2 when a configuration of Finicky opens an address in this app, 1 when it does not, and 0 when it cannot be read.
-    fn finicky_opens(text: [u8], url: [u8]) -> i32 = "pocket_finicky_opens"
     fn tray(menu: [u8]) = "pocket_tray"
+    /// 2 when a configuration of Finicky opens these addresses, one a line, in this app, 1 when not all, and 0 when it cannot be read.
+    fn finicky_opens(text: [u8], urls: [u8]) -> i32 = "pocket_finicky_opens"
+    fn finicky_install(url: [u8], digest: [u8], version: [u8], old: [u8], aside: [u8]) = "pocket_finicky_install"
+    fn make_default(browser: [u8]) = "pocket_make_default"
+    fn finicky_start(ready: [u8]) = "pocket_finicky_start"
+    fn finicky_remove(app: [u8], aside: [u8], old: [u8]) = "pocket_finicky_remove"
+    fn finicky_discard(aside: [u8]) = "pocket_finicky_discard"
 }
 
 pub enum Arrival {
@@ -54,6 +59,7 @@ pub enum Arrival {
     Permission { now: Permission }
     Copy
     Tray { act: str }
+    Errand { step: ErrandKind, ok: bool, text: str }
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -76,6 +82,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         13 => .Permission { now: match status { 0 => .Unasked, 1 => .Denied, _ => .Granted } }
         14 => .Copy
         15 => .Tray { act: std.text.from_utf8_lossy(body) }
+        16 => .Errand { step: match id { 1 => .Installed, 2 => .Asked, 3 => .Answered, _ => .Removed }, ok: status == 1, text: std.text.from_utf8_lossy(body) }
         _ => .Look
     })
 }
@@ -133,14 +140,15 @@ pub fn app_info(key: str) -> str needs { Mac } {
     std.text.from_utf8_lossy(out[0..n.to_u64()])
 }
 
-/// Empty when Finicky is not installed.
-pub fn finicky_version() -> str needs { Mac } {
-    let out: Vec<u8> = std.Vec.filled(64, 0u8)
+pub fn look_around() -> Around needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(2048, 0u8)
     let n = Mac.finicky(mut out)
-    std.text.from_utf8_lossy(out[0..n.to_u64()])
+    let found = std.text.from_utf8_lossy(out[0..n.to_u64()])
+    let lines = [l.clone() for l in found.split("\n")]
+    Around { version: lines.get(0) ?? "", app: lines.get(1) ?? "", browser: default_browser() }
 }
 
-pub fn default_browser() -> str needs { Mac } {
+priv fn default_browser() -> str needs { Mac } {
     let out: Vec<u8> = std.Vec.filled(256, 0u8)
     let n = Mac.browser(mut out)
     std.text.from_utf8_lossy(out[0..n.to_u64()])

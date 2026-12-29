@@ -75,6 +75,8 @@ pub fn main() -> u8 {
                 "permission" => { pocket.post(mut t.r, mut t.s, .Permission { now: match c[1].clone() { "unasked" => .Unasked, "denied" => .Denied, _ => .Granted } }); run_for(mut t, 60) }
                 "token" => pocket.post(mut t.r, mut t.s, .TokenPasted { text: rest })
                 "resize" => { pocket.post(mut t.r, mut t.s, .Resize { by: x, button: .None }); run_for(mut t, 60) }
+                "errand" => { pocket.answer_errand(mut t.s, mut t.g, rest); run_for(mut t, 400) }
+                "finicky" => t.g.around = pocket.Around { version: c[1].clone(), app: "/Applications/Finicky.app", browser: c[2].clone() }
                 "say" => for u in t.g.opened { std.sys.Stdio.eprintln(u) }
                 _ => {}
             }

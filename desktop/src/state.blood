@@ -400,6 +400,7 @@ pub struct State {
     pub curious: bool = false
     /// Whether Finicky opens the links of every organization here.
     pub links_here: bool = false
+    pub linking: Linking = .Not
     pub feed_missed: bool = false
     pub clock: Clock = Clock {}
     pub system_dark: bool = true
@@ -551,6 +552,10 @@ pub enum Order {
     PermissionSettings
     ReadLinks
     TurnLinks { on: bool }
+    ResumeLinks
+    FollowSpaces
+    Errand { errand: Errand }
+    ErrandCame { step: ErrandKind, ok: bool, text: str }
 }
 
 pub enum Msg {
@@ -568,6 +573,7 @@ pub enum Msg {
     Permission { now: Permission }
     PermissionSettings
     TurnLinks { on: bool }
+    Errand { step: ErrandKind, ok: bool, text: str }
     FocusAt { id: ui.Id }
 
     Engine { port: i32 }

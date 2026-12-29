@@ -237,6 +237,7 @@ pub fn entrance_came(mut s: State, status: i32, body: [u8]) {
     let there = [x.id.clone() for x in s.spaces]
     s.sheets.retain({ x => match x { .Space { id } => there.contains(id), _ => true } })
     if entering { s.follow_link() }
+    s.orders.push(.FollowSpaces)
 }
 
 priv fn State.close_last(mut s: State, before: Vec<Space>) {

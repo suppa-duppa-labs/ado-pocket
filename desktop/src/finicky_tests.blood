@@ -22,7 +22,7 @@ priv fn writes(text: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write("/
 priv fn reads(path: str = "/me/.finicky.js") -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 test "the rule goes into a configuration and comes out of it byte for byte" {
-    for text in [HERS, BY_README, "export default {}", "// mine\r\nexport default {\r\n};\r\n", "export default {} // no line after this", "const c = {};\nexport default c;\n\n\n"] {
+    for text in [HERS, BY_README, "export default {}", "module.exports = {\n};\n", "// mine\r\nexport default {\r\n};\r\n", "export default {} // no line after this", "const c = {};\nexport default c;\n\n\n"] {
         let .Some(with) = with_rule(text, ["acme", "globex-2"]) else { assert false; return }
         assert with.contains("(acme|globex-2)") && !with.contains("ORGANIZATIONS")
         assert without_rule(with) == .Some(text.clone())
@@ -32,7 +32,7 @@ test "the rule goes into a configuration and comes out of it byte for byte" {
 }
 
 test "a configuration of another shape is refused" {
-    for text in ["module.exports = {};\n", "export default {};\nexport default {};\n", "  export default {};\n", "", "const adoPocket = 1;\nexport default {};\n"] { assert with_rule(text, ["acme"]) is .None }
+    for text in ["module.exports = {};\nexport default {};\n", "export default {};\nexport default {};\n", "  export default {};\n", "", "const adoPocket = 1;\nexport default {};\n"] { assert with_rule(text, ["acme"]) is .None }
     assert with_rule(HERS, []) is .None && with_rule(HERS, ["a.b"]) is .None && with_rule(HERS, ["a/.*"]) is .None
     let with = with_rule(HERS, ["acme"]) ?? ""
     assert without_rule(with.replace("adoPocket = {", "{")) is .None
@@ -72,33 +72,180 @@ test "without a configuration one is made with the browser of now, and taken awa
 test "what cannot be changed safely stays as it is, and so does a rule written by hand" {
     provide { Mac, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/me")?
-        for text in ["module.exports = { defaultBrowser: 'Safari' };\n", "/*\nexport default {};\n*/\n", "export default { defaultBrowser: 'Safari', };;(\n", "export default {};\n", "export default Object.freeze({ defaultBrowser: 'Safari' });\n", "import x from 'y';\nexport default { defaultBrowser: 'Safari' };\n"] {
+        for text in ["module.exports = { defaultBrowser: ['Safari'] };\n", "module.exports = { defaultBrowser: finicky.getKeys() };\n", "/*\nexport default {};\n*/\n", "export default { defaultBrowser: 'Safari', };;(\n", "export default {};\n", "export default Object.freeze({ defaultBrowser: 'Safari' });\n", "import x from 'y';\nexport default { defaultBrowser: 'Safari' };\n"] {
             writes(text)
             assert bring_links("/me", ["acme"], "com.apple.Safari") != "" && reads() == text
             assert reads("/me/.finicky.js.before-ado-pocket") == ""
         }
-        writes(BY_README)
-        assert links_come_here("/me", ["acme"]) && !links_come_here("/me", ["acme", "globex"])
-        assert send_links_back("/me", "se.johnste.finicky") != "" && reads() == BY_README
+        writes("$BY_README// mine\n")
+        assert !links_come_here("/me", ["acme"])
+        assert send_links_back("/me", "se.johnste.finicky") != "" && reads() == "$BY_README// mine\n"
         assert bring_links("/me", ["acme", "globex"], "se.johnste.finicky") == "" && links_come_here("/me", ["acme", "globex"])
+        assert send_links_back("/me", "se.johnste.finicky") == "" && reads() == "$BY_README// mine\n"
     }
 }
 
-test "the switch opens Finicky's page without Finicky, and leaves version 3 alone" {
+test "a rule from an earlier README makes way for the one of the app, and its copy stays" {
     provide { Mac, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/me")?
-        let s = on_server()
-        s.enter()
-        comes(mut s, .Entrance, 200, entrance("${a_space("a", "acme", "Web Shop")},${a_space("b", "Acme", "Docs")},${a_space("c", "globex", "Web Shop")}"))
+        let wide = BY_README.replace("\n  handlers: [{", "\n  handlers: [\n    {\n").replace("browser: pocket }],", "browser: pocket,\n    },\n  ],").replace("'Safari'", "'Google Chrome'")
+        for (text, browser) in [(BY_README, "Safari"), (wide, "Google Chrome")] {
+            writes(text)
+            assert bring_links("/me", ["acme", "globex"], "se.johnste.finicky") == "" && links_come_here("/me", ["acme", "globex"])
+            assert !reads().contains("const ticket") && reads("/me/.finicky.js.before-ado-pocket") == text
+            assert send_links_back("/me", "se.johnste.finicky") == ""
+            assert reads() == "export default {\n  defaultBrowser: '$browser',\n};\n" && reads("/me/.finicky.js.before-ado-pocket") == text
+        }
+    }
+}
+
+test "a configuration of Finicky 3 keeps its way of naming the export" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let old = "module.exports = {\n  defaultBrowser: 'Safari',\n  handlers: [{ match: ({ url }) => url.host === 'a.example', browser: 'Firefox' }],\n};\n"
+        writes(old)
+        assert bring_links("/me", ["acme"], "com.apple.Safari") == "" && links_come_here("/me", ["acme"])
+        assert send_links_back("/me", "com.apple.Safari") == "" && reads() == old
+    }
+}
+
+priv const NEW_MAC: Around = Around { browser: "com.google.Chrome" }
+
+priv fn with_spaces() -> State {
+    let s = on_server()
+    s.enter()
+    comes(mut s, .Entrance, 200, entrance("${a_space("a", "acme", "Web Shop")},${a_space("b", "Acme", "Docs")},${a_space("c", "globex", "Web Shop")}"))
+    s.orders = []
+    s
+}
+
+/// Runs what the state asks for until nothing waits, and answers with what was asked; `fails` names the errand that goes wrong.
+priv fn runs_errands(mut s: State, mut g: Rig, fails: str = "") -> str needs { Mac, std.sys.Fs } {
+    let at = Folders { person: "/me", home: "/me/pocket" }
+    let asked = ""
+    while !s.orders.is_empty() || g.errand is .Some(_) {
+        for o in std.mem.replace(mut s.orders, []) {
+            match o {
+                .Errand { errand } => g.errand = .Some(errand.clone())
+                .ErrandCame { step, ok, text } => errand_came(mut s, at, g.around, step, ok, text)
+                _ => {}
+            }
+        }
+        if g.errand is .Some(e) {
+            let name = match e { .Install { .. } => "install", .Default { browser } => browser.clone(), .Start { .. } => "start", .Remove { app, .. } => "remove $app", .Discard { .. } => "discard" }
+            if e is .Default { .. } | .Start { .. } { assert finicky_file("/me") is .Text { .. } }
+            asked.push("$name;")
+            answer_errand(mut s, mut g, if name == fails { "It went wrong" } else { "" })
+        }
+    }
+    asked
+}
+
+test "one press installs Finicky, writes the rule, makes it the default browser and starts it, and another takes it all back" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        let s = with_spaces()
+        let g = Rig { fd: -1, around: NEW_MAC.clone() }
         assert s.organizations() == ["acme", "globex"]
-        s.orders = []
-        turn_links(mut s, "/me", true, "", "com.apple.Safari")
-        assert s.orders.len() == 1 && s.orders[0] is .Browse { .. }
-        turn_links(mut s, "/me", true, "3.4.0", "com.apple.Safari")
-        assert !s.links_here && finicky_file("/me") is .Missing
-        turn_links(mut s, "/me", true, "4.2.2", "com.apple.Safari")
-        assert s.links_here
-        turn_links(mut s, "/me", false, "4.2.2", "com.apple.Safari")
-        assert !s.links_here && finicky_file("/me") is .Missing
+        turn_links(mut s, at, g.around, true)
+        assert s.linking is .On && s.orders.len() == 1
+        turn_links(mut s, at, g.around, true)
+        assert s.orders.len() == 1 && !s.links_here
+        assert runs_errands(mut s, mut g) == "install;se.johnste.finicky;start;"
+        assert s.linking is .Not && s.links_here && s.toasts.is_empty()
+        assert reads().contains("defaultBrowser: 'com.google.Chrome'") && reads().contains("hideIcon: true")
+        turn_links(mut s, at, g.around, false)
+        assert runs_errands(mut s, mut g) == "com.google.Chrome;remove /Applications/Finicky.app;"
+        assert !s.links_here && finicky_file("/me") is .Missing && g.around == NEW_MAC && reads("/me/pocket/links.json") == ""
+    }
+}
+
+test "whatever goes wrong, everything is put back" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        for (fails, asked) in [("install", "install;"), ("se.johnste.finicky", "install;se.johnste.finicky;remove /Applications/Finicky.app;"), ("start", "install;se.johnste.finicky;start;com.google.Chrome;remove /Applications/Finicky.app;")] {
+            for was in ["", HERS] {
+                if was.is_empty() { let _ = try std.sys.Fs.remove("/me/.finicky.js") } else { writes(was) }
+                let s = with_spaces()
+                let g = Rig { fd: -1, around: NEW_MAC.clone() }
+                turn_links(mut s, at, g.around, true)
+                assert runs_errands(mut s, mut g, fails) == asked
+                assert s.linking is .Not && !s.links_here && s.toasts.len() == 1 && s.toasts[0].bad
+                assert reads() == was && g.around == NEW_MAC && reads("/me/pocket/links.json") == ""
+            }
+        }
+    }
+}
+
+test "a Finicky that was there stays, and a declined way back leaves it with a browser to use" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        let s = with_spaces()
+        let g = Rig { fd: -1, around: Around { version: "4.1.0", app: "/Applications/Finicky.app", browser: "com.google.Chrome" } }
+        turn_links(mut s, at, g.around, true)
+        assert runs_errands(mut s, mut g) == "se.johnste.finicky;start;" && s.links_here && !reads().contains("hideIcon")
+        turn_links(mut s, at, g.around, false)
+        assert runs_errands(mut s, mut g, "com.google.Chrome") == "com.google.Chrome;"
+        assert !s.links_here && g.around.browser == "se.johnste.finicky" && s.toasts.len() == 1
+        assert reads() == "export default {\n  defaultBrowser: 'com.google.Chrome',\n};\n"
+        turn_links(mut s, at, g.around, true)
+        assert runs_errands(mut s, mut g) == "start;" && s.links_here
+        turn_links(mut s, at, g.around, false)
+        assert runs_errands(mut s, mut g) == "com.google.Chrome;remove ;" && g.around.version == "4.1.0"
+    }
+}
+
+test "Finicky 3 makes way for version 4, and comes back when that fails" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        let old = Around { version: "3.4.0", app: "/Applications/Finicky.app", browser: "se.johnste.finicky" }
+        let s = with_spaces()
+        let g = Rig { fd: -1, around: old.clone() }
+        turn_links(mut s, at, g.around, true)
+        assert runs_errands(mut s, mut g, "start") == "install;start;remove /Applications/Finicky.app;" && finicky_file("/me") is .Missing
+        g.around = old.clone()
+        turn_links(mut s, at, g.around, true)
+        assert runs_errands(mut s, mut g) == "install;start;discard;" && s.links_here
+        turn_links(mut s, at, g.around, false)
+        assert runs_errands(mut s, mut g) == "" && g.around.version == "4.2.2"
+    }
+}
+
+test "quitting halfway is taken back at the next start, or finished once Finicky is the default browser" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        for (around, asked, here) in [(NEW_MAC, "", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "com.google.Chrome" }, "remove /Applications/Finicky.app;", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "se.johnste.finicky" }, "start;", true)] {
+            let _ = try std.sys.Fs.remove("/me/.finicky.js")
+            let s = with_spaces()
+            turn_links(mut s, at, NEW_MAC, true)
+            if here { assert bring_links("/me", s.organizations(), "com.google.Chrome", true) == "" }
+            let again = with_spaces()
+            let g = Rig { fd: -1, around: around.clone() }
+            resume_links(mut again, at, around)
+            assert runs_errands(mut again, mut g) == asked
+            assert again.links_here == here && again.toasts.is_empty() && again.linking is .Not
+        }
+    }
+}
+
+test "the rule follows the spaces, and only where there is one" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let s = with_spaces()
+        writes(HERS)
+        follow_spaces(s, "/me")
+        assert reads() == HERS
+        assert bring_links("/me", ["acme"], "se.johnste.finicky") == ""
+        follow_spaces(s, "/me")
+        assert links_come_here("/me", ["acme", "globex"]) && without_rule(reads()) == .Some(HERS)
+        comes(mut s, .Entrance, 200, entrance(a_space("c", "globex", "Web Shop")))
+        assert s.orders.find_index({ o => o is .FollowSpaces }) is .Some(_)
+        follow_spaces(s, "/me")
+        assert links_come_here("/me", ["globex"]) && !links_come_here("/me", ["acme"])
     }
 }

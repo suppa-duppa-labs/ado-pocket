@@ -19,6 +19,9 @@ pub struct Rig {
     pub live: bool = true
     pub held: u64 = 0
     pub opened: Vec<str> = []
+    /// Stands in for the Mac while `live` is off, with the errand that waits for an answer.
+    pub around: Around = Around { browser: "com.apple.Safari" }
+    pub errand: Option<Errand> = .None
     pub fit: Fitting = Fitting {}
 }
 
@@ -112,6 +115,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .Permission { now } => post(mut r, mut s, .Permission { now })
         .Copy => post(mut r, mut s, .CopySelected)
         .Tray { act } => match act { "check" => post(mut r, mut s, .Refresh), "show" => Mac.show(), "quit" => r.request_quit(), _ => post(mut r, mut s, .Clicked { path: act.clone() }) }
+        .Errand { step, ok, text } => post(mut r, mut s, .Errand { step, ok, text: text.clone() })
     }
 }
 
@@ -247,12 +251,44 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
         .Look => if !g.feed.is_empty() { s.net.ask(.Feed, "GET", FEED) }
         .Permission { ask } => if g.live { Mac.permission(if ask { 1 } else { 0 }) }
         .PermissionSettings => if g.live { Mac.permission_settings() } else { g.opened.push("notification settings") }
-        .ReadLinks => if !g.person.is_empty() { s.links_here = links_come_here(g.person, s.organizations()) }
-        .TurnLinks { on } => if !g.person.is_empty() {
-            let (finicky, browser) = if g.live { (finicky_version(), default_browser()) } else { ("4.2.2", "com.apple.Safari") }
-            turn_links(mut s, g.person, on, finicky, browser)
+        .ReadLinks | .TurnLinks { .. } | .ResumeLinks | .FollowSpaces | .ErrandCame { .. } => if !g.person.is_empty() && !g.home.is_empty() {
+            let at = Folders { person: g.person.clone(), home: g.home.clone() }
+            let w = if g.live { look_around() } else { g.around.clone() }
+            match o {
+                .TurnLinks { on } => turn_links(mut s, at, w, on)
+                .ResumeLinks => resume_links(mut s, at, w)
+                .FollowSpaces => follow_spaces(s, at.person)
+                .ErrandCame { step, ok, text } => errand_came(mut s, at, w, step, ok, text)
+                _ => read_links(mut s, at, w)
+            }
+            r.invalidate(ui.app.MAIN)
         }
+        .Errand { errand } => if g.live { run_errand(errand) } else { g.errand = .Some(errand.clone()) }
     }
+}
+
+priv fn run_errand(e: Errand) needs { Mac } {
+    match e {
+        .Install { url, digest, version, old, aside } => Mac.finicky_install(url, digest, version, old, aside)
+        .Default { browser } => Mac.make_default(browser)
+        .Start { ready } => Mac.finicky_start(ready)
+        .Remove { app, aside, old } => Mac.finicky_remove(app, aside, old)
+        .Discard { aside } => Mac.finicky_discard(aside)
+    }
+}
+
+/// Answers the waiting errand as a Mac would; an empty `why` for one that went well.
+pub fn answer_errand(mut s: State, mut g: Rig, why: str) {
+    let .Some(e) = std.mem.replace(mut g.errand, .None) else { return }
+    let ok = why.is_empty()
+    let (step, text): (ErrandKind, str) = match e {
+        .Install { version, .. } => { if ok { g.around.version = version.clone(); g.around.app = "/Applications/Finicky.app" }; (.Installed, g.around.app.clone()) }
+        .Default { browser } => { if ok { g.around.browser = browser.clone() }; (.Asked, "") }
+        .Start { .. } => (.Answered, "")
+        .Remove { app, .. } => { if ok && !app.is_empty() { g.around.version = ""; g.around.app = "" }; (.Removed, "") }
+        .Discard { .. } => return
+    }
+    handle(mut s, .Errand { step, ok, text: if ok { text } else { why.clone() } })
 }
 
 priv fn paste(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str) needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host } {
