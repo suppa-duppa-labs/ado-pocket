@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
+import type { FurtherStore } from './board/further';
 import type { Moves } from './board/moves';
 import type { Folds } from './folds';
 import type { SpacePrefsStore } from './prefs';
@@ -25,6 +26,7 @@ export type SpaceClient = {
   prefs: SpacePrefsStore;
   navigation: Navigation;
   moves: Moves;
+  further: FurtherStore;
   kept: Kept;
   folds: Folds;
 };

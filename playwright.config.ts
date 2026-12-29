@@ -14,6 +14,7 @@ export default defineConfig({
       name: 'mac',
       testMatch: [
         'mac.spec.ts',
+        'board-more.spec.ts',
         'choosing.spec.ts',
         'filters.spec.ts',
         'files.spec.ts',

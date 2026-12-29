@@ -357,9 +357,25 @@ export function createApp(deps: Deps) {
   });
 
   app.get('/api/boards', async (c) => c.json(await boards.teams()));
-  app.get('/api/board', async (c) =>
-    c.json(await boards.board(c.req.query('team'), c.req.query('level'), c.req.query('sprint'))),
-  );
+  app.get('/api/board', async (c) => {
+    const all = (name: string) => c.req.queries(name) ?? [];
+    const filter = {
+      ...{ people: all('people'), types: all('types'), tags: all('tags') },
+      text: (c.req.query('text') ?? '').trim(),
+    };
+    const further = all('more').map((asked) => {
+      const [, column, times] = /^(.+):(\d{1,2})$/.exec(asked) ?? [];
+      if (!column) throw bad('That is not a column to load more of');
+      return [column, Number(times)];
+    });
+    const isNarrowed = Object.values(filter).some((chosen) => chosen.length > 0);
+    return c.json(
+      await boards.board(c.req.query('team'), c.req.query('level'), c.req.query('sprint'), {
+        filter: isNarrowed ? filter : null,
+        further: Object.fromEntries(further),
+      }),
+    );
+  });
   const ticketId = (value: unknown): number => {
     const id = Number(value);
     if (!Number.isInteger(id) || id <= 0) throw bad('That is not a ticket');

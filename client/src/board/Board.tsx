@@ -1,8 +1,18 @@
-import { ChevronDownIcon, GearIcon, IterationsIcon, ProjectIcon } from '@primer/octicons-react';
-import { Fragment, memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDownIcon, GearIcon, IterationsIcon, ProjectIcon, SyncIcon } from '@primer/octicons-react';
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { matches } from '../../../shared/search';
 import type { Board, BoardColumn, Card, CardGroup, Person, Sprint, Team } from '../../../shared/types';
-import { useBoard, useTeams } from '../api';
+import { boardQuery, useBoard, useTeams } from '../api';
 import { refreshLists, Search } from '../ListFrame';
 import { useSpacePrefs } from '../prefs';
 import { paths } from '../router';
@@ -11,7 +21,7 @@ import { useSpace } from '../space';
 import { useFocusKept } from '../steady';
 import { useKept, useKeptPlace, useKeptRef } from '../turning';
 import { Avatar, Bones, Failure, Segmented } from '../ui/bits';
-import { usePhone, useTabInView } from '../ui/hooks';
+import { usePhone, useSettled, useTabInView } from '../ui/hooks';
 import { Link } from '../ui/Link';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { PullRefresh } from '../ui/PullRefresh';
@@ -19,34 +29,65 @@ import { toast } from '../ui/Toast';
 import { BoardFilterMenu } from './BoardFilter';
 import { TypeIcon } from './bits';
 import { type Carried, useCarry } from './carry';
-import { chosenOn, cleared, countOn, fits, isMineOnly } from './filter';
+import { askFor, chosenOn, cleared, countOn, fits, isMineOnly } from './filter';
+import { withSteps } from './further';
 import { KeepPlace } from './KeepPlace';
 import { useMoved } from './moves';
 import { accepts, indexIn, inGroup, withEveryGroup } from './places';
 
 const PLACE = 'board-column';
 const STILL_MS = 120;
+const TYPING_MS = 400;
 const SPRINT_LINE = 18;
 
 const cardsOf = (column: BoardColumn) => column.groups.flatMap((g) => g.cards);
 
 export function useChosenBoard(enabled: boolean) {
-  const { boardTeam, boardLevel, boardSprints } = useSpacePrefs();
+  const { call, queryClient, further } = useSpace();
+  const saved = useSpacePrefs();
+  const { boardTeam, boardLevel, boardSprints } = saved;
   const teams = useTeams().data ?? [];
   const wanted = teams.find((t) => t.id === boardTeam) ?? teams[0];
   const choice = boardSprints[wanted?.id ?? ''] ?? '';
-  const query = useBoard(boardTeam, boardLevel, choice, enabled && teams.length > 0);
-  const team = teams.find((t) => t.id === query.data?.team) ?? wanted;
-  const sprint = query.data?.sprints.find((s) => (choice === 'current' ? s.when : s.id) === choice);
-  return { teams, team, query, choice, sprint };
+  const at = { team: boardTeam, level: boardLevel, sprint: choice };
+  const { text, loaded } = useSyncExternalStore(further.subscribe, further.get);
+  const [loading, setLoading] = useState('');
+  const usual = queryClient.getQueryData<Board>(boardQuery(call, at).queryKey);
+  const isCut = usual?.columns.some((c) => c.more) ?? false;
+  const filter = usual && isCut ? askFor(usual, saved, text) : '';
+  const view = JSON.stringify([at, filter]);
+  const steps = (isCut && loaded[view]) || {};
+  const query = useBoard(at, withSteps(filter, steps), usual, enabled && teams.length > 0);
+  const board = query.data ?? usual;
+  const team = teams.find((t) => t.id === board?.team) ?? wanted;
+  const sprint = board?.sprints.find((s) => (choice === 'current' ? s.when : s.id) === choice);
+
+  const loadMore = async (column: string) => {
+    const mine = `${view} ${column}`;
+    const next = { ...steps, [column]: (steps[column] ?? 0) + 1 };
+    setLoading(mine);
+    try {
+      await queryClient.fetchQuery(boardQuery(call, at, withSteps(filter, next)));
+      further.load(view, next);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+    setLoading((now) => (now === mine ? '' : now));
+  };
+  return {
+    ...{ teams, team, query, board, usual, choice, sprint, loadMore },
+    loading: loading.startsWith(`${view} `) ? loading.slice(view.length + 1) : null,
+    isAnswered: query.data !== undefined && !query.isPlaceholderData,
+    isWaiting: query.isPlaceholderData && !usual,
+  };
 }
 
 export function BoardMenu({ className }: { className: string }) {
   const { prefs } = useSpace();
   const phone = usePhone();
-  const { teams, team, query } = useChosenBoard(true);
-  const levels = query.data?.levels ?? [];
-  const level = query.data?.level;
+  const { teams, team, board } = useChosenBoard(true);
+  const levels = board?.levels ?? [];
+  const level = board?.level;
   const label = levels.length > 1 ? `${team?.name} · ${level}` : (team?.name ?? 'Board');
   if (teams.length < 2 && levels.length < 2) {
     return (
@@ -136,11 +177,17 @@ type Props = {
 
 export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
   const phone = usePhone();
-  const { prefs } = useSpace();
+  const { prefs, further } = useSpace();
   const saved = useSpacePrefs();
-  const { query, team, choice, sprint } = useChosenBoard(!hidden);
+  const chosenBoard = useChosenBoard(!hidden);
+  const { query, usual, team, choice, sprint, isWaiting: waiting } = chosenBoard;
   const [text, setText] = useKept('board/text', '');
-  const board = useMoved(query.data);
+  const typed = text.trim();
+  const settled = useSettled(typed, TYPING_MS);
+  useEffect(() => further.search(settled), [further, settled]);
+  const { text: asked } = useSyncExternalStore(further.subscribe, further.get);
+  const isAnswered = chosenBoard.isAnswered && asked === typed;
+  const board = useMoved(chosenBoard.board);
   const { boardMine, boardPeople, boardTypes, boardTags } = saved;
   const chosen = useMemo(
     () => chosenOn(board, { boardMine, boardPeople, boardTypes, boardTags }, me),
@@ -148,7 +195,7 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
   );
   const isNarrowed = countOn(chosen) > 0;
   const mineOnly = isMineOnly(chosen, me);
-  const filter = JSON.stringify([chosen, text.trim()]);
+  const filter = JSON.stringify([chosen, typed]);
   const columns = useMemo(
     () =>
       (board?.columns ?? []).map((column) => ({
@@ -157,19 +204,17 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
           .map((g) => ({
             ...g,
             cards: g.cards.filter(
-              (c) =>
-                fits(c, chosen) && matches(text.trim(), `#${c.id}`, c.title, c.type.name, c.assignee?.name),
+              (c) => fits(c, chosen) && matches(typed, `#${c.id}`, c.title, c.type.name, c.assignee?.name),
             ),
           }))
           .filter((g) => g.cards.length > 0),
-        more: column.more && !mineOnly && !text.trim(),
+        more: (isAnswered ? column : usual?.columns.find((c) => c.id === column.id))?.more ?? false,
       })),
-    [board, chosen, mineOnly, text],
+    [board, chosen, typed, isAnswered, usual],
   );
   const sprints = team && board && board.sprints.length > 0 && (
     <SprintMenu team={team} sprints={board.sprints} choice={choice} sprint={sprint} />
   );
-  const waiting = query.isPlaceholderData;
   useEffect(() => {
     if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
@@ -226,9 +271,13 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
           board={board}
           columns={columns}
           filter={filter}
-          filtered={Boolean(sprint) || isNarrowed || text.trim() !== ''}
+          filtered={Boolean(sprint) || isNarrowed || typed !== ''}
           narrowed={isNarrowed}
           selected={selected}
+          answered={isAnswered}
+          searching={!isAnswered && !query.isError}
+          loading={chosenBoard.loading}
+          onMore={chosenBoard.loadMore}
         />
       )}
     </section>
@@ -249,9 +298,15 @@ type ColumnsProps = {
   filtered: boolean;
   narrowed: boolean;
   selected: number | null;
+  answered: boolean;
+  searching: boolean;
+  loading: string | null;
+  onMore: (column: string) => void;
 };
 
-function Columns({ board, columns: current, filter, filtered, narrowed, selected }: ColumnsProps) {
+function Columns(props: ColumnsProps) {
+  const { board, columns: current, filter, filtered, narrowed, selected } = props;
+  const { answered, searching, loading, onMore } = props;
   const space = useSpace();
   const { session } = space.storage;
   const phone = usePhone();
@@ -357,10 +412,10 @@ function Columns({ board, columns: current, filter, filtered, narrowed, selected
 
   // Follows the filter alone: a refresh must never move someone to another column
   useEffect(() => {
-    if (!filtered || !phone || !columns[at] || cardsOf(columns[at]).length > 0) return;
+    if (!answered || !filtered || !phone || !columns[at] || cardsOf(columns[at]).length > 0) return;
     const found = columns.findIndex((c) => cardsOf(c).length > 0);
     if (found >= 0) go(found, 'instant');
-  }, [filter]);
+  }, [filter, answered]);
 
   useEffect(() => {
     if (phone || selected === null) return;
@@ -390,7 +445,7 @@ function Columns({ board, columns: current, filter, filtered, narrowed, selected
           ))}
         </div>
       )}
-      {!phone && filtered && columns.every((c) => cardsOf(c).length === 0) && (
+      {!phone && filtered && columns.every((c) => cardsOf(c).length === 0 && !c.more) && (
         <div className="board-none">
           <NoTickets text="No tickets match" narrowed={narrowed} />
         </div>
@@ -438,9 +493,14 @@ function Columns({ board, columns: current, filter, filtered, narrowed, selected
                 loose={lifted}
                 filter={filter}
                 selected={selected}
-                empty={phone && i === at ? (filtered ? 'No tickets match' : 'No tickets') : null}
+                empty={
+                  phone && i === at && !column.more ? (filtered ? 'No tickets match' : 'No tickets') : null
+                }
                 narrowed={narrowed}
               />
+              {column.more && (
+                <MoreCards searching={searching} loading={loading} column={column.id} onMore={onMore} />
+              )}
             </PullRefresh>
           </section>
         ))}
@@ -460,6 +520,27 @@ function NoTickets({ text, narrowed }: { text: string; narrowed: boolean }) {
         </button>
       )}
     </div>
+  );
+}
+
+type MoreProps = {
+  column: string;
+  searching: boolean;
+  loading: string | null;
+  onMore: (column: string) => void;
+};
+
+function MoreCards({ column, searching, loading, onMore }: MoreProps) {
+  if (searching)
+    return (
+      <p className="searching">
+        <SyncIcon className="spin" /> Searching
+      </p>
+    );
+  return (
+    <button type="button" className="button wide" disabled={loading !== null} onClick={() => onMore(column)}>
+      {loading === column ? <SyncIcon className="spin" /> : 'Load more'}
+    </button>
   );
 }
 

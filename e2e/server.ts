@@ -32,6 +32,14 @@ Bun.serve({
       const { id, ...ticket } = Object.fromEntries(url.searchParams) as Record<string, string>;
       ado.boards.add({ type: 'Bug', state: 'New', title: '', ...ticket, id: Number(id) });
     }
+    if (url.pathname === '/ideas') {
+      const count = Number(url.searchParams.get('count'));
+      const ideas = Array.from({ length: count }, (_, i) => ({ id: 5000 + i, title: `Idea ${i + 1}` }));
+      const common = { type: 'User Story', state: 'New', area: '\\Payments' };
+      ado.boards.add(
+        ...ideas.map((idea, i) => ({ ...common, ...idea, ...(i === count - 1 && { to: ana }) })),
+      );
+    }
     if (url.pathname === '/change') {
       const { id, to, ...fields } = Object.fromEntries(url.searchParams) as Record<string, string>;
       ado.boards.change(Number(id), { ...fields, ...(to === 'ana' && { to: ana }) });

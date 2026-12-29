@@ -20,6 +20,8 @@ type App = {
   /** A run that failed on the source branch of a pull request. */
   failRun: (pr: number, minutesAgo?: number) => Promise<number>;
   addTicket: (id: number, title: string) => Promise<unknown>;
+  /** Fills the first column of the team Payments; Ana has the last of these tickets. */
+  addIdeas: (count: number) => Promise<unknown>;
   changeTicket: (id: number, fields: Record<string, string>) => Promise<unknown>;
   addThread: (pr: number, says?: string, hoursAgo?: number, path?: string) => Promise<number>;
   addReply: (pr: number, thread: number, says: string) => Promise<unknown>;
@@ -140,6 +142,7 @@ export const test = base.extend<{
       failRun: async (pr, minutesAgo = 5) =>
         Number(await (await ask(`/fail?pr=${pr}&minutesAgo=${minutesAgo}`)).text()),
       addTicket: (id, title) => ask(`/ticket?${new URLSearchParams({ id: `${id}`, title })}`),
+      addIdeas: (count) => ask(`/ideas?count=${count}`),
       changeTicket: (id, fields) => ask(`/change?${new URLSearchParams({ id: `${id}`, ...fields })}`),
       addThread: async (pr, says = 'One more thing', hoursAgo = 0, path) => {
         const asked = new URLSearchParams({ pr: `${pr}`, says, hoursAgo: `${hoursAgo}` });

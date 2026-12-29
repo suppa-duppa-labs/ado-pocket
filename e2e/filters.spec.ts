@@ -150,7 +150,7 @@ test('narrows the board to people, with Mine as the quick way to oneself, and re
   await choosePeople(page, 'Lee Park', 'Unassigned');
   await expect(count(page, 'New')).toHaveText('7');
   await expect(count(page, 'Testing')).toHaveText('1');
-  await expect(count(page, 'Closed')).toHaveText(/^\d+\+$/);
+  await expect(count(page, 'Closed')).toHaveText('35');
   for (const name of ['All', 'Mine'])
     await expect(whose(page, name)).toHaveAttribute('aria-selected', 'false');
   await page.reload();

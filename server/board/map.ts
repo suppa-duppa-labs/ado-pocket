@@ -1,4 +1,5 @@
 import { arranged, byOrder, usualLane } from '../../shared/board';
+import { fold } from '../../shared/search';
 import type { Board, Lane, Person, Sprint, TicketIcon, TicketRef, TicketType } from '../../shared/types';
 import { person } from '../ado/map';
 import { areaToken } from '../ado/permissions';
@@ -38,7 +39,7 @@ export type Types = Map<string, RawItemType>;
 const color = (value: string | undefined) =>
   value && /^[0-9a-f]{6}$/i.test(value) ? `#${value.toLowerCase()}` : NEUTRAL;
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
-const isIdentity = (value: unknown): value is RawIdentity =>
+export const isIdentity = (value: unknown): value is RawIdentity =>
   typeof value === 'object' && value !== null && 'id' in value && 'displayName' in value;
 
 export const assignee = (item: RawWorkItem): Person | null => {
@@ -69,7 +70,7 @@ const tagsOf = (item: RawWorkItem) =>
     .map((tag) => tag.trim())
     .filter(Boolean);
 
-const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
+export const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 function inAreas({ field: { referenceName }, values }: RawAreas) {
   const parts = values.map(
@@ -132,7 +133,7 @@ export function areaTokens(root: RawArea): Map<string, string> {
   return tokens;
 }
 
-type Phase = RawColumn['columnType'];
+export type Phase = RawColumn['columnType'];
 
 /** A state that columns of several phases share belongs to the middle of the board, which is loaded in full. */
 function statesOf(board: RawBoard, phase: Phase): Map<string, Set<string>> {
@@ -148,6 +149,15 @@ function statesOf(board: RawBoard, phase: Phase): Map<string, Set<string>> {
   return states;
 }
 
+/** The phases whose tickets a column can hold, which are not always those of the column itself. */
+export function phasesOf(board: RawBoard, column: RawColumn): Phase[] {
+  const middle = statesOf(board, 'inProgress');
+  const found = Object.entries(column.stateMappings).map(([type, state]) =>
+    middle.get(type)?.has(state) ? 'inProgress' : column.columnType,
+  );
+  return [...new Set(found)];
+}
+
 function inStates(board: RawBoard, phase: Phase) {
   const parts = [...statesOf(board, phase)]
     .filter(([, states]) => states.size > 0)
@@ -158,11 +168,22 @@ function inStates(board: RawBoard, phase: Phase) {
   return parts.length > 0 ? `(${parts.join(' OR ')})` : null;
 }
 
+export type Search = {
+  order: string | null;
+  sprint: string;
+  /** Of the last column: what changed recently, what did not, or both. */
+  age?: 'recent' | 'old' | 'any';
+  also?: string[];
+  backwards?: boolean;
+};
+
+export const ASSIGNED_TO_ME = '[System.AssignedTo] = @me';
+
 export function boardQuery(
   board: RawBoard,
   areas: RawAreas,
   phase: Phase,
-  { order, sprint, mine = false }: { order: string | null; sprint: string; mine?: boolean },
+  { order, sprint, age = 'recent', also = [], backwards = false }: Search,
 ): string | null {
   const states = inStates(board, phase);
   if (!states || areas.values.length === 0) return null;
@@ -172,10 +193,12 @@ export function boardQuery(
     inAreas(areas),
     states,
     ...(sprint ? [`[System.IterationPath] = ${quoted(sprint)}`] : []),
-    ...(done && !sprint ? [`[System.ChangedDate] >= @today - ${RECENT_DAYS}`] : []),
-    ...(mine ? ['[System.AssignedTo] = @me'] : []),
+    ...(done && !sprint && age !== 'any'
+      ? [`[System.ChangedDate] ${age === 'recent' ? '>=' : '<'} @today - ${RECENT_DAYS}`]
+      : []),
+    ...also,
   ];
-  const by = done ? '[System.ChangedDate] DESC' : order ? `[${order}] ASC` : '[System.Id] ASC';
+  const by = done ? '[System.ChangedDate] DESC' : `[${order ?? 'System.Id'}] ${backwards ? 'DESC' : 'ASC'}`;
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY ${by}`;
 }
 
@@ -183,12 +206,38 @@ export function boardQuery(
  * The query names only letters and digits of the text: how WIQL reads the other characters is not documented, so
  * those are left to whoever compares the titles that come back.
  */
-export function titleHas(text: string): string[] {
+function partsOf(text: string): string[] {
   const parts = new Set(text.normalize('NFC').match(/[\p{L}\p{M}\p{N}]+/gu));
-  return [...parts]
-    .sort((a, b) => b.length - a.length)
-    .slice(0, TITLE_PARTS)
-    .map((part) => `[System.Title] CONTAINS ${quoted(part)}`);
+  return [...parts].sort((a, b) => b.length - a.length).slice(0, TITLE_PARTS);
+}
+const inTitle = (part: string) => `[System.Title] CONTAINS ${quoted(part)}`;
+export const titleHas = (text: string) => partsOf(text).map(inTitle);
+
+/** `people` are named as queries name them, and null when one of them has no such name. */
+export type Narrowing = { people: string[] | null; types: string[]; tags: string[]; text: string };
+
+/** A query takes a tag that starts with @ for a macro, and times out with 25 tags or more. */
+const canAskFor = (tags: string[]) => tags.length < 25 && !tags.some((tag) => tag.startsWith('@'));
+
+/** What a query cannot say is left out, so that it finds too much rather than too little. */
+export function narrowedTo({ people, types, tags, text }: Narrowing, board: RawBoard): string[] {
+  const anyOf = (tests: string[]) => (tests.length > 0 ? [`(${tests.join(' OR ')})`] : []);
+  const onBoard = [...new Set(board.columns.flatMap((c) => Object.keys(c.stateMappings)))];
+  const ofTypes = (names: string[]) =>
+    names.length > 0 ? [`[System.WorkItemType] IN (${names.map(quoted).join(', ')})`] : [];
+  return [
+    ...anyOf((people ?? []).map((name) => `[System.AssignedTo] = ${name}`)),
+    ...ofTypes(types),
+    ...anyOf(canAskFor(tags) ? tags.map((tag) => `[System.Tags] CONTAINS ${quoted(tag)}`) : []),
+    ...partsOf(text).flatMap((part) =>
+      anyOf([
+        inTitle(part),
+        `[System.AssignedTo] CONTAINS ${quoted(part)}`,
+        ...ofTypes(onBoard.filter((type) => fold(type).includes(fold(part)))),
+        ...(/^\d{1,9}$/.test(part) ? [`[System.Id] = ${Number(part)}`] : []),
+      ]),
+    ),
+  ];
 }
 
 export const inStatesNamed = (names: string[], not: '' | 'NOT ' = '') =>
@@ -310,7 +359,7 @@ export function boardColumns(
       split,
       latestFirst,
       types: Object.keys(column.stateMappings).filter((type) => column.stateMappings[type]),
-      more: more.has(column.columnType),
+      more: phasesOf(board, column).some((phase) => more.has(phase)),
       groups: arranged({ split }, lanes, (lane, done) =>
         cards
           .filter(({ place }) => laneOf(place.lane, lanes)?.id === lane && (!split || place.done === done))

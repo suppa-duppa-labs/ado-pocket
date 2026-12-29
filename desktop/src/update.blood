@@ -33,8 +33,8 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     handle(mut s, move m)
     s.remember(course)
     if s.trail.steps > steps { c.after(std.time.millis(1_000), .Rested { step: s.trail.steps }) }
-    if s.searches > searches && s.is_searching() {
-        c.after(std.time.millis(150), .Settled { search: s.searches })
+    if s.searches > searches && (s.is_searching() || s.section is .board) {
+        if !(s.section is .board) { c.after(std.time.millis(150), .Settled { search: s.searches }) }
         c.after(std.time.millis(400), .Overdue { search: s.searches })
     }
     if wanted is .Some(text) { c.after(std.time.millis(200), if s.sheets.is_empty() { .FindNow { text: text.clone() } } else { .FindItems { text: text.clone() } }) }
@@ -109,7 +109,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .PhoneLook => phone_look(mut s)
         .Search => if s.is_collecting() { s.load_found() }
         .Settled { search } => if search == s.searches { s.load_found() }
-        .Overdue { search } => if search == s.searches { s.overdue = true }
+        .Overdue { search } => if search == s.searches { s.overdue = true; s.board_text = s.text("board").trim().clone(); s.ask_board() }
         .Disconnect { id } => s.net.ask(.Phone, "DELETE", "/api/desktop/phone/devices/${encode(id)}")
         .Refresh => if s.phase is .In { s.ask_entrance(); s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything(); retry_code(mut s) }
 
@@ -138,6 +138,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .UndoMove => s.undo_move()
         .Status { to } => { s.status = to; s.load_prs(to) }
         .More => more(mut s)
+        .MoreOf { column } => s.load_further(column)
         .OpenPr { id } => open_pr(mut s, id)
         .OpenFile { path } => { let covered = s.reading() && match s.pr { .Some(p) => p.file == .Some(path.clone()), .None => false }; if covered { stop_reading(mut s) } else { open_file(mut s, path, .Top) } }
         .Conversation => { stop_reading(mut s); leave_run(mut s); edit(mut s.pr, { mut p => p.file = .None; p.pick = .None }); s.leap(.Top); s.load_snippets() }
@@ -213,7 +214,8 @@ pub fn handle(mut s: State, move m: Msg) {
             if s.prefs.hideTests && !before.hideTests && !s.reading() { if s.pr is .Some(p) { if p.beside(s.prefs) is .Some(path) { open_file(mut s, path, .Top) } } }
             let moved = before.boardTeam != s.prefs.boardTeam || before.boardLevel != s.prefs.boardLevel
             if before.boardTeam != s.prefs.boardTeam { s.sprints = [] }
-            if moved || before.boardSprints != s.prefs.boardSprints { s.board = unloaded<Board>(); s.load_board() }
+            if moved || before.boardSprints != s.prefs.boardSprints { s.board = unloaded<Board>(); s.board_cut = []; s.load_board() }
+            s.ask_board()
             if moved { s.load_ticket() }
             s.ask_permission()
         }

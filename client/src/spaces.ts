@@ -1,6 +1,8 @@
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import { persistQueryClient } from '@tanstack/react-query-persist-client';
 import type { Session, Space } from '../../shared/types';
+import { isBoardFurther } from './api';
+import { createFurther } from './board/further';
 import { createMoves } from './board/moves';
 import { entranceClient, newQueryClient, refreshEntrance } from './entrance';
 import { createFolds } from './folds';
@@ -57,8 +59,11 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
     maxAge: 7 * DAY,
     buster: '13',
     dehydrateOptions: {
-      shouldDehydrateQuery: ({ queryKey, state }) =>
-        state.status === 'success' && persisted.has(String(queryKey[0])) && !isSignedOut(state.data),
+      shouldDehydrateQuery: (query) =>
+        query.state.status === 'success' &&
+        persisted.has(String(query.queryKey[0])) &&
+        !isSignedOut(query.state.data) &&
+        (!isBoardFurther(query.queryKey) || query.isActive()),
     },
   });
   const client: SpaceClient = {
@@ -71,6 +76,7 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
     ),
     prefs: createSpacePrefs(storage),
     moves: createMoves(call, queryClient),
+    further: createFurther(),
     kept: new Map(),
     folds: createFolds(),
   };

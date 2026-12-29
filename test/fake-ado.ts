@@ -25,12 +25,18 @@ export const API_REPO = '44444444-4444-4444-8444-444444444444';
 export const me: RawIdentity = {
   id: 'aaaaaaaa-0000-4000-8000-000000000001',
   displayName: 'Sam Reid - Acme',
+  uniqueName: 'sam@acme.example',
 };
 export const ana: RawIdentity = {
   id: 'aaaaaaaa-0000-4000-8000-000000000002',
   displayName: 'Ana Torres - Acme',
+  uniqueName: 'ana@acme.example',
 };
-export const lee: RawIdentity = { id: 'aaaaaaaa-0000-4000-8000-000000000003', displayName: 'Lee Park' };
+export const lee: RawIdentity = {
+  id: 'aaaaaaaa-0000-4000-8000-000000000003',
+  displayName: 'Lee Park',
+  uniqueName: 'lee@acme.example',
+};
 const people = [me, ana, lee];
 
 const PNG = Buffer.from(
@@ -392,8 +398,17 @@ export function createFakeAdo(root: string, port = 0) {
   });
   app.get('/_apis/identities', (c) => {
     const wanted = (c.req.query('identityIds') ?? '').split(',');
-    const found = people.filter((p) => wanted.includes(p.id));
-    return c.json({ value: found.map((p) => ({ id: p.id, providerDisplayName: p.displayName })) });
+    const holders = [...boards.tickets.values()].flatMap(({ to }) => to ?? []);
+    const all = new Map([...holders, ...people].map((p) => [p.id, p]));
+    const found = [...all.values()].filter((p) => wanted.includes(p.id));
+    const text = ($value?: string) => ({ $type: 'System.String', $value });
+    return c.json({
+      value: found.map((p) => ({
+        id: p.id,
+        providerDisplayName: p.displayName,
+        properties: { Account: text(p.uniqueName), Mail: text(p.uniqueName) },
+      })),
+    });
   });
   app.post('/_apis/IdentityPicker/Identities', async (c) => {
     const { query } = await c.req.json<{ query: string }>();
