@@ -3,7 +3,7 @@ namespace pocket
 @derive(Copy, Eq, Show, std.Json)
 pub enum Section { prs, pipelines, board }
 @derive(Copy, Eq)
-pub enum SideTab { changes, commits }
+pub enum SideTab { changes, commits, pipelines }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Appearance { system, light, dark }
 @derive(Copy, Eq, Show, std.Json)
@@ -244,14 +244,16 @@ pub struct PrView {
     /// The address in Azure DevOps that led here.
     pub link: str = ""
     pub detail: Loaded<PrDetail> = unloaded<PrDetail>()
-    pub runs: Vec<RunSummary> = []
+    pub runs: Loaded<Vec<RunSummary>> = unloaded<Vec<RunSummary>>()
+    /// The run shown in place of the conversation and the files.
+    pub run: Option<RunView> = .None
     pub following: Following = Following {}
     pub files: Loaded<FileSet> = unloaded<FileSet>()
     pub drafts: Vec<Draft> = []
     pub suggestions: Vec<Suggestion> = []
     pub tab: SideTab = .changes
     pub compare: Compare = Compare {}
-    /// `.None` shows the conversation.
+    /// `.None` shows the conversation, or `run`.
     pub file: Option<str> = .None
     pub folded: Vec<str> = []
     pub diffs: Map<str, OpenDiff> = std.Map.new<str, OpenDiff>()
@@ -274,6 +276,8 @@ pub struct PrView {
 pub struct RunView {
     pub id: u64
     pub link: str = ""
+    /// Opened from outside the app, so it goes to its pull request once that is known.
+    pub arrived: bool = false
     pub detail: Loaded<RunDetail> = unloaded<RunDetail>()
     pub open: Map<str, bool> = std.Map.new<str, bool>()
     pub step: Option<str> = .None
@@ -734,6 +738,22 @@ pub fn edit<T: std.Storable>(mut slot: Option<T>, body: |mut T| -> ()) {
         .Some(x) => { let held = move x; body(mut held); slot = .Some(move held) }
         .None => {}
     }
+}
+
+pub fn State.of_run<T>(s: State, read: |RunView| -> Option<T>) -> Option<T> {
+    match s.section {
+        .prs => match s.pr { .Some(p) => match p.run { .Some(r) => read(r), .None => .None }, .None => .None },
+        .pipelines => match s.run { .Some(r) => read(r), .None => .None },
+        .board => .None
+    }
+}
+
+pub fn State.shown_run(s: State) -> Option<u64> { s.of_run({ r => .Some(r.id) }) }
+
+pub fn State.run_detail(s: State) -> Option<RunDetail> { s.of_run({ r => r.detail.value.clone() }) }
+
+pub fn edit_run(mut s: State, body: |mut RunView| -> ()) {
+    if s.section is .prs { edit(mut s.pr, { mut p => edit(mut p.run, body) }) } else { edit(mut s.run, body) }
 }
 
 pub fn State.me(s: State) -> Person {

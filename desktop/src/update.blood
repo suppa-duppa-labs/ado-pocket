@@ -139,7 +139,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .More => more(mut s)
         .OpenPr { id } => open_pr(mut s, id)
         .OpenFile { path } => { let covered = s.reading() && match s.pr { .Some(p) => p.file == .Some(path.clone()), .None => false }; if covered { stop_reading(mut s) } else { open_file(mut s, path, .Top) } }
-        .Conversation => { stop_reading(mut s); edit(mut s.pr, { mut p => p.file = .None; p.pick = .None }); s.leap(.Top); s.load_snippets() }
+        .Conversation => { stop_reading(mut s); leave_run(mut s); edit(mut s.pr, { mut p => p.file = .None; p.pick = .None }); s.leap(.Top); s.load_snippets() }
         .Side { to } => {
             let back = false
             edit(mut s.pr, { mut p => p.tab = to; if to is .changes && !p.compare.commit.is_empty() { p.compare = Compare {}; back = true } })
@@ -147,6 +147,7 @@ pub fn handle(mut s: State, move m: Msg) {
         }
         .Compare { to } => {
             stop_reading(mut s)
+            leave_run(mut s)
             edit(mut s.pr, { mut p => p.compare = to.clone(); p.pick = .None; if p.file is .None { p.file = .Some("") } })
             s.load_files()
         }
@@ -154,11 +155,11 @@ pub fn handle(mut s: State, move m: Msg) {
             compare_all(mut s)
             open_file(mut s, path, match side { .Some(x) => .Line { side: x, at }, .None => .Top })
         }
-        .OpenRun { id } => open_run(mut s, id)
-        .OpenStep { step } => { edit(mut s.run, { mut r => r.step = .Some(step.clone()); r.failed = .None }); s.leap(.Top); s.load_log() }
-        .OpenTest { of } => { edit(mut s.run, { mut r => r.failed = .Some(of); r.step = .None }); s.leap(.Top); s.load_test() }
-        .AllTests => edit(mut s.run, { mut r => r.all_tests = true })
-        .Summary => edit(mut s.run, { mut r => r.step = .None; r.failed = .None })
+        .OpenRun { id } => match s.pr { .Some(p) => if s.section is .prs { open_beside(mut s, p.id, RunView { id }) } else { open_run(mut s, id) }, .None => open_run(mut s, id) }
+        .OpenStep { step } => { edit_run(mut s, { mut r => r.step = .Some(step.clone()); r.failed = .None }); s.leap(.Top); s.load_log() }
+        .OpenTest { of } => { edit_run(mut s, { mut r => r.failed = .Some(of); r.step = .None }); s.leap(.Top); s.load_test() }
+        .AllTests => edit_run(mut s, { mut r => r.all_tests = true })
+        .Summary => edit_run(mut s, { mut r => r.step = .None; r.failed = .None })
         .Step { down } => step(mut s, down)
         .ToggleViewed => {
             if s.reading() { return }
@@ -261,7 +262,7 @@ pub fn handle(mut s: State, move m: Msg) {
         }
         .Wheel { dx, dy } => { s.wheel.x += dx; s.wheel.y += dy; s.wheel.drag = .None }
         .Scrub { by } => s.wheel.drag = .Some(by)
-        .ToggleStage { id } => edit(mut s.run, { mut r => let open = r.open.lookup_str(id) ?? stage_opens(r, id); r.open.insert(id.clone(), !open) })
+        .ToggleStage { id } => edit_run(mut s, { mut r => let open = r.open.lookup_str(id) ?? stage_opens(r, id); r.open.insert(id.clone(), !open) })
         .TakeChoice { key } => take_choice(mut s, key)
         .StepChoice { down } => step_choice(mut s, down)
         .FindItems { text } => s.find_items(text)
@@ -353,14 +354,11 @@ priv fn sign_in(mut s: State) {
 priv fn State.tick(mut s: State) {
     if s.feed_missed { s.feed_missed = false; s.net.ask(.Feed, "GET", FEED) }
     if !(s.phase is .In) { return }
-    if s.watches_run() { if s.run is .Some(r) { s.load_run(r.id) }; s.load_log() }
+    if s.watches_run() { if s.shown_run() is .Some(id) { s.load_run(id) }; s.load_log() }
     s.watch_board()
 }
 
-pub fn State.watches_run(s: State) -> bool {
-    if !(s.section is .pipelines) { return false }
-    match s.run { .Some(r) => match r.detail.value { .Some(d) => is_active(d.state), .None => false }, .None => false }
-}
+pub fn State.watches_run(s: State) -> bool { s.of_run({ r => match r.detail.value { .Some(d) => .Some(is_active(d.state)), .None => .None } }) ?? false }
 
 priv fn updated(mut s: State, ok: bool, why: str) {
     let was = std.mem.replace(mut s.upgrade, .None)
@@ -410,6 +408,34 @@ priv fn more(mut s: State) {
 priv const KEPT: u64 = 12
 
 pub fn open_pr(mut s: State, id: u64) {
+    let other = !s.shows_pr(id)
+    show_pr(mut s, id)
+    if other { see_pr(mut s, id) } else { leave_run(mut s) }
+}
+
+priv fn see_pr(mut s: State, id: u64) {
+    s.net.ask(.Silent, "POST", "/api/prs/$id/seen", .Json { text: "{}" })
+    edit(mut s.active.value, { mut page => for pr in mut page.prs { if pr.id == id { pr.unread = false } } })
+}
+
+pub fn leave_run(mut s: State) {
+    let .Some(p) = s.pr else { return }
+    if p.run is .None { return }
+    let id = p.id
+    edit(mut s.pr, { mut p => p.run = .None })
+    see_pr(mut s, id)
+}
+
+pub fn open_beside(mut s: State, pr: u64, move run: RunView) {
+    show_pr(mut s, pr)
+    stop_reading(mut s)
+    stop_search(mut s)
+    let id = run.id
+    edit(mut s.pr, { mut p => p.file = .None; p.pick = .None; p.tab = .pipelines; p.run = .Some(run.clone()) })
+    s.load_run(id)
+}
+
+priv fn show_pr(mut s: State, id: u64) {
     s.section = .prs
     if s.pr is .Some(p) { if p.id == id { s.load_pr(id); return } }
     put_away_pr(mut s)
@@ -423,19 +449,18 @@ pub fn open_pr(mut s: State, id: u64) {
     s.texts.insert("find", "")
     s.leap(.Top)
     s.load_pr(id)
-    s.net.ask(.Silent, "POST", "/api/prs/$id/seen", .Json { text: "{}" })
-    edit(mut s.active.value, { mut page => for pr in mut page.prs { if pr.id == id { pr.unread = false } } })
 }
 
 pub fn put_away_pr(mut s: State) {
     match move std.mem.replace(mut s.pr, .None) {
-        .Some(was) => { let left = move was; left.reading = .None; left.searching = false; left.found = Found {}; s.kept.push(move left); if s.kept.len() > KEPT { let _ = s.kept.try_remove(0) } }
+        .Some(was) => { let left = move was; left.reading = .None; left.run = .None; left.searching = false; left.found = Found {}; s.kept.push(move left); if s.kept.len() > KEPT { let _ = s.kept.try_remove(0) } }
         .None => {}
     }
 }
 
 pub fn open_file(mut s: State, path: str, jump: Jump) {
     stop_reading(mut s)
+    leave_run(mut s)
     edit(mut s.pr, { mut p => p.file = .Some(path.clone()); p.reveal(); p.pick = .None })
     s.leap(jump)
     load_shown(mut s)
@@ -458,7 +483,7 @@ pub fn load_shown(mut s: State) {
 }
 
 priv fn step(mut s: State, down: bool) {
-    if !(s.section is .prs) || !s.sheets.is_empty() || s.menu is .Some(_) || s.reading() { return }
+    if !(s.section is .prs) || !s.sheets.is_empty() || s.menu is .Some(_) || s.reading() || s.shown_run() is .Some(_) { return }
     let .Some(p) = s.pr else { return }
     let .Some(set) = p.files.value else { return }
     let shown = p.shown(s.prefs)
@@ -479,6 +504,21 @@ pub fn open_run(mut s: State, id: u64) {
     s.load_run(id)
 }
 
+/// A run that was started beside a pull request goes on beside its own.
+pub fn start_run(mut s: State, id: u64) {
+    let beside = s.section is .prs
+    open_run(mut s, id)
+    edit(mut s.run, { mut r => r.arrived = beside })
+}
+
+pub fn join_pr(mut s: State) {
+    let (arrived, pr) = (false, Option<u64>.None)
+    edit(mut s.run, { mut r => if r.detail.value is .Some(d) { arrived = std.mem.replace(mut r.arrived, false); pr = match d.pr { .Some(p) => .Some(p.id), .None => .None } } })
+    if !arrived || !(s.section is .pipelines) { return }
+    let .Some(id) = pr else { return }
+    if move std.mem.replace(mut s.run, .None) is .Some(run) { open_beside(mut s, id, run) }
+}
+
 pub fn open_path(mut s: State, path: str) {
     let (route, query) = (path.clone(), "")
     let at = path.find("?") ?? path.len()
@@ -494,9 +534,11 @@ pub fn open_path(mut s: State, path: str) {
     if id == 0 { return }
     if parts[0] == "items" { open_ticket(mut s, id); return }
     if parts[0] == "runs" {
-        open_run(mut s, id)
+        let beside = match s.pr { .Some(p) => match p.run { .Some(r) => r.id == id, .None => false }, .None => false }
+        if beside { s.section = .prs; edit(mut s.pr, { mut p => p.tab = .pipelines }); s.load_run(id) } else { open_run(mut s, id); edit(mut s.run, { mut r => r.arrived = true }) }
         if parts.len() > 4 && parts[2] == "test" { handle(mut s, .OpenTest { of: TestId { run: std.text.parse_u64(parts[3]) ?? 0, id: std.text.parse_u64(parts[4]) ?? 0 } }) }
         else if parts.len() > 3 { handle(mut s, .OpenStep { step: parts[3].clone() }) } else { handle(mut s, .Summary) }
+        join_pr(mut s)
         return
     }
     if parts[0] != "pr" { return }
@@ -590,8 +632,7 @@ priv fn copy_log(mut s: State) {
     }
     let .Some(step) = s.step_of() else { return }
     let .Some(id) = step.log else { return }
-    let .Some(r) = s.run else { return }
-    let .Some(come) = r.logs.get_view(id) else { return }
+    let .Some(come) = s.log_of(id) else { return }
     let .Some(log) = come.value else { return }
     let text = ""
     for l in log.lines { text.push(l.text); text.push("\n") }

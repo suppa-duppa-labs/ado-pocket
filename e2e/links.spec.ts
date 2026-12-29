@@ -47,6 +47,18 @@ test('links to parts of a pull request open in the app, and Back returns to the 
   expect(page.context().pages()).toHaveLength(1);
 });
 
+test('a link to a run opens it beside its pull request, and Back returns to the text', async ({ app }) => {
+  const run = await app.failRun(104);
+  const { page } = await openWith(app, ({ ado }) => [
+    `[The run](${ado}/Web%20Shop/_build/results?buildId=${run})`,
+  ]);
+  await link(page, 'The run').click();
+  await expect(page).toHaveURL(new RegExp(`/pr/104/runs/${run}$`));
+  await page.goBack();
+  await expect(page).toHaveURL(/\/pr\/101$/);
+  await expect(link(page, 'The run')).toBeInViewport();
+});
+
 test('what the app cannot show goes to the browser, and what is gone says so', async ({ app, context }) => {
   const { page, ado } = await openWith(app, ({ ado, repo, pr }) => [
     `[Look-alike](https://dev.azure.com.example.invalid/acme/Web%20Shop/_git/app/pullrequest/102)`,

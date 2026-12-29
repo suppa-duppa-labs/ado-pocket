@@ -338,6 +338,8 @@ pub struct Stage {
 @derive(std.Json)
 pub struct RunChange { pub sha: str, pub subject: str, pub author: str, pub pr: Option<u64> = .None, pub link: Option<str> = .None }
 @derive(std.Json)
+pub struct PrName { pub id: u64, pub title: str }
+@derive(std.Json)
 pub struct RunDetail {
     pub id: u64
     pub number: str
@@ -358,6 +360,7 @@ pub struct RunDetail {
     pub changes: Vec<RunChange>
     pub url: str
     pub following: bool = false
+    pub pr: Option<PrName> = .None
 }
 
 pub struct LogLine { pub text: str, pub kind: u8 = ' ' }

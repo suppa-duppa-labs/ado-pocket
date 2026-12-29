@@ -17,10 +17,12 @@ pub struct Fitting {
     /// The part of a ticket or a pull request to bring to the top, or into view for the conflicts.
     pub reach: str = ""
     priv ticket: TicketFit = TicketFit {}
+    priv row: str = ""
 }
 
 pub const STORY: str = "page:ticket"
 pub const TALK: str = "page:talk"
+pub const LIST: str = "page:list"
 
 /// What was at the top of a ticket or of its comments, or the box being written in. The part `down` places after the
 /// start of `name` is the same one after the comments went beside the ticket or back below it, when `id` is gone.
@@ -106,11 +108,26 @@ pub fn fit_ticket(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
         g.fit.ticket.frames = w.session.scene.frames
     } else {
         let name = std.mem.replace(mut g.fit.reach, "")
-        if part_of(w.session.scene, look, name, 0) is .Some(i) { if name == "talk" || !in_view(w.session.scene, look, i) { bring(mut w.session.scene, look, "talk-list", i, 20.0) } }
+        if part_of(w.session.scene, look, name, 0) is .Some(i) { if name == "talk" || !in_view(w.session.scene, look, "talk-list", i) { bring(mut w.session.scene, look, "talk-list", i, 20.0) } }
     }
     w.session.invalidate()
     r.restore_slot(at, move w)
     r.wake_now()
+}
+
+pub fn show_row(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, look: Look, mut g: Rig) needs { ui.WindowHost } {
+    let name = s.chosen_row()
+    if g.fit.row == name { return }
+    if name.is_empty() { g.fit.row = name; return }
+    let .Some(row) = look.spots.lookup_str(name) else { return }
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let taken = r.take_slot(at)
+    let .Some(w) = move taken else { return }
+    if node_of(w.session.scene, row) is .Some(i) {
+        g.fit.row = name
+        if !in_view(w.session.scene, look, LIST, i) { bring(mut w.session.scene, look, LIST, i, 60.0); w.session.invalidate() }
+    }
+    r.restore_slot(at, move w)
 }
 
 priv fn left_at(scene: ui.Scene<Msg>, look: Look) -> Vec<f32> { [match look.spots.lookup_str(page) { .Some(id) => scene.eph.scroll_of(id), .None => -1.0 } for page in [STORY, TALK]] }
@@ -186,8 +203,8 @@ priv fn bring(mut scene: ui.Scene<Msg>, look: Look, page: str, part: u64, under:
     scene.scroll_moved = true
 }
 
-priv fn in_view(scene: ui.Scene<Msg>, look: Look, part: u64) -> bool {
-    let .Some(list) = look.spots.lookup_str("talk-list") else { return false }
+priv fn in_view(scene: ui.Scene<Msg>, look: Look, page: str, part: u64) -> bool {
+    let .Some(list) = look.spots.lookup_str(page) else { return false }
     let .Some(i) = node_of(scene, list) else { return false }
     let (frame, row) = (scene.slab.laid.target[i], scene.slab.laid.target[part])
     let top = row.y - frame.y - scene.eph.scroll_of(list)

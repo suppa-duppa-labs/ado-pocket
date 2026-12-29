@@ -208,7 +208,6 @@ function createNavigation(base: string) {
   return {
     base,
     navigate,
-    /** Puts the run that is open beside its pull request. */
     join(pr: number) {
       const to = paths.pr(pr) + snapshot.path;
       rewrite(to, snapshot.link === undefined ? parents(parsePath(to)) : snapshot.trail, false);

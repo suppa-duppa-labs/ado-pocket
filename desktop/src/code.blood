@@ -11,6 +11,7 @@ pub fn State.reading(s: State) -> bool { s.section is .prs && match s.pr { .Some
 pub fn State.searching(s: State) -> bool { s.section is .prs && match s.pr { .Some(p) => p.searching, .None => false } }
 
 pub fn read_code(mut s: State, to: Reading) {
+    leave_run(mut s)
     edit(mut s.pr, { mut p =>
         let head = match p.detail.value { .Some(d) => d.headSha.clone(), .None => "" }
         p.reading = .Some(Reading { commit: if to.commit.is_empty() { head } else { to.commit.clone() }, ..to.clone() })

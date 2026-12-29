@@ -181,7 +181,7 @@ priv fn hold_head(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut look: Lo
 
 /// Runs between two frames, so what is above can come, go or fold without a frame in which the rest has moved.
 pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost, Mac } {
-    let id: u64 = match s.pr { .Some(p) => if s.section is .prs && p.file is .None && p.reading is .None { p.id } else { 0 }, .None => 0 }
+    let id: u64 = match s.pr { .Some(p) => if s.section is .prs && p.file is .None && p.reading is .None && p.run is .None { p.id } else { 0 }, .None => 0 }
     let ticket: Option<Ticket> = match s.ticket { .Some(t) => if s.section is .board { t.detail.value.clone() } else { .None }, .None => .None }
     let name = match ticket { .Some(d) => "ticket${d.id}", .None => if id == 0 { "" } else { "$id" } }
     let list = look.spots.lookup_str("talk-list")

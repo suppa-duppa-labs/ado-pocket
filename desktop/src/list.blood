@@ -46,6 +46,14 @@ pub fn State.waiting_runs(s: State) -> u64 {
     n
 }
 
+pub fn State.chosen_row(s: State) -> str {
+    match s.section {
+        .prs => match s.pr { .Some(p) => "row:pr ${p.id}", .None => "" },
+        .pipelines => match s.run { .Some(r) => "row:run ${r.id}", .None => "" },
+        .board => ""
+    }
+}
+
 pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let runs = s.section is .pipelines
     section_tabs(mut look, mut v, s, wide)
@@ -74,7 +82,7 @@ pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
     rule(look, mut v, "head-line")
     let key = if runs { match s.prefs.runsView { .deployments => "deployments", .all => "all", .environments => "environments" } } else { status_id(s.status) }
     v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.scroll("rows-$key", ui.Box { w: .Fill, h: .Fill }) { mut v => if runs { if s.prefs.runsView is .environments { env_rows(mut look, mut v, s) } else { run_rows(mut look, mut v, s, wide) } } else { pr_rows(mut look, mut v, s, wide) } }
+        v.scroll("rows-$key", ui.Box { w: .Fill, h: .Fill }) { mut v => look.spots.insert(LIST.clone(), v.scope_id()); if runs { if s.prefs.runsView is .environments { env_rows(mut look, mut v, s, wide) } else { run_rows(mut look, mut v, s, wide) } } else { pr_rows(mut look, mut v, s, wide) } }
     }
     v.on_input { move e => match e.kind { .Move => if s.over_list { .Pass } else { .Send(.OverList { on: true }) }, .Leave => .Send(.OverList { on: false }), _ => .Pass } }
 }
@@ -281,6 +289,7 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
     let repo = if !fits && room < 24.0 { "" } else { look.widths.cut(pr.repo.short, regular(SMALL), room) }
     v.row_ix(pr.id, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(EDGE, 9.0), style: v.style(row_style(look, on, s.asked_for(pr.url))) }) { mut v =>
         v.on_click(.OpenPr { id: pr.id })
+        if on { look.spots.insert(s.chosen_row(), v.scope_id()) }
         v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
             if pr.group is .mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 14.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
         }
@@ -307,6 +316,30 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
 
 priv fn urgency(r: RunSummary) -> u64 { if r.needsMe { 0 } else if r.state is .queued | .running { 1 } else { 2 } }
 
+priv fn RunDetail.summary(d: RunDetail) -> RunSummary {
+    RunSummary { id: d.id, number: d.number.clone(), pipeline: d.pipeline.clone(), title: d.title.clone(), ref: d.ref.clone(), sha: d.sha.clone(), by: d.by.clone(), queuedAt: d.queuedAt.clone(), stages: [StageSummary { ref: st.ref.clone(), name: st.name.clone(), state: st.state } for st in d.stages], needsMe: d.needsMe, state: d.state, startedAt: d.startedAt.clone(), finishedAt: d.finishedAt.clone() }
+}
+
+priv fn State.open_summary(s: State) -> Option<RunSummary> { match s.run { .Some(r) => match r.detail.value { .Some(d) => .Some(d.summary()), .None => .None }, .None => .None } }
+
+/// The open run is among them also when the view has no place for it.
+pub fn State.runs_listed(s: State, page: RunPage) -> Vec<RunSummary> {
+    let runs = page.runs.clone()
+    if s.open_summary() is .Some(r) { if runs.find_index({ x => x.id == r.id }) is .None { runs.push(r.clone()) } }
+    let q = s.text("runs").trim()
+    runs.retain({ r => q.is_empty() || holds("${r.id} ${r.number} ${r.title} ${r.pipeline.name} ${match r.ref { .Some(x) => x.name.clone(), .None => "" }} ${match r.by { .Some(x) => x.name.clone(), .None => "" }}", q) })
+    runs.sort_by({ a, b => urgency(a).cmp(urgency(b)).then(b.id.cmp(a.id)) })
+    runs
+}
+
+pub fn State.is_deployed(s: State, all: [Environment], run: u64) -> bool {
+    for e in all { for d in e.deployments {
+        let shows = match d.latest { .Some(l) => l.run == run, .None => false } || match d.live { .Some(l) => l.id == run, .None => false }
+        if shows && s.in_repos(d.pipeline.repoId) { return true }
+    } }
+    false
+}
+
 priv fn run_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let page = if s.prefs.runsView is .all { s.all_runs.clone() } else { s.deployments.clone() }
     let .Some(all) = page.value else {
@@ -314,8 +347,7 @@ priv fn run_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
         return
     }
     let q = s.text("runs").trim()
-    let runs = [r.clone() for r in all.runs if q.is_empty() || holds("${r.id} ${r.number} ${r.title} ${r.pipeline.name} ${match r.ref { .Some(x) => x.name.clone(), .None => "" }} ${match r.by { .Some(x) => x.name.clone(), .None => "" }}", q)]
-    runs.sort_by({ a, b => urgency(a).cmp(urgency(b)).then(b.id.cmp(a.id)) })
+    let runs = s.runs_listed(all)
     if runs.is_empty() { empty(look, mut v, "none", if q.is_empty() { "No runs" } else { "No runs match" }) }
     let shown = match s.run { .Some(r) => r.id, .None => 0 }
     let last = ""
@@ -348,6 +380,7 @@ priv fn run_row(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunSummary, on
     let ink = look.inks(on)
     v.row_ix(r.id, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(EDGE, 9.0), style: v.style(row_style(look, on)) }) { mut v =>
         v.on_click(.OpenRun { id: r.id })
+        if on { look.spots.insert(s.chosen_row(), v.scope_id()) }
         v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => run_icon(mut v, "icon", r.state, 14.0, ink) }
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             two_lines(mut look, mut v, r.title, regular(BODY), ink.text, wide - LEAD)
@@ -366,7 +399,7 @@ priv fn run_row(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunSummary, on
     rule(look, mut v, "line${r.id}")
 }
 
-priv fn env_rows(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
+priv fn env_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(all) = s.environments.value else {
         if s.environments.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", s.environments.why) }
         return
@@ -374,6 +407,7 @@ priv fn env_rows(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     let q = s.text("runs").trim()
     let shown = match s.run { .Some(r) => r.id, .None => 0 }
     let none = true
+    if s.open_summary() is .Some(r) { if q.is_empty() && !s.is_deployed(all, r.id) { run_row(mut look, mut v, s, r, true, wide) } }
     for e in all {
         let first = true
         for i in 0..e.deployments.len() {
@@ -398,6 +432,7 @@ priv fn env_row(mut look: Look, mut v: ui.View<Msg>, key: str, run: u64, on: boo
     let ink = look.inks(on)
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(EDGE, 9.0), style: v.style(row_style(look, on)) }) { mut v =>
         v.on_click(.OpenRun { id: run })
+        if on { look.spots.insert("row:run $run", v.scope_id()) }
         v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v => run_icon(mut v, "icon", state, 14.0, ink) }
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             fit(mut v, "title", title, medium(BODY), ink.text)

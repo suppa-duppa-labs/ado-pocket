@@ -60,7 +60,7 @@ priv fn State.test_pictures(s: State) -> Vec<Shown> {
 pub fn open_gallery(mut s: State, url: str) {
     let all: Vec<Shown> = []
     let file = false
-    if s.section is .pipelines { all = s.test_pictures() }
+    if s.shown_run() is .Some(_) { all = s.test_pictures() }
     else if s.section is .board { if s.ticket is .Some(t) { if t.detail.value is .Some(d) {
         for x in d.texts { pictures_in(read_markdown(x.content, ""), "", 0, mut all) }
         for c in in_order(d.comments, s.prefs.newestFirst) { pictures_in(read_markdown(c.content, ""), "", 0, mut all) }

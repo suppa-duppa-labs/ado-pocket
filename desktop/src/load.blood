@@ -82,15 +82,13 @@ pub fn State.load_tests(mut s: State, run: u64) {
 pub fn TestId.path(t: TestId) -> str { "/api/tests/${t.run}/${t.id}" }
 
 pub fn State.test_of(s: State) -> Option<(TestId, Loaded<TestFailure>)> {
-    let .Some(r) = s.run else { return .None }
-    let .Some(t) = r.failed else { return .None }
-    .Some((t, r.failures.lookup_str(t.path()) ?? unloaded<TestFailure>()))
+    s.of_run({ r => match r.failed { .Some(t) => .Some((t, r.failures.lookup_str(t.path()) ?? unloaded<TestFailure>())), .None => .None } })
 }
 
 pub fn State.load_test(mut s: State) {
     let .Some(open) = s.test_of() else { return }
-    let .Some(r) = s.run else { return }
-    let (of, run, path) = (open.0, r.id, open.0.path())
+    let .Some(run) = s.shown_run() else { return }
+    let (of, path) = (open.0, open.0.path())
     if open.1.value is .Some(_) || s.net.asking(path) { return }
     s.net.ask(.Test { run, of }, "GET", path)
 }
@@ -105,7 +103,7 @@ pub fn State.load_everything(mut s: State) {
     s.load_found()
     s.load_runs(.deployments)
     if !(s.prefs.runsView is .deployments) { s.load_runs(s.prefs.runsView) }
-    if s.pr is .Some(p) { s.load_pr(p.id) }
+    if s.pr is .Some(p) { s.load_pr(p.id); if p.run is .Some(r) { s.load_run(r.id) } }
     if s.run is .Some(r) { s.load_run(r.id) }
     if s.section is .board { s.load_board() }
     s.load_ticket()
@@ -214,11 +212,12 @@ pub fn State.load_suggestions(mut s: State) {
 }
 
 pub fn State.step_of(s: State) -> Option<Step> {
-    let .Some(r) = s.run else { return .None }
-    let .Some(id) = r.step else { return .None }
-    let .Some(d) = r.detail.value else { return .None }
-    for stage in d.stages { for job in stage.jobs { for step in job.steps { if step.id == id { return .Some(step.clone()) } } } }
-    .None
+    s.of_run({ r =>
+        let .Some(id) = r.step else { return .None }
+        let .Some(d) = r.detail.value else { return .None }
+        for stage in d.stages { for job in stage.jobs { for step in job.steps { if step.id == id { return .Some(step.clone()) } } } }
+        .None
+    })
 }
 
 pub fn is_active(state: RunState) -> bool { state is .queued | .waiting | .running }
@@ -230,11 +229,12 @@ pub fn RunPage.reach(p: RunPage) -> str {
     oldest
 }
 
+pub fn State.log_of(s: State, log: u64) -> Option<Loaded<StepLog>> { s.of_run({ r => r.logs.lookup(log) }) }
+
 pub fn State.load_log(mut s: State) {
     let .Some(step) = s.step_of() else { return }
     let .Some(log) = step.log else { return }
-    let .Some(r) = s.run else { return }
-    if r.logs.contains(log) && !is_active(step.state) { return }
-    let run = r.id
+    let .Some(run) = s.shown_run() else { return }
+    if s.log_of(log) is .Some(_) && !is_active(step.state) { return }
     s.net.ask(.Log { run, log }, "GET", "/api/runs/$run/logs/$log")
 }

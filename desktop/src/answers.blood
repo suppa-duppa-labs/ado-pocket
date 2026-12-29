@@ -5,6 +5,11 @@ fn with_pr(mut s: State, id: u64, body: |mut PrView| -> ()) {
     for p in mut s.kept { if p.id == id { body(mut p); return } }
 }
 
+fn with_run(mut s: State, id: u64, body: |mut RunView| -> ()) {
+    edit(mut s.run, { mut r => if r.id == id { body(mut r) } })
+    edit(mut s.pr, { mut p => edit(mut p.run, { mut r => if r.id == id { body(mut r) } }) })
+}
+
 pub fn State.shows_pr(s: State, id: u64) -> bool { match s.pr { .Some(p) => p.id == id, .None => false } }
 
 pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
@@ -34,7 +39,7 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         .Prs { status: which, skip } => prs_came(mut s, which, skip, status, body)
         .Find { query, more } => found_came(mut s, query, more, status, body)
         .Pr { id } => pr_came(mut s, id, status, body)
-        .PrRuns { id } => if read<Vec<RunSummary>>(status, body) is .Some(x) { with_pr(mut s, id, { mut p => p.runs = x.clone() }) }
+        .PrRuns { id } => with_pr(mut s, id, { mut p => let _ = settle(mut p.runs, status, body) })
         .PrFollowing { id } => if read<Following>(status, body) is .Some(x) { with_pr(mut s, id, { mut p => p.following = x.clone() }) }
         .Drafts { pr } => if read<Vec<Draft>>(status, body) is .Some(x) { with_pr(mut s, pr, { mut p => { p.drafts = x.clone(); p.marks += 1 } }) }
         .Suggestions { pr } => if read<Vec<Suggestion>>(status, body) is .Some(x) { with_pr(mut s, pr, { mut p => { p.suggestions = x.clone(); p.marks += 1 } }) }
@@ -87,21 +92,20 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         .Moved { n } => move_came(mut s, n, status, body)
         .Run { id } => {
             let was = s.watches_run()
-            edit(mut s.run, { mut r => if r.id == id { let _ = settle(mut r.detail, status, body) } })
+            with_run(mut s, id, { mut r => let _ = settle(mut r.detail, status, body) })
+            join_pr(mut s)
             if was && !s.watches_run() { s.load_tests(id) }
             s.load_log()
             if read<Linked>(status, body) is .Some(x) { s.learn(x.url) }
             s.load_test()
         }
-        .Log { run, log } => edit(mut s.run, { mut r =>
-            if r.id != run { return }
+        .Log { run, log } => with_run(mut s, run, { mut r =>
             let come = r.logs.lookup(log) ?? unloaded<StepLog>()
             let _ = settle(mut come, status, body)
             r.logs.insert(log, move come)
         })
-        .Tests { run } => if read<FailedTests>(status, body) is .Some(x) { edit(mut s.run, { mut r => if r.id == run { r.tests = .Some(x.clone()) } }) }
-        .Test { run, of } => edit(mut s.run, { mut r =>
-            if r.id != run { return }
+        .Tests { run } => if read<FailedTests>(status, body) is .Some(x) { with_run(mut s, run, { mut r => r.tests = .Some(x.clone()) }) }
+        .Test { run, of } => with_run(mut s, run, { mut r =>
             let come = unloaded<TestFailure>()
             let _ = settle(mut come, status, body)
             r.failures.insert(of.path(), move come)
@@ -295,7 +299,7 @@ pub fn push(mut s: State, body: [u8]) {
             if !(s.prefs.runsView is .deployments) { s.load_runs(s.prefs.runsView) }
             if s.pr is .Some(p) { let id = p.id; s.net.ask(.PrRuns { id }, "GET", "/api/prs/$id/runs") }
         }
-        "run" => { let open = match s.run { .Some(r) => r.id == e.id, .None => false }; if open { s.load_run(e.id) } }
+        "run" => { let open = false; with_run(mut s, e.id, { mut _ => open = true }); if open { s.load_run(e.id) } }
         "azure" => s.load_everything()
         "spaces" => s.ask_entrance()
         "alert" => if s.prefs.notify && !(s.focused && s.shows(e.path)) { s.orders.push(.Notify { title: e.title.clone(), body: e.body.clone(), path: e.path.clone() }) }
@@ -310,7 +314,7 @@ priv fn State.shows(s: State, address: str) -> bool {
     if parts.len() < 3 { return false }
     let end = parts[2].find("?") ?? parts[2].len()
     let id = std.text.parse_u64(parts[2][0..end]) ?? 0
-    if parts[1] == "pr" { s.section is .prs && s.shows_pr(id) } else { s.section is .pipelines && match s.run { .Some(r) => r.id == id, .None => false } }
+    if parts[1] == "pr" { s.section is .prs && s.shows_pr(id) && s.shown_run() is .None } else { s.shown_run() == .Some(id) }
 }
 
 priv fn pr_of(path: str) -> u64 {
@@ -380,7 +384,7 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
         .Resolve { area, pr: id, thread } => { sent(mut s, area); s.call(Call { method: "PATCH", path: "/api/prs/$id/threads/$thread", body: "{\"status\":\"fixed\"}" }) }
         .Applied { pr: id, thread } => with_pr(mut s, id, { mut p => { let _ = p.folds.remove(thread) } })
         .OpenPr => if read<NewId>(status, body) is .Some(n) { s.sheets = []; let _ = s.areas.remove("description"); s.load_prs(.active); open_pr(mut s, n.id) }
-        .OpenRun => if read<NewId>(status, body) is .Some(n) { s.sheets = []; s.load_runs(s.prefs.runsView); open_run(mut s, n.id) }
+        .OpenRun => if read<NewId>(status, body) is .Some(n) { s.sheets = []; s.load_runs(s.prefs.runsView); start_run(mut s, n.id) }
         .Followed { toast } => if s.prefs.notify { s.say(toast) } else { s.sheets.push(.TurnOnNotifications) }
         .Propose { repo, title } => if read<NewBranch>(status, body) is .Some(b) {
             let sheet = Sheet.NewPr { repo: repo.clone(), draft: false }
@@ -396,7 +400,7 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
         if s.shows_pr(pr) { s.load_pr(pr) }
         if !call.path.contains("/drafts/") && !call.path.contains("/threads/") { s.load_prs(.active) }
     }
-    if call.path.starts_with("/api/runs/") { if s.run is .Some(r) { s.load_run(r.id) }; s.load_runs(s.prefs.runsView) }
+    if call.path.starts_with("/api/runs/") { if s.shown_run() is .Some(id) { s.load_run(id) }; s.load_runs(s.prefs.runsView) }
 }
 
 priv fn sent(mut s: State, area: str) {

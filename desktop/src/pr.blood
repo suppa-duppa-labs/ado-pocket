@@ -31,15 +31,20 @@ pub fn draw_files(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) need
     }
     if p.searching { draw_search(mut look, mut v, s, p, d, wide); return }
     let files: u64 = match p.files.value { .Some(set) => set.files.len(), .None => 0 }
-    tabs(mut look, mut v, "side-tabs", [("Changes", files, .Side { to: .changes }), ("Commits", d.commits.len(), .Side { to: .commits })], if p.tab is .commits { 1 } else { 0 }, wide)
+    tabs(mut look, mut v, "side-tabs", [("Changes", files, .Side { to: .changes }), ("Commits", d.commits.len(), .Side { to: .commits }), ("Pipelines", 0, .Side { to: .pipelines })], match p.tab { .changes => 0, .commits => 1, .pipelines => 2 }, wide)
     rule(look, mut v, "side-tabs-line")
     conversation_row(look, mut v, p, d)
-    if p.tab is .commits { v.scroll("commits${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for c in d.commits { commit_row(mut look, mut v, s, p, c, wide) } } } else { file_rows(mut look, mut v, s, p, d, wide) }
+    match p.tab {
+        .changes => file_rows(mut look, mut v, s, p, d, wide),
+        .commits => v.scroll("commits${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for c in d.commits { commit_row(mut look, mut v, s, p, c, wide) } },
+        .pipelines => draw_pr_runs(look, mut v, s, p)
+    }
+    if p.tab is .pipelines && p.run is .Some(r) { if r.detail.value is .Some(run) { run_footer(mut look, mut v, s, run); return } }
     footer(mut look, mut v, s, p, d, wide)
 }
 
 priv fn conversation_row(look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail) {
-    let on = p.file is .None
+    let on = p.file is .None && p.run is .None
     let ink = look.inks(on)
     v.row("conversation", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
         v.on_click(.Conversation)
@@ -274,6 +279,7 @@ priv fn review_box(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: 
 
 pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(p) = s.pr else { return }
+    if p.run is .Some(r) { draw_run(mut look, mut v, s, r, wide); return }
     let .Some(d) = p.detail.value else {
         if p.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", p.detail.why, p.link) }
         return
@@ -395,9 +401,10 @@ priv fn details(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrD
             if !d.conflicts { merge_row(look, mut v, d, row) }
         }
     }
-    if !p.runs.is_empty() {
+    let runs = p.runs.value ?? []
+    if !runs.is_empty() {
         section_head(look, mut v, "Pipelines", wide, .None)
-        v.col("Pipelines-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in p.runs {
+        v.col("Pipelines-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in runs {
             v.row("run${r.id}", row) { mut v =>
                 run_icon(mut v, "icon", r.state, 14.0, look.inks())
                 v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>

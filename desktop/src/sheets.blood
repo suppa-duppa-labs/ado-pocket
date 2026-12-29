@@ -66,7 +66,6 @@ priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
 }
 
 priv fn State.open_pr(s: State) -> Option<PrDetail> { match s.pr { .Some(p) => p.detail.value.clone(), .None => .None } }
-priv fn State.open_run(s: State) -> Option<RunDetail> { match s.run { .Some(r) => r.detail.value.clone(), .None => .None } }
 
 priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, room: f32) needs { Mac } {
     match sheet {
@@ -170,7 +169,7 @@ priv fn field(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, title: s
 }
 
 priv fn what_run(look: Look, mut v: ui.View<Msg>, s: State) {
-    let .Some(d) = s.open_run() else { return }
+    let .Some(d) = s.run_detail() else { return }
     let ref = match d.ref { .Some(x) => x.name.clone(), .None => d.sha[0..std.num.min(d.sha.len(), 8)].clone() }
     v.col("what", boxed(look, mut v)) { mut v =>
         v.row("pipeline", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v => fit(mut v, "name", d.pipeline.name, regular(BODY), look.p.text); say(mut v, "ref", shorten(ref, 28), mono(CODE), look.p.muted) }

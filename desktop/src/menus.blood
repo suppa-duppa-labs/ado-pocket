@@ -195,8 +195,8 @@ pub fn State.runnable(s: State) -> Vec<Pipeline> { [p.clone() for p in s.pipelin
 /// The address in Azure DevOps of what is on screen, or nothing.
 pub fn State.open_link(s: State) -> str {
     if !(s.phase is .In) { return "" }
-    if s.section is .prs && s.pr is .Some(p) { if p.detail.value is .Some(d) { return d.url.clone() } }
-    if s.section is .pipelines && s.run is .Some(r) { if r.detail.value is .Some(d) { return d.url.clone() } }
+    if s.run_detail() is .Some(d) { return d.url.clone() }
+    if s.section is .prs && s.shown_run() is .None && s.pr is .Some(p) { if p.detail.value is .Some(d) { return d.url.clone() } }
     if s.section is .board && s.ticket is .Some(t) { if t.detail.value is .Some(d) { return d.url.clone() } }
     ""
 }
@@ -232,8 +232,7 @@ pub fn open_merge(d: PrDetail) -> Msg { .Open { sheet: .Merge { pr: d.id, strate
 pub fn rerun_sheet(run: RunDetail, stage: Stage) -> Msg { .Open { sheet: .Rerun { run: run.id, stage: stage.ref.clone(), name: stage_name(run, stage), partly: stage.state is .failed | .canceled } } }
 
 priv fn run_menu(s: State, mut items: Vec<Item>) {
-    let .Some(r) = s.run else { return }
-    let .Some(d) = r.detail.value else { return }
+    let .Some(d) = s.run_detail() else { return }
     if d.canRun {
         if d.ref is .Some(ref) { items.push(item("Run again", .Open { sheet: .NewRun { pipeline: d.pipeline.id, ref: ref.name.clone(), values: d.parameters.clone() } })) }
         for st in d.stages { if !is_active(st.state) && !(st.state is .skipped) { items.push(item("Rerun ${stage_name(d, st)}", rerun_sheet(d, st))) } }

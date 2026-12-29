@@ -2,7 +2,7 @@ namespace pocket
 
 priv const MOST_STOPS: u64 = 50
 
-/// What was on screen in one section of a space. `id` is the pull request, run or ticket that was open, 0 for none.
+/// What was on screen in one section of a space. `id` is the pull request, run or ticket that was open, 0 for none, and `run` the one beside a pull request.
 pub struct Stop {
     pub space: str = ""
     pub section: Section = .prs
@@ -12,6 +12,7 @@ pub struct Stop {
     pub file: Option<str> = .None
     pub reading: Option<Reading> = .None
     pub pick: Option<Pick> = .None
+    pub run: Option<u64> = .None
     pub step: Option<str> = .None
     pub failed: Option<TestId> = .None
 }
@@ -37,7 +38,7 @@ priv fn same_code(a: Option<Reading>, b: Option<Reading>) -> bool {
 }
 
 pub fn Stop.is_same(a: Stop, b: Stop) -> bool {
-    a.space == b.space && a.section == b.section && a.id == b.id && a.tab == b.tab && a.compare == b.compare && a.file == b.file && same_code(a.reading, b.reading) && a.step == b.step && a.failed == b.failed
+    a.space == b.space && a.section == b.section && a.id == b.id && a.tab == b.tab && a.compare == b.compare && a.file == b.file && same_code(a.reading, b.reading) && a.run == b.run && a.step == b.step && a.failed == b.failed
 }
 
 priv fn Stop.is_empty(p: Stop) -> bool { p.id == 0 && !(p.section is .board) }
@@ -46,10 +47,11 @@ pub fn Trail.go(mut t: Trail, move to: Stop, course: Course) {
     let .Some(was) = std.mem.replace(mut t.at, .Some(to.clone())) else { return }
     if to.is_same(was) { return }
     let beside = to.space == was.space && to.section == was.section
+    let joins = to.space == was.space && was.section is .pipelines && to.run == .Some(was.id)
     let replaces = match course {
         .Went => false
         .Stepped => t.passing
-        .Settled => beside && to.id == was.id
+        .Settled => beside && to.id == was.id || joins
     } || was.is_empty() && beside
     if !replaces { push_stop(mut t.back, move was) }
     if !t.back.is_empty() && t.back[t.back.len() - 1].is_same(to) { let _ = t.back.try_pop() }
@@ -80,7 +82,7 @@ pub fn Trail.forget(mut t: Trail, space: str) {
 pub fn State.stop(s: State) -> Stop {
     let space = s.net.space.clone()
     match s.section {
-        .prs => match s.pr { .Some(p) => Stop { space, id: p.id, tab: p.tab, compare: p.compare.clone(), file: p.file.clone(), reading: p.reading.clone(), pick: p.pick.clone() }, .None => Stop { space } },
+        .prs => match s.pr { .Some(p) => Stop { space, id: p.id, tab: p.tab, compare: p.compare.clone(), file: p.file.clone(), reading: p.reading.clone(), pick: p.pick.clone(), run: s.shown_run(), step: s.of_run({ r => r.step.clone() }), failed: s.of_run({ r => r.failed }) }, .None => Stop { space } },
         .pipelines => match s.run { .Some(r) => Stop { space, section: .pipelines, id: r.id, step: r.step.clone(), failed: r.failed }, .None => Stop { space, section: .pipelines } },
         .board => Stop { space, section: .board, id: match s.ticket { .Some(t) => t.id, .None => 0 } }
     }
@@ -127,6 +129,12 @@ pub fn travel(mut s: State, forward: bool) {
 
 priv fn return_to_pr(mut s: State, to: Stop) {
     if to.id == 0 { s.section = .prs; put_away_pr(mut s); return }
+    if to.run is .Some(run) {
+        open_beside(mut s, to.id, RunView { id: run })
+        edit(mut s.pr, { mut p => p.tab = to.tab })
+        show_part(mut s, to)
+        return
+    }
     open_pr(mut s, to.id)
     stop_reading(mut s)
     let writes = s.areas.contains_str("new:${to.id}")
@@ -149,7 +157,11 @@ priv fn return_to_pr(mut s: State, to: Stop) {
 priv fn return_to_run(mut s: State, to: Stop) {
     if to.id == 0 { s.section = .pipelines; s.run = .None; return }
     open_run(mut s, to.id)
-    edit(mut s.run, { mut r => r.step = to.step.clone(); r.failed = to.failed })
+    show_part(mut s, to)
+}
+
+priv fn show_part(mut s: State, to: Stop) {
+    edit_run(mut s, { mut r => r.step = to.step.clone(); r.failed = to.failed })
     s.leap(.Kept)
     s.load_log()
     s.load_test()

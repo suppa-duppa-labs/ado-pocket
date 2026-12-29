@@ -210,11 +210,11 @@ priv fn columns(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
             }
             if has {
                 v.col("side", ui.Box { w: .Fixed(side), h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
-                    if s.section is .prs { draw_files(mut look, mut v, s, side) } else { draw_stages(mut look, mut v, s) }
+                    if s.section is .prs { draw_files(mut look, mut v, s, side) } else if s.run is .Some(r) { draw_stages(mut look, mut v, s, r) }
                 }
                 v.rect("line-b", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.line) }) })
                 v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg), clip_children: true }) }) { mut v =>
-                    if s.section is .prs { draw_pr(mut look, mut v, s, room) } else { draw_run(mut look, mut v, s, room) }
+                    if s.section is .prs { draw_pr(mut look, mut v, s, room) } else if s.run is .Some(r) { draw_run(mut look, mut v, s, r, room) }
                 }
             } else { v.rect("nothing", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.alt) }) }) }
         }

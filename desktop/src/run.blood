@@ -22,26 +22,55 @@ pub struct LogLook {
 pub fn LogLook.new() -> LogLook { LogLook { reel: Reel.new() } }
 pub fn LogLook.rest(mut look: LogLook, wheel: Wheel) { look.reel.rest(wheel) }
 
-pub fn draw_stages(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
-    let .Some(r) = s.run else { return }
+priv fn summary_row(look: Look, mut v: ui.View<Msg>, key: str, state: RunState, name: str, number: str, on: bool, move msg: Msg) {
+    let ink = look.inks(on)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
+        v.on_click(move msg)
+        run_icon(mut v, "icon", state, 14.0, ink)
+        fit(mut v, "name", name, medium(BODY), ink.text)
+        say(mut v, "number", number, regular(SMALL), ink.muted)
+    }
+    v.describe(if on { ui.SELECTED } else { 0u8 }, name)
+    rule(look, mut v, "$key-line")
+}
+
+priv fn stage_tree(look: Look, mut v: ui.View<Msg>, s: State, r: RunView, d: RunDetail) {
+    v.col("tree${d.id}", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        if d.stages.is_empty() { empty(look, mut v, "none", run_label(d.state)) }
+        for st in d.stages { stage_rows(look, mut v, s, r, st) }
+    }
+}
+
+/// The runs of a pull request, with the steps of the one that is open. That one can be of an earlier version.
+pub fn draw_pr_runs(look: Look, mut v: ui.View<Msg>, s: State, p: PrView) {
+    v.scroll("runs${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let shown: u64 = match p.run { .Some(r) => r.id, .None => 0 }
+        let loaded = match p.run { .Some(r) => r.detail.value is .Some(_), .None => false }
+        let runs = p.runs.value ?? []
+        if loaded && runs.find_index({ x => x.id == shown }) is .None { open_rows(look, mut v, s, p) }
+        for x in runs {
+            if loaded && x.id == shown { open_rows(look, mut v, s, p) } else { summary_row(look, mut v, "run${x.id}", x.state, x.pipeline.name, x.number, x.id == shown, .OpenRun { id: x.id }) }
+        }
+        if loaded || !runs.is_empty() { return }
+        if !p.runs.why.is_empty() { failure(look, mut v, "why", p.runs.why) } else if p.runs.value is .None { bones(look, mut v, "bones", 4) } else { empty(look, mut v, "none", "No pipelines") }
+    }
+}
+
+priv fn open_rows(look: Look, mut v: ui.View<Msg>, s: State, p: PrView) {
+    let .Some(r) = p.run else { return }
+    let .Some(d) = r.detail.value else { return }
+    summary_row(look, mut v, "run${d.id}", d.state, d.pipeline.name, d.number, r.step is .None && r.failed is .None, .Summary)
+    stage_tree(look, mut v, s, r, d)
+    rule(look, mut v, "tree-line")
+}
+
+pub fn draw_stages(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunView) needs { Mac } {
     let .Some(d) = r.detail.value else {
         if r.detail.why.is_empty() { bones(look, mut v, "bones", 10) } else { failure(look, mut v, "why", r.detail.why) }
         return
     }
-    let on = r.step is .None && r.failed is .None
-    let ink = look.inks(on)
-    v.row("summary", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
-        v.on_click(.Summary)
-        run_icon(mut v, "icon", d.state, 14.0, ink)
-        fit(mut v, "name", d.pipeline.name, medium(BODY), ink.text)
-        say(mut v, "number", d.number, regular(SMALL), ink.muted)
-    }
-    v.describe(if on { ui.SELECTED } else { 0u8 }, d.pipeline.name)
-    rule(look, mut v, "summary-line")
-    v.scroll("tree${d.id}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-        if d.stages.is_empty() { empty(look, mut v, "none", run_label(d.state)) }
-        for st in d.stages { stage_rows(look, mut v, s, r, st) }
-    }
+    summary_row(look, mut v, "summary", d.state, d.pipeline.name, d.number, r.step is .None && r.failed is .None, .Summary)
+    v.scroll("steps${d.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => stage_tree(look, mut v, s, r, d) }
     run_footer(mut look, mut v, s, d)
 }
 
@@ -72,7 +101,7 @@ priv fn stage_rows(look: Look, mut v: ui.View<Msg>, s: State, r: RunView, st: St
     }
 }
 
-priv fn run_footer(mut look: Look, mut v: ui.View<Msg>, s: State, d: RunDetail) needs { Mac } {
+pub fn run_footer(mut look: Look, mut v: ui.View<Msg>, s: State, d: RunDetail) needs { Mac } {
     let wide = s.prefs.filesWidth.to_f32() - 2.0 * EDGE
     for st in d.stages {
         let .Some(a) = st.approval else { continue }
@@ -94,8 +123,7 @@ priv fn run_footer(mut look: Look, mut v: ui.View<Msg>, s: State, d: RunDetail) 
     }
 }
 
-pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
-    let .Some(r) = s.run else { return }
+pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, r: RunView, wide: f32) needs { Mac } {
     let .Some(d) = r.detail.value else {
         if r.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", r.detail.why, r.link) }
         return
@@ -131,6 +159,14 @@ pub fn draw_run(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
             }
             let sha = d.sha[0..std.num.min(d.sha.len(), 8)].clone()
             chip(mut look, mut v, "sha", sha, sha)
+        }
+        if d.pr is .Some(pr) {
+            v.row("pr", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+                v.on_click(.OpenPr { id: pr.id })
+                symbol(mut v, "icon", "git-pull-request", 14.0, q.muted)
+                fit(mut v, "title", "#${pr.id} ${pr.title}", regular(BODY), q.link)
+            }
+            v.describe(0u8, "#${pr.id} ${pr.title}")
         }
         for st in d.stages {
             let .Some(a) = st.approval else { continue }
@@ -394,12 +430,12 @@ pub fn State.taken_log(s: State, c: Selection) -> str {
         if c.of != std.hash.fnv1a("${open.0.path()} ") { return "" }
         lines = test_lines(x)
     } else {
-        let .Some(r) = s.run else { return "" }
+        let .Some(run) = s.shown_run() else { return "" }
         let .Some(step) = s.step_of() else { return "" }
         let .Some(id) = step.log else { return "" }
-        let .Some(come) = r.logs.get_view(id) else { return "" }
+        let .Some(come) = s.log_of(id) else { return "" }
         let .Some(l) = come.value else { return "" }
-        if c.of != log_text(r.id, id, l) { return "" }
+        if c.of != log_text(run, id, l) { return "" }
         lines = [x.text.clone() for x in l.lines]
     }
     let (a, b) = (c.start(), c.end())
