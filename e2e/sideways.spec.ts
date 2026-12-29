@@ -289,7 +289,7 @@ test.describe('on the Home Screen', () => {
   test.use({ deviceScaleFactor: 2 });
   test.beforeEach(({ page }) => installed(page));
 
-  const hides = async (page: Page) => {
+  const hides = async (page: Page): Promise<boolean> => {
     const clip = { x: 0, y: 0, width: page.viewportSize()?.width ?? 0, height: 12 };
     const shoot = async () => (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
     await expect(page.locator('.status-bar')).toHaveCSS('display', 'block');
@@ -297,7 +297,8 @@ test.describe('on the Home Screen', () => {
     const style = await page.addStyleTag({ content: '.status-bar { display: none !important }' });
     const bare = await shoot();
     await style.evaluate((el) => (el as HTMLElement).remove());
-    return shown !== bare;
+    const stoodStill = shown === (await shoot());
+    return stoodStill ? shown !== bare : hides(page);
   };
 
   for (const [way, phone] of Object.entries({ upright: { ...upright, top: 0 }, sideways: island }))
