@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -12,7 +13,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15, EventErrand = 16 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -69,6 +70,8 @@ static void post(uint32_t kind, uint64_t ident, int32_t status, NSData *body) {
 }
 @end
 
+static BOOL finicky_answered(NSString *url);
+
 @interface PocketLinks : NSObject
 @end
 @implementation PocketLinks
@@ -78,6 +81,7 @@ static void post(uint32_t kind, uint64_t ident, int32_t status, NSData *body) {
 }
 - (void)open:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
+    if (url && finicky_answered(url)) return;
     if (url) post(EventLink, 0, 0, [url dataUsingEncoding:NSUTF8StringEncoding]);
 }
 @end
@@ -713,9 +717,25 @@ static int32_t hand_out(NSString *text, uint8_t *out, uint64_t cap) {
     return (int32_t)v.length;
 }
 
+static NSString *const FINICKY = @"se.johnste.finicky";
+
+static NSURL *finicky_app(void) {
+    for (NSURL *app in [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:FINICKY]) {
+        // On a disk image, or moved away by macOS because it was never put in Applications.
+        NSNumber *fixed = nil;
+        [app getResourceValue:&fixed forKey:NSURLVolumeIsReadOnlyKey error:nil];
+        if (!fixed.boolValue && ![app.path containsString:@"/.Trash/"] && [NSFileManager.defaultManager fileExistsAtPath:app.path]) return app;
+    }
+    return nil;
+}
+
+static NSString *version_of(NSURL *app) {
+    return [NSDictionary dictionaryWithContentsOfURL:[app URLByAppendingPathComponent:@"Contents/Info.plist"]][@"CFBundleShortVersionString"] ?: @"";
+}
+
 int32_t pocket_finicky(uint8_t *out, uint64_t cap) {
-    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"se.johnste.finicky"];
-    return app ? hand_out([[NSBundle bundleWithURL:app] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"4", out, cap) : 0;
+    NSURL *app = finicky_app();
+    return app ? hand_out([NSString stringWithFormat:@"%@\n%@", version_of(app), app.path], out, cap) : 0;
 }
 
 int32_t pocket_browser(uint8_t *out, uint64_t cap) {
@@ -723,26 +743,34 @@ int32_t pocket_browser(uint8_t *out, uint64_t cap) {
     return app ? hand_out([NSBundle bundleWithURL:app].bundleIdentifier, out, cap) : 0;
 }
 
-// Follows openUrl in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
-int32_t pocket_finicky_opens(const uint8_t *text, uint64_t len, const uint8_t *url, uint64_t url_len) {
+// Follows validateConfig and openUrl in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+int32_t pocket_finicky_opens(const uint8_t *text, uint64_t len, const uint8_t *urls, uint64_t urls_len) {
     @autoreleasepool {
         JSContext *js = [JSContext new];
-        [js evaluateScript:@"var finicky = new Proxy({}, { get: () => () => ({}) });"];
-        NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^export default " options:NSRegularExpressionAnchorsMatchLines error:nil];
+        [js evaluateScript:@"var module = {}, finicky = Object.fromEntries(['matchHostnames', 'matchDomains', 'getBattery', 'notify', 'getModifierKeys', 'getSystemInfo', 'getPowerInfo', 'isAppRunning'].map((name) => [name, () => () => ({})]));"];
+        NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^(export default |module\\.exports = )" options:NSRegularExpressionAnchorsMatchLines error:nil];
         NSString *config = text_of(text, len);
         [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
         if (js.exception) return 0;
-        js[@"adoPocketAsked"] = text_of(url, url_len);
+        js[@"adoPocketAsked"] = [text_of(urls, urls_len) componentsSeparatedByString:@"\n"];
         JSValue *found = [js evaluateScript:@"(() => {"
-            "const config = adoPocketRead, href = adoPocketAsked, [, host, pathname] = /^https:\\/\\/([^/]+)([^?#]*)/.exec(href);"
-            "const url = { href, host, hostname: host, pathname, protocol: 'https:', search: '', hash: '', port: '', origin: 'https://' + host, toString: () => href };"
+            "const config = adoPocketRead, options = config.options || {};"
+            "const list = (l) => l === undefined || Array.isArray(l);"
+            "const browser = (b) => b === null || typeof b === 'string' || typeof b === 'function' || typeof b === 'object' && typeof b.name === 'string';"
+            "if (!browser(config.defaultBrowser) || !list(config.handlers) || !list(config.rewrite) || !list(options.urlShorteners)) return 0;"
+            "if (!(config.handlers || []).every((h) => h.match !== undefined && browser(h.browser))) return 0;"
             "const opener = { name: '', bundleId: '', path: '' };"
             "const glob = (m) => new RegExp('^' + (/^[a-z]+:/i.test(m) ? '' : 'https?://') + m.replace(/[.+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\*/g, '.*') + '$', 'i');"
+            "const comes = (href) => {"
+            "const [, host, pathname, search, hash] = /^https:\\/\\/([^/]+)([^?#]*)([^#]*)(.*)/.exec(href);"
+            "const old = { username: '', password: '', host, protocol: 'https', pathname, search: search.slice(1), hash: hash.slice(1) };"
+            "const url = { href, host, hostname: host, pathname, protocol: 'https:', search, hash, port: '', origin: 'https://' + host, toString: () => href, urlString: href, url: old, opener };"
             "const hits = (m) => Array.isArray(m) ? m.some(hits) : typeof m === 'string' ? m !== '' && glob(m).test(href) : m instanceof RegExp ? m.test(href) : m(url, { opener }) === true;"
-            "if (config.defaultBrowser === undefined) return 0;"
             "const first = (config.handlers || []).find((h) => hits(h.match));"
             "const to = first && (typeof first.browser === 'function' ? first.browser(url, { opener }) : first.browser);"
-            "return [to, to && to.name].includes('io.github.suppa-duppa-labs.ado-pocket') ? 2 : 1;"
+            "return [to, to && to.name].includes('io.github.suppa-duppa-labs.ado-pocket');"
+            "};"
+            "return adoPocketAsked.map(comes).every((c) => c) ? 2 : 1;"
             "})()"];
         return js.exception ? 0 : found.toInt32;
     }
@@ -970,4 +998,255 @@ void pocket_tray(const uint8_t *menu, uint64_t len) {
         }
     }
     item.menu = m;
+}
+
+// The errands around Finicky run one after the other, and each answers with one event that carries its number.
+enum { ErrandInstall = 1, ErrandDefault = 2, ErrandStart = 3, ErrandRemove = 4 };
+
+#define SIGNED_BY_FINICKY "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = C3XWNKDP3M and notarized"
+
+static NSString *g_finicky_ready;
+
+static dispatch_queue_t errands(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("pocket.errands", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+static void errand_done(uint64_t errand, NSString *problem, NSString *result) {
+    post(EventErrand, errand, problem ? 0 : 1, [(problem ?: result ?: @"") dataUsingEncoding:NSUTF8StringEncoding]);
+}
+
+@interface PocketOnlyHttps : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation PocketOnlyHttps
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))done {
+    done([request.URL.scheme isEqualToString:@"https"] ? request : nil);
+}
+@end
+
+static BOOL satisfies(NSURL *file, NSString *rule, SecCSFlags how) {
+    SecStaticCodeRef code = NULL;
+    SecRequirementRef wanted = NULL;
+    BOOL ok = SecRequirementCreateWithString((__bridge CFStringRef)rule, kSecCSDefaultFlags, &wanted) == errSecSuccess
+        && SecStaticCodeCreateWithPath((__bridge CFURLRef)file, kSecCSDefaultFlags, &code) == errSecSuccess
+        && SecStaticCodeCheckValidity(code, how, wanted) == errSecSuccess;
+    if (code) CFRelease(code);
+    if (wanted) CFRelease(wanted);
+    return ok;
+}
+
+static BOOL is_finicky(NSURL *app) {
+    return satisfies(app, @"identifier \"se.johnste.finicky\" and " SIGNED_BY_FINICKY, kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode);
+}
+
+static NSString *sha256_of(NSURL *file) {
+    NSData *data = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedIfSafe error:nil];
+    if (!data) return @"";
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *text = [NSMutableString string];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [text appendFormat:@"%02x", digest[i]];
+    return text;
+}
+
+// Asked for help it answers and stops, before it looks at the default browser or opens a window.
+static BOOL finicky_runs(NSURL *app) {
+    NSTask *t = [NSTask new];
+    t.executableURL = [app URLByAppendingPathComponent:@"Contents/MacOS/Finicky"];
+    t.arguments = @[ @"-h" ];
+    t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    t.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![t launchAndReturnError:nil]) return NO;
+    for (int i = 0; i < 300 && t.running; i++) usleep(100 * 1000);
+    if (t.running) {
+        kill(t.processIdentifier, SIGKILL);
+        return NO;
+    }
+    return t.terminationStatus == 0;
+}
+
+static void quit_finicky(void) {
+    NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:FINICKY];
+    for (NSRunningApplication *r in running) [r terminate];
+    for (int i = 0; i < 80; i++) {
+        BOOL left = NO;
+        for (NSRunningApplication *r in running) {
+            if (kill(r.processIdentifier, 0) != 0) continue;
+            left = YES;
+            if (i == 50) [r forceTerminate];
+        }
+        if (!left) return;
+        usleep(100 * 1000);
+    }
+}
+
+static NSURL *finicky_room(void) {
+    NSURL *caches = [NSFileManager.defaultManager URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+    return [caches URLByAppendingPathComponent:@"io.github.suppa-duppa-labs.ado-pocket/Finicky"];
+}
+
+static void clear_room(NSURL *room) {
+    NSURL *disk = [room URLByAppendingPathComponent:@"disk"];
+    NSNumber *mounted = nil;
+    [disk getResourceValue:&mounted forKey:NSURLIsVolumeKey error:nil];
+    if (mounted.boolValue && run_tool(@"/usr/bin/hdiutil", @[ @"detach", @"-quiet", @"-force", disk.path ]) != 0) return;
+    [NSFileManager.defaultManager removeItemAtURL:room error:nil];
+}
+
+static NSURL *applications(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if ([files isWritableFileAtPath:@"/Applications"]) return [NSURL fileURLWithPath:@"/Applications"];
+    return [files URLForDirectory:NSApplicationDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+}
+
+static NSString *put_in_place(NSURL *fresh, NSString *old, NSString *aside, NSURL *place) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (old.length) {
+        quit_finicky();
+        [files createDirectoryAtPath:aside.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![files moveItemAtPath:old toPath:aside error:nil]) return @"The old Finicky could not be replaced";
+    }
+    if ([files moveItemAtURL:fresh toURL:place error:nil]) return nil;
+    if (old.length) [files moveItemAtPath:aside toPath:old error:nil];
+    return @"Finicky could not be put in Applications";
+}
+
+static NSString *install_finicky(NSURL *image, NSString *hash, NSString *version, NSString *old, NSString *aside, NSURL *place) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *fake = @"The download is not a genuine Finicky";
+    if (![sha256_of(image) isEqualToString:hash] || !satisfies(image, @SIGNED_BY_FINICKY, kSecCSStrictValidate)) return fake;
+    if (!place || [files fileExistsAtPath:place.path] != [old isEqualToString:place.path]) return @"Finicky could not be put in Applications";
+    NSURL *disk = [image.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"disk"];
+    [files createDirectoryAtURL:disk withIntermediateDirectories:YES attributes:nil error:nil];
+    if (run_tool(@"/usr/bin/hdiutil", @[ @"attach", @"-quiet", @"-nobrowse", @"-noautoopen", @"-readonly", @"-mountpoint", disk.path, image.path ]) != 0) return @"Finicky could not be unpacked";
+    NSURL *room = [files URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:place create:YES error:nil];
+    NSURL *fresh = [room URLByAppendingPathComponent:@"Finicky.app"];
+    NSString *problem = nil;
+    if (!room || run_tool(@"/usr/bin/ditto", @[ [disk URLByAppendingPathComponent:@"Finicky.app"].path, fresh.path ]) != 0) problem = @"There is no room for Finicky";
+    else if (!is_finicky(fresh) || ![version_of(fresh) isEqualToString:version]) problem = fake;
+    else if (!finicky_runs(fresh)) problem = @"Finicky does not run on this Mac";
+    else problem = put_in_place(fresh, old, aside, place);
+    if (room) [files removeItemAtURL:room error:nil];
+    return problem;
+}
+
+void pocket_finicky_install(const uint8_t *url, uint64_t url_len, const uint8_t *hash, uint64_t hash_len, const uint8_t *version, uint64_t version_len, const uint8_t *old, uint64_t old_len, const uint8_t *aside, uint64_t aside_len) {
+    NSURL *from = [NSURL URLWithString:text_of(url, url_len)];
+    NSString *digest = text_of(hash, hash_len), *want = text_of(version, version_len), *before = text_of(old, old_len), *kept = text_of(aside, aside_len);
+    NSURLSessionConfiguration *how = plain_configuration(60);
+    how.timeoutIntervalForResource = 30 * 60;
+    NSURLSession *web = [NSURLSession sessionWithConfiguration:how delegate:[PocketOnlyHttps new] delegateQueue:nil];
+    [[web downloadTaskWithURL:from completionHandler:^(NSURL *file, NSURLResponse *response, NSError *error) {
+        NSURL *room = finicky_room(), *image = [room URLByAppendingPathComponent:@"Finicky.dmg"];
+        NSFileManager *files = NSFileManager.defaultManager;
+        clear_room(room);
+        [files createDirectoryAtURL:room withIntermediateDirectories:YES attributes:nil error:nil];
+        if (error || ((NSHTTPURLResponse *)response).statusCode != 200 || ![files moveItemAtURL:file toURL:image error:nil]) return errand_done(ErrandInstall, @"Finicky could not be downloaded", nil);
+        dispatch_async(errands(), ^{
+            NSURL *place = before.length ? [NSURL fileURLWithPath:before] : [applications() URLByAppendingPathComponent:@"Finicky.app"];
+            NSString *problem = install_finicky(image, digest, want, before, kept, place);
+            clear_room(room);
+            if (!problem) LSRegisterURL((__bridge CFURLRef)place, true);
+            errand_done(ErrandInstall, problem, place.path);
+        });
+    }] resume];
+    [web finishTasksAndInvalidate];
+}
+
+static BOOL opens(NSURL *app, NSString *scheme) {
+    NSURL *now = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:[scheme stringByAppendingString:@"://example.com"]]];
+    return now && [[NSBundle bundleWithURL:now].bundleIdentifier isEqualToString:[NSBundle bundleWithURL:app].bundleIdentifier];
+}
+
+static void make_default(NSURL *app, NSArray<NSString *> *schemes) {
+    NSString *scheme = schemes.firstObject;
+    if (!scheme) return errand_done(ErrandDefault, nil, nil);
+    NSArray<NSString *> *rest = [schemes subarrayWithRange:NSMakeRange(1, schemes.count - 1)];
+    if (opens(app, scheme)) return make_default(app, rest);
+    [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app toOpenURLsWithScheme:scheme completionHandler:^(NSError *error) {
+        dispatch_async(errands(), ^{
+            for (int i = 0; i < 50 && !error && !opens(app, scheme); i++) usleep(100 * 1000);
+            if (opens(app, scheme)) make_default(app, rest);
+            else errand_done(ErrandDefault, @"The default browser was not changed", nil);
+        });
+    }];
+}
+
+void pocket_make_default(const uint8_t *browser, uint64_t len) {
+    NSString *name = text_of(browser, len);
+    dispatch_async(errands(), ^{
+        BOOL finicky = [name isEqualToString:FINICKY];
+        NSURL *app = finicky ? finicky_app() : [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:name] ?: [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
+        if (!app || (finicky && !finicky_runs(app))) return errand_done(ErrandDefault, @"Finicky does not run on this Mac", nil);
+        make_default(app, @[ @"http", @"https" ]);
+    });
+}
+
+static BOOL finicky_answered(NSString *url) {
+    @synchronized(FINICKY) {
+        if (![url isEqualToString:g_finicky_ready]) return NO;
+        g_finicky_ready = nil;
+    }
+    errand_done(ErrandStart, nil, nil);
+    return YES;
+}
+
+static void finicky_silent(NSString *ready) {
+    @synchronized(FINICKY) {
+        if (g_finicky_ready != ready) return;
+        g_finicky_ready = nil;
+    }
+    errand_done(ErrandStart, @"Finicky did not start", nil);
+}
+
+// Started with an address it opens no window. The rule sends this one back here, which shows that Finicky reads it.
+void pocket_finicky_start(const uint8_t *ready, uint64_t len) {
+    NSString *url = text_of(ready, len);
+    dispatch_async(errands(), ^{
+        quit_finicky();
+        @synchronized(FINICKY) {
+            g_finicky_ready = url;
+        }
+        NSURL *app = finicky_app();
+        if (!app) return finicky_silent(url);
+        NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+        how.activates = NO;
+        how.addsToRecentItems = NO;
+        [NSWorkspace.sharedWorkspace openURLs:@[ [NSURL URLWithString:url] ] withApplicationAtURL:app configuration:how completionHandler:^(NSRunningApplication *running, NSError *error) {
+            if (error) finicky_silent(url);
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), errands(), ^{
+            finicky_silent(url);
+        });
+    });
+}
+
+// Quits Finicky, and takes away the one at `app` and puts back the one kept `aside` when they are given.
+void pocket_finicky_remove(const uint8_t *app, uint64_t app_len, const uint8_t *aside, uint64_t aside_len, const uint8_t *old, uint64_t old_len) {
+    NSString *ours = text_of(app, app_len), *kept = text_of(aside, aside_len), *place = text_of(old, old_len);
+    dispatch_async(errands(), ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        quit_finicky();
+        NSError *error = nil;
+        if (ours.length && is_finicky([NSURL fileURLWithPath:ours])) [files removeItemAtPath:ours error:&error];
+        if (kept.length && [files fileExistsAtPath:kept] && [files moveItemAtPath:kept toPath:place error:&error]) LSRegisterURL((__bridge CFURLRef)[NSURL fileURLWithPath:place], true);
+        clear_room(finicky_room());
+        errand_done(ErrandRemove, error ? @"Finicky could not be removed" : nil, nil);
+    });
+}
+
+void pocket_finicky_discard(const uint8_t *aside, uint64_t len) {
+    NSURL *kept = [NSURL fileURLWithPath:text_of(aside, len)];
+    dispatch_async(errands(), ^{
+        NSURL *named = [kept URLByAppendingPathExtension:@"app"];
+        if ([NSFileManager.defaultManager moveItemAtURL:kept toURL:named error:nil]) [NSFileManager.defaultManager trashItemAtURL:named resultingItemURL:nil error:nil];
+    });
 }

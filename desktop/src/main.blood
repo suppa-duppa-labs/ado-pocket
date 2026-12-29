@@ -20,6 +20,7 @@ pub fn main() -> u8 {
         defer r.close()
         r.font(ICONS, app_file("icons.ttf"))
         handle(mut s, .Started)
+        s.orders.push(.ResumeLinks)
         open_window(mut r, mut s, look, mut g)
         r.wake_now()
         while run_turn(mut r, mut s, mut look, mut g) {}

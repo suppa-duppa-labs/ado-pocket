@@ -2,25 +2,33 @@
 namespace pocket
 
 priv const FINICKY: str = "se.johnste.finicky"
-priv const FINICKY_PAGE: str = "https://github.com/johnste/finicky/releases/latest"
+/// A fixed release: how it starts, asks and reads a configuration is what the steps below rely on.
+priv const FINICKY_VERSION: str = "4.2.2"
+priv const FINICKY_IMAGE: str = "https://github.com/johnste/finicky/releases/download/v4.2.2/Finicky.dmg"
+priv const FINICKY_DIGEST: str = "5f0020782c9075d27411d6083d7be8663891e3146c86eafad118c44acc12208f"
 /// Finicky takes the first of these that exists, after `~/.finicky.js`; the last one holds rules made in its window.
 priv const ELSEWHERE: Vec<str> = [".finicky.ts", ".config/finicky.js", ".config/finicky.ts", ".config/finicky/finicky.js", ".config/finicky/finicky.ts", "Library/Application Support/Finicky/rules.json"]
 
+priv const SAFARI: str = "com.apple.Safari"
 priv const COPY: str = ".before-ado-pocket"
-priv const EXPORT: str = "export default "
+/// The second is how a configuration of Finicky 3 begins, which Finicky 4 also reads.
+priv const EXPORTS: Vec<str> = ["export default ", "module.exports = "]
 priv const NAMED: str = "adoPocket = "
 priv const FIRST: str = "// ADO Pocket: its settings write and remove the lines from here"
 priv const LAST: str = "// ADO Pocket: to here"
+/// Finicky sends this address back here, which shows that it runs with the rule.
+priv const READY: str = "https://ado-pocket.invalid/ready"
 /// Kept in step with README.md by test/mac-links.test.ts. `var` lets the export above assign it before this line runs.
 priv const RULE: str = r#"
 var adoPocket;
 adoPocket.handlers = [
   {
     match: (url, { opener }) =>
-      [
+      url.href === 'https://ado-pocket.invalid/ready' ||
+      ([
         /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/.*\/(pullrequest\/\d|commit\/[0-9a-f]{40}|_build\/(results|index)\?)/i,
         /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/([^?#]*\/)?(_workitems\/edit\/\d+\/?([?#]|$)|_workitems\/?\?([^#]*&)?id=\d|_(boards\/board|backlogs\/backlog|sprints\/(taskboard|backlog))\/[^?#]*\?([^#]*&)?workitem=\d)/i,
-      ].some((shown) => shown.test(url.href)) && opener?.bundleId !== 'io.github.suppa-duppa-labs.ado-pocket',
+      ].some((shown) => shown.test(url.href)) && opener?.bundleId !== 'io.github.suppa-duppa-labs.ado-pocket'),
     browser: 'io.github.suppa-duppa-labs.ado-pocket',
   },
   ...(adoPocket.handlers || []),
@@ -36,11 +44,19 @@ priv const NOT_WRITTEN: str = "~/.finicky.js could not be changed"
 pub fn with_rule(text: str, organizations: [str]) -> Option<str> {
     if organizations.is_empty() || text.contains("adoPocket") || text.contains(FIRST) || text.contains(LAST) { return .None }
     for o in organizations { if !is_plain(o) { return .None } }
-    let parts = "\n$text".split("\n$EXPORT")
-    if parts.len() != 2 { return .None }
-    let whole = "${parts[0]}\n$EXPORT$NAMED${parts[1]}"
+    let export = export_of(text)
+    if export.is_empty() { return .None }
+    let parts = "\n$text".split("\n$export")
+    let whole = "${parts[0]}\n$export$NAMED${parts[1]}"
     let rule = RULE.replace("ORGANIZATIONS", std.text.join([o.clone() for o in organizations], "|"))
     .Some("${whole[1..]}\n$FIRST$rule$LAST\n")
+}
+
+/// How the one export of a configuration begins; empty when there is not exactly one.
+priv fn export_of(text: str) -> str {
+    let found: Vec<str> = []
+    for e in EXPORTS { for i in 1..("\n$text".split("\n$e").len()) { let _ = i; found.push(e.clone()) } }
+    if found.len() == 1 { found[0].clone() } else { "" }
 }
 
 /// The configuration as it is without the rule; `.None` when what was added has been changed since.
@@ -48,9 +64,11 @@ pub fn without_rule(text: str) -> Option<str> {
     if !text.contains(FIRST) && !text.contains(LAST) { return .Some(text.clone()) }
     let (head, tail) = (text.split("\n$FIRST\n"), text.split("\n$LAST\n"))
     if head.len() != 2 || tail.len() != 2 || head[0].len() > tail[0].len() { return .None }
-    let named = head[0].split("$EXPORT$NAMED")
-    if named.len() != 2 { return .None }
-    .Some("${named[0]}$EXPORT${named[1]}${tail[1]}")
+    for e in EXPORTS {
+        let named = head[0].split("$e$NAMED")
+        if named.len() == 2 { return .Some("${named[0]}$e${named[1]}${tail[1]}") }
+    }
+    .None
 }
 
 priv fn is_plain(name: str) -> bool {
@@ -58,16 +76,62 @@ priv fn is_plain(name: str) -> bool {
     !name.is_empty()
 }
 
-priv fn fresh(browser: str) -> str { "${EXPORT}{\n  defaultBrowser: '$browser',\n};\n" }
+priv const QUIET: str = "  options: { hideIcon: true },\n"
+
+priv fn fresh(browser: str, quiet: bool = false) -> str { "export default {\n  defaultBrowser: '$browser',\n${if quiet { QUIET } else { "" }}};\n" }
 
 priv fn is_fresh(text: str) -> bool {
     let quoted = text.split("'")
-    quoted.len() == 3 && text == fresh(quoted[1])
+    quoted.len() == 3 && (text == fresh(quoted[1]) || text == fresh(quoted[1], true))
 }
 
+priv const HAND_SHOWN: Vec<str> = [
+    r"/^https:\/\/(dev\.azure\.com\/acme|acme\.visualstudio\.com)\/.*\/(pullrequest\/\d|_build\/(results|index)\?)/i",
+    r"/^https:\/\/(dev\.azure\.com\/acme|acme\.visualstudio\.com)\/.*\/(pullrequest\/\d|commit\/[0-9a-f]{40}|_build\/(results|index)\?)/i",
+]
+priv const HAND_TICKET: Vec<str> = [
+    r"/^https:\/\/(dev\.azure\.com\/acme|acme\.visualstudio\.com)\/([^?#]*\/)?(_workitems\/edit\/\d+\/?([?#]|$)|_workitems\/?\?([^#]*&)?id=\d|_(boards\/board|backlogs\/backlog|sprints\/(taskboard|backlog))\/[^?#]*\?([^#]*&)?workitem=\d)/i",
+    r"/^https:\/\/(dev\.azure\.com\/acme|acme\.visualstudio\.com)\/([^?#]*\/)?_workitems\/edit\/\d+/i",
+]
+
+priv fn packed(text: str) -> str {
+    let out = text.clone()
+    for gap in [" ", "\n", "\r", "\t"] { out = out.replace(gap, "") }
+    out.replace(",}", "}").replace(",]", "]")
+}
+
+priv fn by_hand(patterns: [(str, str)], asks: str) -> str {
+    let named = std.text.join(["const ${p.0} = ${p.1};" for p in patterns], "")
+    packed("const pocket = 'io.github.suppa-duppa-labs.ado-pocket'; $named export default { defaultBrowser: 'BROWSER', handlers: [{ match: (url, { opener }) => $asks && opener?.bundleId !== pocket, browser: pocket }] };")
+}
+
+/// The default browser of a configuration that is nothing but the one of an earlier README.
+priv fn browser_by_hand(text: str) -> Option<str> {
+    let quoted = text.split("defaultBrowser: '")
+    let named = text.split(r"/^https:\/\/(dev\.azure\.com\/")
+    if quoted.len() != 2 || named.len() < 2 { return .None }
+    let browser = quoted[1].split("'")[0].clone()
+    let organization = named[1].split("|")[0].clone()
+    if !is_plain(organization) { return .None }
+    let known: Vec<str> = []
+    for shown in HAND_SHOWN { known.push(by_hand([("shown", shown.clone())], "shown.test(url.href)")) }
+    for ticket in HAND_TICKET {
+        known.push(by_hand([("ticket", ticket.clone())], "ticket.test(url.href)"))
+        for shown in HAND_SHOWN { known.push(by_hand([("shown", shown.clone()), ("ticket", ticket.clone())], "(shown.test(url.href) || ticket.test(url.href))")) }
+    }
+    let given = packed(text.replace("defaultBrowser: '$browser'", "defaultBrowser: 'BROWSER'"))
+    for k in known { if k.replace("acme", organization) == given { return .Some(browser) } }
+    .None
+}
+
+priv const COMMIT: str = "0123456789012345678901234567890123456789"
+/// One address of every kind that the app shows.
+priv const KINDS: Vec<str> = ["x/_git/x/pullrequest/1", "x/_git/x/commit/$COMMIT", "x/_build/results?buildId=1", "x/_build/index?buildId=1", "_workitems/edit/1", "x/_workitems/edit/1", "x/_workitems?id=1", "x/_boards/board/t/x/x?workitem=1", "x/_backlogs/backlog/x/x?workitem=1", "x/_sprints/taskboard/x/x/x?workitem=1", "x/_sprints/backlog/x/x/x?workitem=1"]
+
 priv fn takes(text: str, organizations: [str]) -> bool needs { Mac } {
-    for o in organizations { if Mac.finicky_opens(text, "https://dev.azure.com/$o/x/_workitems/edit/1") != 2 { return false } }
-    !organizations.is_empty()
+    let all: Vec<str> = []
+    for o in organizations { for k in KINDS { all.push("https://dev.azure.com/$o/$k"); all.push("https://$o.visualstudio.com/$k") } }
+    !all.is_empty() && Mac.finicky_opens(text, std.text.join(all, "\n")) == 2
 }
 
 priv fn is_readable(text: str) -> bool needs { Mac } { Mac.finicky_opens(text, "https://example.com/") == 1 }
@@ -109,48 +173,243 @@ pub fn links_come_here(home: str, organizations: [str]) -> bool needs { Mac, std
     match finicky_file(home) { .Text { text } => takes(text, organizations), _ => false }
 }
 
-/// Answers why it changed nothing; empty when it did. `browser` is the default one, which opens everything else.
-pub fn bring_links(home: str, organizations: [str], browser: str) -> str needs { Mac, std.sys.Fs } {
-    let path = "$home/.finicky.js"
+/// The configuration with the rule: `why` says what is against it, and `keep` is what a copy is made of.
+priv struct Plan { why: str = "", had: bool = false, was: str = "", keep: str = "", next: str = "" }
+
+priv fn plan(home: str, organizations: [str], browser: str, quiet: bool) -> Plan needs { Mac, std.sys.Fs } {
     match finicky_file(home) {
-        .Unreadable => UNSAFE
+        .Unreadable => Plan { why: UNSAFE }
         .Missing => {
-            for other in ELSEWHERE { if try { std.sys.Fs.exists("$home/$other")? } catch { _ => true } { return ELSEWHERE_SAID } }
-            let .Some(next) = with_rule(fresh(if browser.is_empty() || browser == FINICKY { "com.apple.Safari" } else { browser.clone() }), organizations) else { return UNSAFE }
-            if !takes(next, organizations) { return UNSAFE }
-            if write_new(path, next) { "" } else { NOT_WRITTEN }
+            for other in ELSEWHERE { if try { std.sys.Fs.exists("$home/$other")? } catch { _ => true } { return Plan { why: ELSEWHERE_SAID } } }
+            let .Some(next) = with_rule(fresh(if browser.is_empty() || browser == FINICKY { SAFARI } else { browser.clone() }, quiet), organizations) else { return Plan { why: UNSAFE } }
+            if takes(next, organizations) { Plan { next } } else { Plan { why: UNSAFE } }
         }
         .Text { text } => {
-            let .Some(theirs) = without_rule(text) else { return UNSAFE }
-            let .Some(next) = with_rule(theirs, organizations) else { return UNSAFE }
-            if !is_readable(theirs) || !is_readable(next) || !takes(next, organizations) || without_rule(next) != .Some(theirs.clone()) { return UNSAFE }
-            if !is_fresh(theirs) {
-                let kept = try { std.sys.Fs.write("$path$COPY", [b for b in std.bytes.of_str(theirs)])?; true } catch { _ => false }
-                if !kept { return NOT_WRITTEN }
-            }
-            rewrite(path, text, next)
+            let .Some(theirs) = without_rule(text) else { return Plan { why: UNSAFE } }
+            let base = match browser_by_hand(theirs) { .Some(named) => fresh(named), .None => theirs.clone() }
+            let .Some(next) = with_rule(base, organizations) else { return Plan { why: UNSAFE } }
+            if !is_readable(theirs) || !is_readable(next) || !takes(next, organizations) || without_rule(next) != .Some(base) { return Plan { why: UNSAFE } }
+            Plan { had: true, was: text, keep: if is_fresh(theirs) { "" } else { theirs }, next }
         }
     }
 }
 
+priv fn carry_through(home: str, p: Plan) -> str needs { std.sys.Fs } {
+    let path = "$home/.finicky.js"
+    if !p.had { return if write_new(path, p.next) { "" } else { NOT_WRITTEN } }
+    if !p.keep.is_empty() {
+        let kept = try { std.sys.Fs.write("$path$COPY", [b for b in std.bytes.of_str(p.keep)])?; true } catch { _ => false }
+        if !kept { return NOT_WRITTEN }
+    }
+    rewrite(path, p.was, p.next)
+}
+
+/// Answers why it changed nothing; empty when it did. `browser` is the default one, which opens everything else.
+pub fn bring_links(home: str, organizations: [str], browser: str, quiet: bool = false) -> str needs { Mac, std.sys.Fs } {
+    let p = plan(home, organizations, browser, quiet)
+    if p.why.is_empty() { carry_through(home, p) } else { p.why.clone() }
+}
+
+/// What the configuration is without the rule, or why it has to stay.
+priv fn way_back(home: str) -> (str, str) needs { Mac, std.sys.Fs } {
+    let .Text { text } = finicky_file(home) else { return ("", UNSAFE) }
+    if !text.contains(FIRST) { return ("", BY_HAND) }
+    let .Some(theirs) = without_rule(text) else { return ("", UNSAFE) }
+    if is_readable(text) && !is_readable(theirs) { return ("", UNSAFE) }
+    (theirs, "")
+}
+
 pub fn send_links_back(home: str, browser: str) -> str needs { Mac, std.sys.Fs } {
     let path = "$home/.finicky.js"
-    let .Text { text } = finicky_file(home) else { return UNSAFE }
-    if !text.contains(FIRST) { return BY_HAND }
-    let .Some(theirs) = without_rule(text) else { return UNSAFE }
-    if is_readable(text) && !is_readable(theirs) { return UNSAFE }
+    let (theirs, against) = way_back(home)
+    if !against.is_empty() { return against }
     // Without a file Finicky opens everything in Safari, so as the default browser it keeps the one that names theirs.
     if is_fresh(theirs) && browser != FINICKY { return try { std.sys.Fs.remove(path)?; "" } catch { _ => NOT_WRITTEN } }
-    let why = rewrite(path, text, theirs)
-    if why.is_empty() { let _ = try std.sys.Fs.remove("$path$COPY") }
+    let why = rewrite(path, std.sys.Fs.read_text(path) ?? "", theirs)
+    if why.is_empty() && (std.sys.Fs.read_text("$path$COPY") ?? "") == theirs { let _ = try std.sys.Fs.remove("$path$COPY") }
     why
 }
 
-/// What pressing the switch leads to: an address to open, or what to say, and whether that is bad.
-pub fn turn_links(mut s: State, home: str, on: bool, finicky: str, browser: str) needs { Mac, std.sys.Fs } {
-    if on && finicky.is_empty() { s.orders.push(.Browse { url: FINICKY_PAGE }); return }
-    if on && (std.text.parse_u64(finicky.split(".")[0]) ?? 4) < 4 { s.say("Update Finicky to version 4 first", true); return }
-    let why = if on { bring_links(home, s.organizations(), browser) } else { send_links_back(home, browser) }
-    s.links_here = links_come_here(home, s.organizations())
-    if !why.is_empty() { s.say(why, true) } else if on && browser != FINICKY { s.say("Open Finicky to make it your default browser") }
+/// Brings the rule in step with the spaces and with this version of the app, where there is one.
+pub fn follow_spaces(s: State, home: str) needs { Mac, std.sys.Fs } {
+    let organizations = s.organizations()
+    if !(s.linking is .Not) || organizations.is_empty() { return }
+    let .Text { text } = finicky_file(home) else { return }
+    if !text.contains(FIRST) { return }
+    let .Some(theirs) = without_rule(text) else { return }
+    let .Some(next) = with_rule(theirs, organizations) else { return }
+    if next != text && is_readable(next) && takes(next, organizations) { let _ = rewrite("$home/.finicky.js", text, next) }
+}
+
+/// The Finicky of this Mac, empty when there is none, and the default browser.
+@derive(Eq)
+pub struct Around { pub version: str = "", pub app: str = "", pub browser: str = "" }
+
+priv fn Around.is_old(w: Around) -> bool { !w.app.is_empty() && (std.text.parse_u64(w.version.split(".")[0]) ?? 4) < 4 }
+
+/// Where the configuration is, and where this app keeps what it did.
+pub struct Folders { pub person: str, pub home: str }
+
+/// What takes a while and is answered with `errand_came`.
+pub enum Errand {
+    Install { url: str, digest: str, version: str, old: str, aside: str }
+    Default { browser: str }
+    Start { ready: str }
+    Remove { app: str, aside: str, old: str }
+    Discard { aside: str }
+}
+
+@derive(Copy)
+pub enum ErrandKind { Installed, Asked, Answered, Removed }
+
+pub enum Linking { Not, On, Off, Back { why: str } }
+
+/// What turning the switch on has changed, kept so that it can be taken back, also after quitting halfway.
+@derive(Eq, std.Json)
+priv struct Changed {
+    /// The default browser from before.
+    before: str = ""
+    /// The Finicky this app installed.
+    app: str = ""
+    /// The Finicky that one took the place of.
+    old: str = ""
+    absent: bool = false
+    asked: bool = false
+    had: bool = false
+    was: str = ""
+    wrote: str = ""
+    done: bool = false
+}
+
+priv const RECORD: str = "links.json"
+priv const DECLINED: str = "ADO Pocket needs Finicky as the default browser, so nothing was changed"
+priv const STILL: str = "Finicky is still your default browser"
+
+priv fn recorded(at: Folders) -> Option<Changed> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${at.home}/$RECORD") ?? ""
+    if text.is_empty() { return .None }
+    try { .Some(std.json.decode<Changed>(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn keep(at: Folders, c: Changed) -> bool needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(at.home)
+    try { std.sys.Fs.write("${at.home}/$RECORD", [b for b in std.bytes.of_str(std.json.encode<Changed>(c))])?; true } catch { _ => false }
+}
+
+priv fn aside(at: Folders) -> str { "${at.home}/Finicky 3" }
+
+pub fn read_links(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    s.links_here = w.browser == FINICKY && !w.is_old() && links_come_here(at.person, s.organizations())
+}
+
+pub fn turn_links(mut s: State, at: Folders, w: Around, on: bool) needs { Mac, std.sys.Fs } {
+    if !(s.linking is .Not) { return }
+    let before = recorded(at) ?? Changed {}
+    if !on {
+        let (_, against) = way_back(at.person)
+        if !against.is_empty() { s.say(against, true); return }
+        s.linking = .Off
+        if w.browser == FINICKY && !before.before.is_empty() { s.orders.push(.Errand { errand: .Default { browser: before.before.clone() } }) } else { leave_finicky(mut s, at, w) }
+        return
+    }
+    let p = plan(at.person, s.organizations(), w.browser, w.app.is_empty())
+    if !p.why.is_empty() { s.say(p.why, true); return }
+    let c = Changed {
+        before: if w.browser == FINICKY { before.before.clone() } else { w.browser.clone() },
+        app: if before.app == w.app { w.app.clone() } else { "" },
+        old: if w.is_old() { w.app.clone() } else { "" },
+        absent: w.app.is_empty(), had: p.had, was: p.was.clone(), wrote: p.next.clone(),
+    }
+    if !keep(at, c) { s.say("ADO Pocket could not save its settings", true); return }
+    s.linking = .On
+    if c.absent || !c.old.is_empty() {
+        s.orders.push(.Errand { errand: .Install { url: FINICKY_IMAGE, digest: FINICKY_DIGEST, version: FINICKY_VERSION, old: c.old.clone(), aside: aside(at) } })
+    } else { write_rule(mut s, at, w) }
+}
+
+priv fn write_rule(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    let c = recorded(at) ?? Changed {}
+    let p = plan(at.person, s.organizations(), if w.browser == FINICKY { SAFARI } else { w.browser.clone() }, c.absent)
+    let why = if !p.why.is_empty() { p.why.clone() } else if p.had != c.had || p.was != c.was { UNSAFE } else { carry_through(at.person, p) }
+    if !why.is_empty() { take_back(mut s, at, w, why); return }
+    s.orders.push(.Errand { errand: if w.browser == FINICKY { .Start { ready: READY } } else { .Default { browser: FINICKY } } })
+}
+
+/// Goes on after an errand; `text` says what went wrong, or where Finicky was installed.
+pub fn errand_came(mut s: State, at: Folders, w: Around, step: ErrandKind, ok: bool, text: str) needs { Mac, std.sys.Fs } {
+    let c = recorded(at) ?? Changed {}
+    match (s.linking.clone(), step) {
+        (.On, .Installed) => {
+            if !ok { take_back(mut s, at, w, text); return }
+            c.app = text.clone()
+            if keep(at, c) { write_rule(mut s, at, w) } else { take_back(mut s, at, w, NOT_WRITTEN) }
+        }
+        (.On, .Asked) => {
+            if !ok { take_back(mut s, at, w, if w.app.is_empty() { text.clone() } else { DECLINED }); return }
+            c.asked = true
+            let _ = keep(at, c)
+            s.orders.push(.Errand { errand: .Start { ready: READY } })
+        }
+        (.On, .Answered) => {
+            if !ok { take_back(mut s, at, w, text); return }
+            if !c.old.is_empty() { s.orders.push(.Errand { errand: .Discard { aside: aside(at) } }) }
+            let _ = keep(at, Changed { before: c.before.clone(), app: if c.old.is_empty() { c.app.clone() } else { "" }, done: true })
+            settle_links(mut s, at, w, "")
+        }
+        (.Off, .Asked) => leave_finicky(mut s, at, w)
+        (.Off, .Removed) => { forget(at); settle_links(mut s, at, w, if ok { "" } else { text }) }
+        (.Back { why }, .Asked) => if w.browser == FINICKY {
+            let _ = keep(at, Changed { before: c.before.clone(), app: if c.old.is_empty() { c.app.clone() } else { "" }, done: true })
+            settle_links(mut s, at, w, why)
+        } else { restore_links(mut s, at, w, why) }
+        (.Back { why }, .Removed) => { forget(at); settle_links(mut s, at, w, why) }
+        _ => {}
+    }
+}
+
+priv fn settle_links(mut s: State, at: Folders, w: Around, why: str) needs { Mac, std.sys.Fs } {
+    s.linking = .Not
+    if !why.is_empty() { s.say(why, true) }
+    follow_spaces(s, at.person)
+    read_links(mut s, at, w)
+}
+
+priv fn forget(at: Folders) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove("${at.home}/$RECORD") }
+
+priv fn leave_finicky(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    let c = recorded(at) ?? Changed {}
+    let why = send_links_back(at.person, w.browser)
+    if !why.is_empty() || w.browser == FINICKY { settle_links(mut s, at, w, if why.is_empty() && !c.before.is_empty() { STILL } else { why }); return }
+    if c.before.is_empty() { settle_links(mut s, at, w, ""); return }
+    let ours = c.app == w.app && finicky_file(at.person) is .Missing
+    s.orders.push(.Errand { errand: .Remove { app: if ours { c.app.clone() } else { "" }, aside: "", old: "" } })
+}
+
+priv fn take_back(mut s: State, at: Folders, w: Around, why: str) needs { Mac, std.sys.Fs } {
+    s.linking = .Back { why: why.clone() }
+    let c = recorded(at) ?? Changed {}
+    if c.asked && w.browser == FINICKY { s.orders.push(.Errand { errand: .Default { browser: c.before.clone() } }) } else { restore_links(mut s, at, w, why) }
+}
+
+priv fn restore_links(mut s: State, at: Folders, w: Around, why: str) needs { Mac, std.sys.Fs } {
+    let c = recorded(at) ?? Changed {}
+    let path = "${at.person}/.finicky.js"
+    if finicky_file(at.person) is .Text { text } { if text == c.wrote && text != c.was {
+        if c.had { let _ = rewrite(path, text, c.was) } else { let _ = try std.sys.Fs.remove(path) }
+    } }
+    let app = if !c.app.is_empty() && (c.absent || !c.old.is_empty()) { c.app.clone() } else if c.absent && w.version == FINICKY_VERSION { w.app.clone() } else { "" }
+    if !app.is_empty() || !c.old.is_empty() { s.orders.push(.Errand { errand: .Remove { app, aside: aside(at), old: c.old.clone() } }); return }
+    if c.app.is_empty() { forget(at) } else { let _ = keep(at, Changed { before: c.before.clone(), app: c.app.clone(), done: true }) }
+    settle_links(mut s, at, w, why)
+}
+
+/// Finishes what quitting the app halfway has left: forwards when Finicky already is the default browser, otherwise back.
+pub fn resume_links(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    let .Some(c) = recorded(at) else { return }
+    if c.done || !(s.linking is .Not) { return }
+    if w.browser == FINICKY && !w.is_old() {
+        s.linking = .On
+        if c.absent && c.app.is_empty() { let _ = keep(at, Changed { app: w.app.clone(), ..c.clone() }) }
+        s.orders.push(.Errand { errand: .Start { ready: READY } })
+    } else { take_back(mut s, at, w, "") }
 }

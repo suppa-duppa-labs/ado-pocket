@@ -85,6 +85,7 @@ pub fn handle(mut s: State, move m: Msg) {
         }
         .PermissionSettings => { s.prefs.toldBlocked = true; s.orders.push(.PermissionSettings) }
         .TurnLinks { on } => s.orders.push(.TurnLinks { on })
+        .Errand { step, ok, text } => s.orders.push(.ErrandCame { step, ok, text: text.clone() })
         .FocusAt { .. } => {}
         .Say { text, bad } => s.say(text, bad)
 

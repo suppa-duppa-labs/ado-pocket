@@ -173,11 +173,12 @@ pub fn avatar(mut look: Look, mut v: ui.View<Msg>, key: str, person: Person, siz
     v.decorative()
 }
 
-pub fn switch_row(look: Look, mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+pub fn switch_row(look: Look, mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg, busy: bool = false) {
     let p = look.p
     v.row(key, ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v =>
-        v.on_click(move msg)
+        if !busy { v.on_click(move msg) }
         fit(mut v, "label", label, regular(BODY), p.text)
+        if busy { spinner(mut v, "busy", 14.0, p.muted) }
         let slide = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.SETTLE)
         v.row("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), align: .Center, pad: inset(2.0 + slide * 14.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { p.accent } else { p.faint }), corners: .Capsule }) }) { mut v => v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), radius: 8.0 }) }) }
     }

@@ -66,20 +66,20 @@ The arrows in the title bar, ⌘[ and ⌘] go back to what was open before and f
 
 ## Open links in the Mac app
 
-With [Finicky](https://github.com/johnste/finicky) 4 as the default browser, links to pull requests, commits, pipeline runs and tickets open in ADO Pocket.
-Finicky is optional.
+In Settings, turn on Open Azure DevOps links here, and let macOS change the default browser when it asks.
+Links to pull requests, commits, pipeline runs and tickets of your spaces then open in ADO Pocket, and every other link opens in the browser you used before.
 
-1. Install Finicky.
-2. In Settings of ADO Pocket, turn on Open Azure DevOps links here.
-3. Open Finicky and let it be the default browser.
+This is done by [Finicky](https://github.com/johnste/finicky), a free app under the MIT license that becomes the default browser and hands each link on.
+The switch downloads Finicky 4.2.2 from its own releases, checks that it comes from its developer and was notarized by Apple, and puts it in Applications.
+A Finicky 4 that you already have is used as it is, and a Finicky 3 is replaced and goes to the Trash.
 
-The switch adds a rule for the organizations of your spaces to `~/.finicky.js`, or makes that file with the browser you use now.
+The switch adds a rule for the organizations of your spaces to `~/.finicky.js`, or makes that file, and keeps the rule up to date when your spaces change.
 Before that it copies the file to `~/.finicky.js.before-ado-pocket`.
-Turning it off takes out exactly what it added.
-After you add a space in another organization the switch is off again: turn it on once more.
+Turning it off gives you back the browser from before, takes out what it added, and removes Finicky if the switch installed it and you added no rules of your own.
+When something goes wrong, or you keep your browser when macOS asks, it puts everything back as it was.
 When it can't change the file safely, or the configuration is in another place, it leaves everything as it is and says so.
 
-To do it by hand instead, put this in `~/.finicky.js`, with your organization for `acme` and your browser for `Safari`:
+To do it by hand instead, install Finicky, make it the default browser, and put this in `~/.finicky.js`, with your organization for `acme` and your browser for `Safari`:
 
 ```js
 const pocket = 'io.github.suppa-duppa-labs.ado-pocket';
