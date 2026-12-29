@@ -1,8 +1,16 @@
 import { ChevronDownIcon, GitCommitIcon, GitMergeIcon, SyncIcon, TagIcon } from '@primer/octicons-react';
 import { useState } from 'react';
 import { inRepos, matches } from '../../../shared/search';
-import type { Deployment, GitRef, RunChange, RunKind, RunSummary, StageSummary } from '../../../shared/types';
-import { fetchRuns, isActive, useEnvironments, usePipelines, useRuns } from '../api';
+import type {
+  Deployment,
+  GitRef,
+  RunChange,
+  RunDetail,
+  RunKind,
+  RunSummary,
+  StageSummary,
+} from '../../../shared/types';
+import { fetchRuns, isActive, useEnvironments, usePipelines, useRun, useRuns } from '../api';
 import { ago, dayLabel, runLabel, waitingLabel } from '../format';
 import { ListFrame, ListRow } from '../ListFrame';
 import { prRowMenu } from '../pr/PrMenu';
@@ -27,6 +35,7 @@ export function RunList({ hidden, selected, onRun, onSettings }: Props) {
   const { prefs } = useSpace();
   const { runsView, repos } = useSpacePrefs();
   const [text, setText] = useKept('runs/text', '');
+  const open = useRun(selected, false).data;
   const canRun = usePipelines().data?.some((p) => p.canRun) ?? true;
   return (
     <ListFrame
@@ -47,13 +56,14 @@ export function RunList({ hidden, selected, onRun, onSettings }: Props) {
       onSettings={onSettings}
     >
       {runsView === 'environments' ? (
-        <Environments repos={repos} text={text} selected={selected} />
+        <Environments repos={repos} text={text} open={open} selected={selected} />
       ) : (
         <Runs
           key={`${runsView} ${repos.join()}`}
           kind={runsView}
           repos={repos}
           text={text}
+          open={open}
           selected={selected}
         />
       )}
@@ -63,14 +73,16 @@ export function RunList({ hidden, selected, onRun, onSettings }: Props) {
 
 const urgency = ({ needsMe, state }: RunSummary) =>
   needsMe ? 0 : state === 'running' || state === 'queued' ? 1 : 2;
+const byUrgency = (a: RunSummary, b: RunSummary) => urgency(a) - urgency(b) || b.id - a.id;
 const groupOf = (run: RunSummary) => {
   if (run.needsMe) return 'Needs your approval';
   return urgency(run) === 1 ? 'Today' : dayLabel(run.queuedAt);
 };
 
-type ListProps = { repos: string[]; text: string; selected: number | null };
+/** The run that is open is in the list also when the view has no place for it. */
+type ListProps = { repos: string[]; text: string; open: RunDetail | undefined; selected: number | null };
 
-function Runs({ kind, repos, text, selected }: ListProps & { kind: RunKind }) {
+function Runs({ kind, repos, text, open, selected }: ListProps & { kind: RunKind }) {
   const { call } = useSpace();
   const query = useRuns(kind, repos);
   const [older, setOlder] = useKept<{ runs: RunSummary[]; more: boolean } | null>(
@@ -82,7 +94,7 @@ function Runs({ kind, repos, text, selected }: ListProps & { kind: RunKind }) {
   if (!query.data) return <Bones rows={12} />;
 
   const known = new Map([...(older?.runs ?? []), ...query.data.runs].map((r) => [r.id, r]));
-  const loaded = [...known.values()].sort((a, b) => urgency(a) - urgency(b) || b.id - a.id);
+  const loaded = [...known.values()].sort(byUrgency);
   const more = async () => {
     const finished = loaded.filter((r) => !isActive(r.state));
     const oldest = finished.map((r) => r.queuedAt).sort()[0];
@@ -95,7 +107,8 @@ function Runs({ kind, repos, text, selected }: ListProps & { kind: RunKind }) {
     }
     setLoading(false);
   };
-  const shown = loaded.filter((r) =>
+  const all = open && !known.has(open.id) ? [...loaded, open].sort(byUrgency) : loaded;
+  const shown = all.filter((r) =>
     matches(text, r.id, r.number, r.title, r.pipeline.name, r.ref?.name, r.by?.name),
   );
   return (
@@ -167,7 +180,7 @@ function RunRow({ run, selected }: { run: RunSummary; selected: boolean }) {
   );
 }
 
-function Environments({ repos, text, selected }: ListProps) {
+function Environments({ repos, text, open, selected }: ListProps) {
   const query = useEnvironments(true);
   if (query.isError && !query.data) return <Failure error={query.error} onRetry={query.refetch} />;
   if (!query.data) return <Bones rows={12} />;
@@ -181,8 +194,16 @@ function Environments({ repos, text, selected }: ListProps) {
       ),
     }))
     .filter((e) => e.deployments.length > 0);
+  const isListed = shown.some((e) =>
+    e.deployments.some((d) => d.live?.id === open?.id || d.latest?.run === open?.id),
+  );
   return (
     <>
+      {open && !isListed && !text && (
+        <ul>
+          <RunRow run={open} selected />
+        </ul>
+      )}
       {shown.length === 0 && <p className="empty">{text ? 'No deployments match' : 'No deployments'}</p>}
       {shown.map((e) => (
         <section key={e.id} className="group">

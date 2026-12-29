@@ -68,6 +68,28 @@ test('a tap opens its pull request or run over whatever is open', async ({ app, 
   await expect(shown(page).locator('.run-summary').first()).toBeVisible();
 });
 
+test('a tap on a failed run opens it over its pull request, also when it is open by itself', async ({
+  app,
+  context,
+}) => {
+  const run = await app.failRun(101);
+  const page = await app.open('/pipelines');
+  await ready(page);
+  await shown(page).locator(`a[href="/runs/${run}"]`).tap();
+  await expect(shown(page).locator('.state')).toHaveText('Failed');
+  await expect(page).toHaveURL(`${app.url}/runs/${run}`);
+  for (let i = 0; i < 2; i++) {
+    await tap(context, `/runs/${run}`);
+    await expect(page).toHaveURL(`${app.url}/pr/101/runs/${run}`);
+    await expect(shown(page).locator('.run-pr')).toContainText('#101 Spell out one hundred');
+  }
+  await shown(page).getByRole('button', { name: 'Back' }).tap();
+  await expect(page).toHaveURL(`${app.url}/pr/101`);
+  await expect(shown(page).locator('.conversation')).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`${app.url}/pipelines`);
+});
+
 test('a tap with no window opens its item once, also when the app starts on its list', async ({
   app,
   context,

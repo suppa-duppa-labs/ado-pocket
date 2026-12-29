@@ -9,7 +9,7 @@ import {
   RocketIcon,
   SearchIcon,
 } from '@primer/octicons-react';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { useRepos, useTeams } from './api';
 import { useSpacePrefs } from './prefs';
 import { paths, type Section } from './router';
@@ -202,8 +202,12 @@ type RowProps = {
 };
 
 export function ListRow({ to, over, selected, unread, menu, children }: RowProps) {
+  const row = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (selected) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
   return (
-    <li>
+    <li ref={row}>
       <Link
         {...menu}
         to={to}

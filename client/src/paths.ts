@@ -25,9 +25,11 @@ export const paths = {
     `/pr/${id}/code/${encodePath(path)}${query({ at: place.at, line: place.line, top: place.top })}`,
   search: (id: number, text: string) => `/pr/${id}/code${query({ q: text || null })}`,
   pipelines: '/pipelines',
-  run: (id: number) => `/runs/${id}`,
-  log: (id: number, step: string) => `/runs/${id}/log/${step}`,
-  test: (id: number, test: TestId) => `/runs/${id}/test/${test.run}/${test.id}`,
+  /** A run by itself, or beside the pull request `pr`. */
+  run: (id: number, pr: number | null = null) => `${pr === null ? '' : `/pr/${pr}`}/runs/${id}`,
+  log: (id: number, step: string, pr: number | null = null) => `${paths.run(id, pr)}/log/${step}`,
+  test: (id: number, test: TestId, pr: number | null = null) =>
+    `${paths.run(id, pr)}/test/${test.run}/${test.id}`,
   board: '/board',
   item: (id: number) => `/items/${id}`,
 };

@@ -368,6 +368,70 @@ test('opens a pull request that waits to go to production', async ({ app }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Load the orders in one pass/);
 });
 
+test('opens a failed run beside its pull request, and marks that as read with its conversation', async ({
+  app,
+}) => {
+  const page = await app.open('/');
+  const row = page.locator('.pr-row', { hasText: 'Mine with a failed build' });
+  await expect(row).toBeVisible();
+  await app.addThread(104, 'Still red?');
+  await page.request.post(`${app.url}/api/refresh`, { headers: { origin: app.url } });
+  await expect(row).toHaveAttribute('data-unread');
+  const run = await app.failRun(104);
+  await page.goto(`${app.url}/runs/${run}`);
+  await expect(page).toHaveURL(`${app.url}/pr/104/runs/${run}`);
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  const side = page.getByRole('region', { name: 'Files' });
+  await expect(side.getByRole('tab', { name: 'Pipelines' })).toHaveAttribute('aria-selected', 'true');
+  await expect(side.getByRole('button', { name: 'Rerun Build' })).toBeVisible();
+  await side.getByRole('link', { name: /Run the tests/ }).click();
+  await expect(page.locator('.log [data-kind="error"]')).toBeInViewport();
+  await expect(page).toHaveURL(new RegExp(`/pr/104/runs/${run}/log/`));
+  await expect(row).toHaveAttribute('data-unread');
+  await side.getByRole('button', { name: 'Conversation' }).click();
+  await expect(page.locator('.conversation')).toBeVisible();
+  await expect(row).not.toHaveAttribute('data-unread');
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(`${app.url}/pr/104/runs/${run}`);
+  await expect(page.locator('.run-summary h1')).toHaveText('Count the rows in orders');
+});
+
+test('opens the runs in the side column of a pull request beside it', async ({ app }) => {
+  const page = await app.open('/pr/104');
+  await page.locator('.details').getByRole('link', { name: 'Unit tests' }).click();
+  await expect(page).toHaveURL(`${app.url}/pr/104/runs/9002`);
+  await expect(page.locator('.failed-tests')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Pull requests' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('link', { name: /Spell out one hundred/ }).click();
+  await page.locator('.details').getByRole('link', { name: 'app-lint' }).click();
+  await expect(page).toHaveURL(`${app.url}/pr/101/runs/9004`);
+  await expect(page.locator('.state')).toHaveText('Succeeded');
+});
+
+test('keeps a run that was opened from the list there, with a way to its pull request', async ({ app }) => {
+  const run = await app.failRun(101);
+  const page = await app.open('/pipelines');
+  const list = page.getByRole('region', { name: 'Pipelines' });
+  await list.locator(`a[href="/runs/${run}"]`).click();
+  await expect(page.locator('.failed-tests')).toBeVisible();
+  await expect(page).toHaveURL(`${app.url}/runs/${run}`);
+  await page.locator('.run-pr').click();
+  await expect(page).toHaveURL(`${app.url}/pr/101`);
+});
+
+test('shows the open run in the list also when the view has no place for it', async ({ app }) => {
+  const page = await app.open('/runs/9003');
+  const open = page.getByRole('region', { name: 'Pipelines' }).locator('[aria-current]');
+  await expect(open).toHaveText(/Nightly sync/);
+  await expect(page).toHaveURL(`${app.url}/runs/9003`);
+  await page.getByRole('tab', { name: 'Environments' }).click();
+  await expect(open).toHaveText(/Nightly sync/);
+  await page.goto(`${app.url}/runs/8001`);
+  await page.getByRole('tab', { name: 'Deployments' }).click();
+  await expect(open).toBeInViewport();
+});
+
 test('reads a failing log and reruns the failed jobs', async ({ app }) => {
   const page = await app.open('/runs/9002');
   await page.locator('.run-error').click();

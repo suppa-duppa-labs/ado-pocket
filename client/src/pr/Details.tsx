@@ -84,7 +84,7 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
               <li key={c.id}>
                 <CheckIconFor state={c.state} />
                 {c.run ? (
-                  <Link className="ellipsis" to={paths.run(c.run)} over>
+                  <Link className="ellipsis" to={paths.run(c.run, pr.id)}>
                     {c.name}
                   </Link>
                 ) : c.url ? (
@@ -116,7 +116,7 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
             {runs.map((r) => (
               <li key={r.id}>
                 <RunIcon state={r.state} />
-                <Link className="ellipsis" to={paths.run(r.id)} over>
+                <Link className="ellipsis" to={paths.run(r.id, pr.id)}>
                   {r.pipeline.name}
                 </Link>
                 <StageIcons stages={r.stages} />

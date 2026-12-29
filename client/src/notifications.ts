@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SentAlert } from '../../shared/types';
 import { call, entranceClient } from './entrance';
-import { addressNow, baseOf, openAddress } from './router';
+import { baseOf, isOnScreen, openAddress } from './router';
 import { takeTapped } from './tapped';
 import { dismissSheets } from './ui/Sheet';
 import { toast } from './ui/Toast';
@@ -87,7 +87,7 @@ async function offerMissed(since: number) {
   });
   const [missed, ...others] = sent.filter((a) => !waiting.has(a.tag));
   if (!missed || others.length > 0) return;
-  if (missed.path === addressNow()) return;
+  if (isOnScreen(missed.path)) return;
   const onSelect = () => {
     toast.dismiss();
     openItem(missed.path);

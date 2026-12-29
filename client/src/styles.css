@@ -1828,6 +1828,10 @@ button.failed-tests-more:hover {
   height: 34px;
   padding: 0 calc(var(--edge) + var(--right)) 0 calc(var(--edge) + var(--left));
   border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+.conversation-row:hover {
+  text-decoration: none;
 }
 .conversation-row:hover:not([aria-current]) {
   background: var(--hover);
@@ -2739,6 +2743,16 @@ button.failed-tests-more:hover {
 }
 .run-summary .branches code:last-child {
   flex: none;
+}
+.run-pr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.run-pr svg {
+  flex: none;
+  color: var(--muted);
 }
 .notice {
   display: flex;

@@ -17,6 +17,8 @@ type App = {
   loseAnswers: (lost: boolean) => Promise<unknown>;
   addMany: () => Promise<unknown>;
   addManyFiles: () => Promise<unknown>;
+  /** A run that failed on the source branch of a pull request. */
+  failRun: (pr: number, minutesAgo?: number) => Promise<number>;
   addTicket: (id: number, title: string) => Promise<unknown>;
   changeTicket: (id: number, fields: Record<string, string>) => Promise<unknown>;
   addThread: (pr: number, says?: string, hoursAgo?: number, path?: string) => Promise<number>;
@@ -135,6 +137,8 @@ export const test = base.extend<{
       loseAnswers: (lost) => ask(`/lose?answers=${lost}`),
       addMany: () => add('/many'),
       addManyFiles: () => add('/folders'),
+      failRun: async (pr, minutesAgo = 5) =>
+        Number(await (await ask(`/fail?pr=${pr}&minutesAgo=${minutesAgo}`)).text()),
       addTicket: (id, title) => ask(`/ticket?${new URLSearchParams({ id: `${id}`, title })}`),
       changeTicket: (id, fields) => ask(`/change?${new URLSearchParams({ id: `${id}`, ...fields })}`),
       addThread: async (pr, says = 'One more thing', hoursAgo = 0, path) => {

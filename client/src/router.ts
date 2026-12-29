@@ -30,10 +30,12 @@ export function parseRoute(url: { pathname: string; search: string }): Route {
   const query = new URLSearchParams(url.search);
   const number = (key: string) => (query.has(key) ? Number(query.get(key)) : null);
   const pr = root === 'pr' && Number(id) > 0 ? Number(id) : null;
-  const run = root === 'runs' && Number(id) > 0 ? Number(id) : null;
+  const [ran, part, ...parts] = root === 'runs' ? [id, tab, ...rest] : pr && tab === 'runs' ? rest : [];
+  const run = Number(ran) > 0 ? Number(ran) : null;
   const item = root === 'items' && Number(id) > 0 ? Number(id) : null;
   return {
-    section: run || root === 'pipelines' ? 'pipelines' : item || root === 'board' ? 'board' : 'prs',
+    section:
+      root === 'runs' || root === 'pipelines' ? 'pipelines' : item || root === 'board' ? 'board' : 'prs',
     pr,
     tab:
       pr && tab === 'code'
@@ -57,10 +59,10 @@ export function parseRoute(url: { pathname: string; search: string }): Route {
     until: number('until'),
     thread: number('thread'),
     run,
-    step: run && tab === 'log' ? (rest[0] ?? null) : null,
+    step: run && part === 'log' ? (parts[0] ?? null) : null,
     test:
-      run && tab === 'test' && Number(rest[0]) > 0 && Number(rest[1]) > 0
-        ? { run: Number(rest[0]), id: Number(rest[1]) }
+      run && part === 'test' && Number(parts[0]) > 0 && Number(parts[1]) > 0
+        ? { run: Number(parts[0]), id: Number(parts[1]) }
         : null,
     item,
   };
@@ -86,25 +88,37 @@ type Entry = {
   across?: boolean;
   /** Where a text was left by one of its links. */
   left?: Left;
+  arrived?: boolean;
 } | null;
 export type Left = { key: string; place: unknown };
-type Snapshot = { path: string; route: Route; trail: string[]; animate: boolean; link?: string };
+/** `arrived` when the page was opened by an address, as from a link or a notification. */
+type Snapshot = {
+  path: string;
+  route: Route;
+  trail: string[];
+  animate: boolean;
+  link?: string;
+  arrived: boolean;
+};
 export type Navigation = ReturnType<typeof createNavigation>;
 
 export const parsePath = (path: string) => parseRoute(new URL(path, window.location.origin));
 
 function screenOf({ pr, file, reading, run, step, test, item }: Route): string {
   if (reading) return `pr/${pr}/${reading.path === null ? 'search' : 'code'}`;
+  if (run) return `${pr ? `pr/${pr}/` : ''}run/${run}${step ? '/log' : test ? '/test' : ''}`;
   if (pr) return file ? `pr/${pr}/file` : `pr/${pr}`;
-  if (run) return step ? `run/${run}/log` : test ? `run/${run}/test` : `run/${run}`;
   if (item) return `item/${item}`;
   return 'lists';
 }
 const sameScreen = (a: string, b: string) => screenOf(parsePath(a)) === screenOf(parsePath(b));
 
 function parents({ pr, file, reading, run, step, test, item, commit, since, until }: Route): string[] {
+  if (run) {
+    const above = pr ? [paths.list, paths.pr(pr)] : [paths.pipelines];
+    return step || test ? [...above, paths.run(run, pr)] : above;
+  }
   if (pr) return file || reading ? [paths.list, paths.changes(pr, { commit, since, until })] : [paths.list];
-  if (run) return step || test ? [paths.pipelines, paths.run(run)] : [paths.pipelines];
   if (item) return [paths.board];
   return [];
 }
@@ -145,15 +159,18 @@ function createNavigation(base: string) {
     const { pathname, search } = window.location;
     return `${pathname.slice(base.length) || '/'}${search}`;
   };
-  const at = (path: string, trail: string[] | undefined, animate: boolean, link?: string): Snapshot => {
+  const at = (path: string, entry: Entry, animate: boolean): Snapshot => {
     const route = parsePath(path);
-    return { path, route, trail: trail ?? parents(route), animate, link };
+    const { trail = parents(route), link, arrived = entry === null } = entry ?? {};
+    return { path, route, trail, animate, link, arrived };
   };
-  const now = (animate: boolean) => {
-    const entry = history.state as Entry;
-    return at(inside(), entry?.trail, animate, entry?.link);
-  };
-  let snapshot = isShown() ? now(false) : at('/', [], false);
+  let snapshot = isShown() ? at(inside(), history.state as Entry, false) : at('/', {}, false);
+
+  function rewrite(to: string, trail: string[], arrived: boolean) {
+    if (isShown()) history.replaceState({ ...(history.state as Entry), trail, arrived }, '', base + to);
+    snapshot = at(to, { trail, link: snapshot.link, arrived }, false);
+    for (const fn of listeners) fn();
+  }
 
   function trailTo(to: string, over: boolean): string[] {
     const { trail, path: here } = snapshot;
@@ -166,17 +183,23 @@ function createNavigation(base: string) {
     return above >= 0 ? trail.slice(0, above) : usual;
   }
 
-  type How = { replace?: boolean; animate?: boolean; over?: boolean; link?: string };
-  function navigate(to: string, { replace = false, animate = true, over = false, link }: How = {}) {
-    if (to === snapshot.path) return;
+  type How = { replace?: boolean; animate?: boolean; over?: boolean; link?: string; arrived?: boolean };
+  function navigate(
+    to: string,
+    { replace = false, animate = true, over = false, link, arrived = link !== undefined }: How = {},
+  ) {
+    if (to === snapshot.path) {
+      if (arrived) rewrite(to, snapshot.trail, arrived);
+      return;
+    }
     const trail = trailTo(to, over);
     if (!isShown()) {
-      snapshot = at(to, trail, false, link);
+      snapshot = at(to, { trail, link, arrived }, false);
       for (const fn of listeners) fn();
       return;
     }
     const from = replace ? (history.state as Entry)?.from : snapshot.path;
-    const entry: Entry = { from, trail, link };
+    const entry: Entry = { from, trail, link, arrived };
     if (replace) history.replaceState(entry, '', base + to);
     else history.pushState(entry, '', base + to);
     publish(animate);
@@ -185,9 +208,20 @@ function createNavigation(base: string) {
   return {
     base,
     navigate,
+    /** Puts the run that is open beside its pull request. */
+    join(pr: number) {
+      const to = paths.pr(pr) + snapshot.path;
+      rewrite(to, snapshot.link === undefined ? parents(parsePath(to)) : snapshot.trail, false);
+    },
     snapshot: () => snapshot,
+    /** Whether an address leads to what is open, where a run can be beside its pull request. */
+    shows(path: string): boolean {
+      const { pr, run, step, test } = snapshot.route;
+      const isRun = pr !== null && run !== null && step === null && test === null;
+      return path === snapshot.path || (isRun && path === paths.run(run));
+    },
     read(animate: boolean) {
-      snapshot = now(animate);
+      snapshot = at(inside(), history.state as Entry, animate);
     },
     goUp() {
       const parent = snapshot.trail.at(-1) ?? paths.list;
@@ -202,7 +236,8 @@ function createNavigation(base: string) {
     /** Puts the space on screen, where it was left. */
     show({ replace = false, link }: Pick<How, 'replace' | 'link'> = {}) {
       if (isShown()) return;
-      const entry: Entry = { trail: snapshot.trail, link, across: link !== undefined };
+      const { trail, arrived } = snapshot;
+      const entry: Entry = { trail, link, across: link !== undefined, arrived };
       if (replace) history.replaceState(entry, '', base + snapshot.path);
       else history.pushState(entry, '', base + snapshot.path);
       publish(false);
@@ -213,7 +248,7 @@ function createNavigation(base: string) {
     left: () => (isShown() ? (history.state as Entry)?.left : undefined),
     /** Where the space was left before this page was opened. */
     restore({ path, trail }: Pick<Snapshot, 'path' | 'trail'>) {
-      if (!isShown()) snapshot = at(path, trail, false);
+      if (!isShown()) snapshot = at(path, { trail, arrived: true }, false);
     },
   };
 }
@@ -236,13 +271,20 @@ window.addEventListener('popstate', () => {
 /** Opens an address of the app, which can be in another space than the one on screen; `link` is the one in Azure DevOps it stands for. */
 export function openAddress(address: string, link?: string) {
   const base = baseOf(address);
+  const path = address.slice(base.length) || '/';
   const navigation = navigationAt(base);
-  navigation.navigate(address.slice(base.length) || '/', {
-    animate: shown === base,
-    over: link !== undefined,
-    link,
-  });
+  const isOpen = link === undefined && navigation.snapshot().route.pr !== null && navigation.shows(path);
+  if (!isOpen) {
+    navigation.navigate(path, { animate: shown === base, over: link !== undefined, link, arrived: true });
+  }
   navigation.show({ link });
+}
+
+export const addressNow = () => window.location.pathname + window.location.search;
+
+export function isOnScreen(address: string): boolean {
+  const base = baseOf(address);
+  return base === shown && navigationAt(base).shows(address.slice(base.length));
 }
 
 /** Leaves a page that is in front of the spaces. */
@@ -251,7 +293,6 @@ export function enterApp() {
   publish(false);
 }
 
-export const addressNow = () => window.location.pathname + window.location.search;
 export const onNavigation = subscribe;
 export const useBase = () => useSyncExternalStore(subscribe, () => shown);
 export const useDoorway = () => useSyncExternalStore(subscribe, () => doorway);

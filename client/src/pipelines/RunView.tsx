@@ -1,6 +1,7 @@
 import {
   ChevronDownIcon,
   ClockIcon,
+  GitPullRequestIcon,
   KebabHorizontalIcon,
   StopwatchIcon,
   TagIcon,
@@ -11,7 +12,7 @@ import { isActive } from '../api';
 import { fullDate, runLabel, since, took } from '../format';
 import { Section } from '../pr/Details';
 import { linkItem, prRowMenu } from '../pr/PrMenu';
-import { paths } from '../router';
+import { paths, useRoute } from '../router';
 import { useKept, useKeptPlace } from '../turning';
 import { Avatar, RunIcon } from '../ui/bits';
 import { usePhone, useTick } from '../ui/hooks';
@@ -97,6 +98,7 @@ export function RunActions({ run, className, onDialog }: ActionsProps) {
 
 export function RunHead({ run }: { run: RunDetail }) {
   useTick(isActive(run.state));
+  const { pr } = useRoute();
   return (
     <>
       <h1>{run.title}</h1>
@@ -126,6 +128,14 @@ export function RunHead({ run }: { run: RunDetail }) {
           <code>{run.sha.slice(0, 8)}</code>
         </span>
       </p>
+      {run.pr && (
+        <Link className="run-pr" to={paths.pr(run.pr.id)} over={pr !== run.pr.id}>
+          <GitPullRequestIcon />
+          <span className="ellipsis">
+            #{run.pr.id} {run.pr.title}
+          </span>
+        </Link>
+      )}
       {waitingStages(run).map((stage) => (
         <div key={stage.ref} className="notice">
           <ClockIcon className="tone-warn" />
@@ -147,8 +157,9 @@ const failures = (run: RunDetail) =>
   );
 
 export function RunErrors({ run }: { run: RunDetail }) {
+  const { pr } = useRoute();
   return failures(run).map(({ stage, step }) => (
-    <Link key={step.id} className="run-error" to={paths.log(run.id, step.id)}>
+    <Link key={step.id} className="run-error" to={paths.log(run.id, step.id, pr)}>
       <span className="run-error-name">
         <RunIcon state={step.state} />
         <strong className="ellipsis">{step.name}</strong>
@@ -282,11 +293,12 @@ function JobRows({ run, job, named, selected }: TreeProps & { job: Job; named: b
 }
 
 function StepRow({ run, step, selected }: { run: RunDetail; step: Step; selected: boolean }) {
+  const { pr } = useRoute();
   return (
     <li>
       <Link
         className="step-row"
-        to={paths.log(run.id, step.id)}
+        to={paths.log(run.id, step.id, pr)}
         aria-current={selected || undefined}
         data-state={step.state}
       >

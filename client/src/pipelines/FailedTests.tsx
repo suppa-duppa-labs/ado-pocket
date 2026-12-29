@@ -3,7 +3,7 @@ import type { FailedTest, RunDetail } from '../../../shared/types';
 import { useFailedTests, useTestFailure } from '../api';
 import { plural } from '../format';
 import { openPictures } from '../images';
-import { paths, type TestId } from '../router';
+import { paths, type TestId, useRoute } from '../router';
 import { useSpace } from '../space';
 import { useKept, useKeptPlace } from '../turning';
 import { Bones, Failure, RunIcon } from '../ui/bits';
@@ -41,9 +41,10 @@ export function FailedTests({ run, watching = true }: { run: RunDetail; watching
 }
 
 function TestRow({ run, test }: { run: number; test: FailedTest }) {
+  const { pr } = useRoute();
   return (
     <li>
-      <Link to={paths.test(run, test)}>
+      <Link to={paths.test(run, test, pr)}>
         <span className="failed-test-name">
           <strong>{test.name}</strong> <span className="tone-muted">{test.suite}</span>
         </span>

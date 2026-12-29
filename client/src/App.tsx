@@ -59,6 +59,7 @@ import { myVote, PrList } from './PrList';
 import { FailedTests, TestLog, TestTitle } from './pipelines/FailedTests';
 import { findStep, StepLog, StepTitle } from './pipelines/LogView';
 import { NewRun, type RunSeed } from './pipelines/NewRun';
+import { PrRuns } from './pipelines/PrRuns';
 import { RunDialogs } from './pipelines/RunDialogs';
 import { RunList } from './pipelines/RunList';
 import {
@@ -280,9 +281,9 @@ function useWaiting(): Record<Section, number> {
 }
 
 function Workspace({ me }: { me: Person }) {
-  const { navigate } = useSpace().navigation;
+  const { navigate, join } = useSpace().navigation;
   const phone = usePhone();
-  const { route, trail, animate } = useNavigation();
+  const { route, trail, animate, arrived } = useNavigation();
   const [settings, setSettings] = useState(false);
   const [seed, setSeed] = useState<NewPrSeed | null>(null);
   const [runSeed, setRunSeed] = useState<RunSeed | null>(null);
@@ -305,14 +306,22 @@ function Workspace({ me }: { me: Person }) {
     onDialog: setDialog,
   };
   const pr = usePr(route.pr).data;
-  useSeen(pr);
+  useSeen(route.run === null ? pr : undefined);
   const run = useRun(route.run, false).data;
+  const besides = arrived && route.pr === null ? run?.pr?.id : undefined;
+  useLayoutEffect(() => {
+    if (besides) join(besides);
+  }, [besides]);
   const ticket = useTicket(route.item, useSpacePrefs().boardTeam).data;
-  useCopyLinkKey((ticket ?? pr ?? run)?.url);
+  useCopyLinkKey((ticket ?? run ?? pr)?.url);
   const close = () => setDialog(null);
   return (
     <>
-      {phone ? <Phone {...shell} trail={trail} animate={animate} /> : <Desktop {...shell} trail={trail} />}
+      {phone ? (
+        <Phone {...shell} trail={trail} animate={animate} />
+      ) : (
+        <Desktop {...shell} trail={trail} arrived={arrived} />
+      )}
       {settings && <Settings onClose={() => setSettings(false)} />}
       {seed && <NewPr seed={seed} onClose={() => setSeed(null)} />}
       {runSeed && <NewRun seed={runSeed} onClose={() => setRunSeed(null)} />}
@@ -399,11 +408,13 @@ function useReturn({ pr, tab }: Route) {
   }, []);
 }
 
+type SideTab = 'changes' | 'commits' | 'pipelines';
+
 function Phone({ trail, animate, ...shell }: ShellProps & { trail: string[]; animate: boolean }) {
   useReturn(shell.route);
-  const sideTab = useKeptRef('side-tab', 'changes');
-  sideTab.current = shell.route.tab === 'commits' ? 'commits' : 'changes';
+  const sideTab = useKeptRef<SideTab>('side-tab', 'changes');
   const { route } = shell;
+  sideTab.current = route.run !== null ? 'pipelines' : route.tab === 'commits' ? 'commits' : 'changes';
   const screens = [...trail.map(parsePath), route];
   const depth = trail.length;
   const held = useRef<Route[]>([]);
@@ -431,7 +442,7 @@ function Phone({ trail, animate, ...shell }: ShellProps & { trail: string[]; ani
 }
 
 function Screen({ route, here, left, ...shell }: ShellProps & { here: boolean; left: boolean }) {
-  if (route.pr !== null) {
+  if (route.pr !== null && route.run === null) {
     if (route.reading) return <ReadingScreen id={route.pr} reading={route.reading} here={here} />;
     if (route.file === null) return <PrScreen key={route.pr} {...shell} id={route.pr} route={route} />;
     if (left) return <LeavingScreen />;
@@ -471,17 +482,29 @@ function TicketScreen({ id }: { id: number }) {
   );
 }
 
+type AskedRunDialog = { run: number; dialog: RunDialog };
+
+function useRunDialog(run: RunDetail | undefined) {
+  const [asked, setAsked] = useKept<AskedRunDialog | null>('run-dialog', null);
+  return {
+    ask: (dialog: RunDialog) => run && setAsked({ run: run.id, dialog }),
+    shown: run && asked?.run === run.id && (
+      <RunDialogs run={run} dialog={asked.dialog} onClose={() => setAsked(null)} />
+    ),
+  };
+}
+
 function RunScreen({ id, here, onRun }: { id: number; here: boolean; onRun: ShellProps['onRun'] }) {
   const query = useRun(id, here);
   const run = query.data;
-  const [dialog, setDialog] = useKept<RunDialog | null>(`run-dialog/${id}`, null);
+  const dialog = useRunDialog(run);
   const summary = useRef<HTMLDivElement>(null);
   useKeptPlace(`run/${id}`, summary, run !== undefined);
   return (
     <>
       <NavBar title={run?.pipeline.name ?? `Run ${id}`} detail={run?.number}>
         {run && <FollowRun run={run} />}
-        {run && <RunMenu run={run} onDialog={setDialog} onRunAgain={onRun} />}
+        {run && <RunMenu run={run} onDialog={dialog.ask} onRunAgain={onRun} />}
       </NavBar>
       {query.isError && !run && <Unopened error={query.error} onRetry={query.refetch} />}
       {!run && !query.isError && <Bones rows={14} />}
@@ -498,8 +521,8 @@ function RunScreen({ id, here, onRun }: { id: number; here: boolean; onRun: Shel
               <RunFacts run={run} />
             </div>
           </PullRefresh>
-          <RunActions run={run} className="action-bar" onDialog={setDialog} />
-          {dialog && <RunDialogs run={run} dialog={dialog} onClose={() => setDialog(null)} />}
+          <RunActions run={run} className="action-bar" onDialog={dialog.ask} />
+          {dialog.shown}
         </>
       )}
     </>
@@ -800,7 +823,7 @@ function useFileKeys(pr: PrDetail | undefined, route: Route) {
   const { navigate } = useSpace().navigation;
   const setViewed = useSetViewed(pr?.id ?? 0);
   useEffect(() => {
-    if (!pr || !set || route.reading) return;
+    if (!pr || !set || route.reading || route.run !== null) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || target.closest('input, textarea, select, dialog')) return;
@@ -850,7 +873,7 @@ function useCodeSearch(route: Route) {
   return { text, setText };
 }
 
-function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
+function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; arrived: boolean }) {
   const space = useSpace();
   const { route, me, onSettings, onNew, onRun, onDialog } = shell;
   const under = beneath(route, trail);
@@ -863,12 +886,16 @@ function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
   const list = useResize('listWidth');
   const side = useResize('filesWidth');
   const prQuery = usePr(route.pr);
-  const runQuery = useRun(route.run);
+  const runQuery = useRun(under.run);
   const pr = prQuery.data;
   const run = runQuery.data;
   const onBoard = route.section === 'board';
   const ticketQuery = useTicket(route.item, useSpacePrefs().boardTeam);
-  const query = onBoard ? ticketQuery : route.run === null ? prQuery : runQuery;
+  const query = onBoard ? ticketQuery : route.pr === null ? runQuery : prQuery;
+  const runDialog = useRunDialog(run);
+  const lists = useRef<Section>('prs');
+  const isPlacing = arrived && route.pr === null && route.run !== null && runQuery.isPending;
+  if (!onBoard && !isPlacing) lists.current = route.section;
   const opened = route.pr ?? route.run ?? route.item;
   const filter = useRepoFilter();
   const refreshed = usePrs('active').data?.refreshedAt;
@@ -881,6 +908,7 @@ function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
     setFetching(true);
     await refreshLists(space);
     if (opened !== null) await query.refetch();
+    if (route.pr !== null && under.run !== null) await runQuery.refetch();
     setFetching(false);
   };
   const toggleList = () => (roomy ? setPrefs({ listOpen: !listOpen }) : setPeek(!peek));
@@ -960,72 +988,73 @@ function Desktop({ trail, ...shell }: ShellProps & { trail: string[] }) {
             className={`column lists ${opened !== null && !roomy ? 'over' : ''}`}
             style={{ width: opened === null && !roomy ? '100%' : list.width }}
           >
-            <Lists {...shell} section={route.section} covered={false} />
+            <Lists {...shell} section={lists.current} covered={false} />
             {list.handle}
           </div>
         )}
-        {opened !== null && !onBoard && query.isError && !query.data && (
-          <Unopened error={query.error} onRetry={query.refetch} />
-        )}
-        {opened !== null && !onBoard && !query.data && !query.isError && <Bones rows={14} />}
-        {pr && (
-          <>
-            <div className="column" style={{ width: side.width }}>
+        {opened !== null && !onBoard && !pr && !run && <Loading query={query} />}
+        {route.pr !== null && (pr || run) && (
+          <div className="column" style={{ width: side.width }}>
+            {pr ? (
               <Sidebar
                 pr={pr}
                 me={me}
                 route={under}
+                run={run}
                 covered={search.text !== null}
                 onDialog={onDialog}
+                onRunDialog={runDialog.ask}
                 onSearch={() => search.setText('')}
               />
-              {search.text !== null && (
-                <SearchPanel
-                  pr={pr}
-                  text={search.text}
-                  onText={search.setText}
-                  onClose={() => search.setText(null)}
-                  reading={route.reading}
-                />
-              )}
-              {side.handle}
-            </div>
-            <main
-              className="main"
-              data-reading={route.reading !== null || undefined}
-              onPointerDown={() => setPeek(false)}
-            >
-              <MainPane
+            ) : (
+              <Loading query={prQuery} />
+            )}
+            {pr && search.text !== null && (
+              <SearchPanel
                 pr={pr}
-                route={under}
-                covered={route.reading !== null}
-                onDialog={onDialog}
-                onNew={onNew}
-                onSearch={search.setText}
+                text={search.text}
+                onText={search.setText}
+                onClose={() => search.setText(null)}
+                reading={route.reading}
               />
-              {route.reading?.path && (
-                <CodePane
+            )}
+            {side.handle}
+          </div>
+        )}
+        {route.pr === null && run && (
+          <div className="column" style={{ width: side.width }}>
+            <StagesPane run={run} route={route} onDialog={runDialog.ask} />
+            {side.handle}
+          </div>
+        )}
+        {!onBoard && (pr || run) && (
+          <main
+            className="main"
+            data-reading={route.reading !== null || undefined}
+            onPointerDown={() => setPeek(false)}
+          >
+            {under.run === null ? (
+              pr && (
+                <MainPane
                   pr={pr}
-                  path={route.reading.path}
-                  reading={route.reading}
+                  route={under}
+                  covered={route.reading !== null}
+                  onDialog={onDialog}
+                  onNew={onNew}
                   onSearch={search.setText}
                 />
-              )}
-            </main>
-          </>
+              )
+            ) : run ? (
+              <RunPane key={run.id} run={run} route={under} onDialog={runDialog.ask} onRun={onRun} />
+            ) : (
+              <Loading query={runQuery} />
+            )}
+            {pr && route.reading?.path && (
+              <CodePane pr={pr} path={route.reading.path} reading={route.reading} onSearch={search.setText} />
+            )}
+          </main>
         )}
-        {run && (
-          <RunColumns
-            key={run.id}
-            run={run}
-            step={route.step}
-            test={route.test}
-            onRun={onRun}
-            width={side.width}
-            handle={side.handle}
-            onTouchMain={() => setPeek(false)}
-          />
-        )}
+        {runDialog.shown}
         {opened === null && !onBoard && roomy && <main className="main blank" />}
       </div>
     </div>
@@ -1070,99 +1099,104 @@ function TicketPane({ query }: { query: ReturnType<typeof useTicket> }) {
   );
 }
 
-type RunColumnsProps = {
-  run: RunDetail;
-  step: string | null;
-  test: TestId | null;
-  onRun: ShellProps['onRun'];
-  width: string;
-  handle: ReactNode;
-  onTouchMain: () => void;
-};
+type LoadingProps = { query: { error: Error | null; refetch: () => unknown } };
 
-function RunColumns({ run, step, test, onRun, width, handle, onTouchMain }: RunColumnsProps) {
+function Loading({ query }: LoadingProps) {
+  return query.error ? <Unopened error={query.error} onRetry={query.refetch} /> : <Bones rows={14} />;
+}
+
+type StagesPaneProps = { run: RunDetail; route: Route; onDialog: (d: RunDialog) => void };
+
+function StagesPane({ run, route, onDialog }: StagesPaneProps) {
   const { navigate } = useSpace().navigation;
-  const [dialog, setDialog] = useKept<RunDialog | null>(`run-dialog/${run.id}`, null);
-  const summary = useRef<HTMLDivElement>(null);
-  const inSummary = test === null && step === null;
-  useKeptPlace(`run/${run.id}`, summary, inSummary);
   return (
-    <>
-      <div className="column" style={{ width }}>
-        <section className="pane" aria-label="Stages">
-          <button
-            type="button"
-            className="conversation-row"
-            aria-current={(step === null && test === null) || undefined}
-            onClick={() => navigate(paths.run(run.id))}
-          >
-            <RunIcon state={run.state} />
-            <span className="ellipsis">{run.pipeline.name}</span>
-            <span className="ellipsis tone-muted">{run.number}</span>
-          </button>
-          <div className="scroll">
-            <StageTree run={run} selected={step} />
-          </div>
-          <RunActions run={run} className="side-foot side-pair" onDialog={setDialog} />
-        </section>
-        {handle}
+    <section className="pane" aria-label="Stages">
+      <button
+        type="button"
+        className="conversation-row"
+        aria-current={(route.step === null && route.test === null) || undefined}
+        onClick={() => navigate(paths.run(run.id))}
+      >
+        <RunIcon state={run.state} />
+        <span className="ellipsis">{run.pipeline.name}</span>
+        <span className="ellipsis tone-muted">{run.number}</span>
+      </button>
+      <div className="scroll">
+        <StageTree run={run} selected={route.step} />
       </div>
-      <main className="main" onPointerDown={onTouchMain}>
-        {test ? (
-          <>
-            <header className="diff-head">
-              <TestTitle test={test} />
-            </header>
-            <TestLog key={`${test.run}/${test.id}`} test={test} />
-          </>
-        ) : step ? (
-          <>
-            <header className="diff-head">
-              <StepTitle run={run} step={step} />
-            </header>
-            <StepLog key={step} run={run} step={step} />
-          </>
-        ) : (
-          <div className="scroll">
-            <div className="main-menu">
-              <FollowRun run={run} />
-              <RunMenu run={run} onDialog={setDialog} onRunAgain={onRun} />
-            </div>
-            <div className="run-summary" ref={summary}>
-              <RunHead run={run} />
-              <RunErrors run={run} />
-              <FailedTests run={run} />
-              <RunFacts run={run} />
-            </div>
-          </div>
-        )}
-      </main>
-      {dialog && <RunDialogs run={run} dialog={dialog} onClose={() => setDialog(null)} />}
-    </>
+      <RunActions run={run} className="side-foot side-pair" onDialog={onDialog} />
+    </section>
+  );
+}
+
+type RunPaneProps = StagesPaneProps & { onRun: ShellProps['onRun'] };
+
+function RunPane({ run, route: { step, test }, onDialog, onRun }: RunPaneProps) {
+  const summary = useRef<HTMLDivElement>(null);
+  useKeptPlace(`run/${run.id}`, summary, test === null && step === null);
+  if (test) {
+    return (
+      <>
+        <header className="diff-head">
+          <TestTitle test={test} />
+        </header>
+        <TestLog key={`${test.run}/${test.id}`} test={test} />
+      </>
+    );
+  }
+  if (step) {
+    return (
+      <>
+        <header className="diff-head">
+          <StepTitle run={run} step={step} />
+        </header>
+        <StepLog key={step} run={run} step={step} />
+      </>
+    );
+  }
+  return (
+    <div className="scroll">
+      <div className="main-menu">
+        <FollowRun run={run} />
+        <RunMenu run={run} onDialog={onDialog} onRunAgain={onRun} />
+      </div>
+      <div className="run-summary" ref={summary}>
+        <RunHead run={run} />
+        <RunErrors run={run} />
+        <FailedTests run={run} />
+        <RunFacts run={run} />
+      </div>
+    </div>
   );
 }
 
 type SidebarProps = Pick<ShellProps, 'route' | 'me' | 'onDialog'> & {
   pr: PrDetail;
+  run: RunDetail | undefined;
   covered: boolean;
+  onRunDialog: (d: RunDialog) => void;
   onSearch: () => void;
 };
 
-function Sidebar({ pr, me, route, covered, onDialog, onSearch }: SidebarProps) {
+function Sidebar({ pr, me, route, run, covered, onDialog, onRunDialog, onSearch }: SidebarProps) {
   const { navigate } = useSpace().navigation;
   const act = usePrAction(pr.id);
   const compare = compareOf(route);
   const files = useFiles(pr, compare).data?.files.length;
   const drafts = useDrafts(pr.id).data?.length ?? 0;
-  const [tab, setTab] = useKept<'changes' | 'commits'>('side-tab', 'changes');
+  const [tab, setTab] = useKept<SideTab>('side-tab', 'changes');
   const shown = useRef(`${route.commit} ${pr.id}`);
   useEffect(() => {
     const next = `${route.commit} ${pr.id}`;
     if (shown.current !== next) setTab('changes');
     shown.current = next;
   }, [route.commit, pr.id]);
+  useLayoutEffect(() => {
+    if (route.run !== null) setTab('pipelines');
+  }, [route.run, pr.id]);
   const mine = pr.group === 'mine';
-  const talking = route.tab === 'conversation';
+  const talking = route.tab === 'conversation' && route.run === null;
+  const onRun = tab === 'pipelines' && run !== undefined;
   const low = useLow();
   return (
     <section className="pane" aria-label="Files" inert={covered}>
@@ -1172,6 +1206,14 @@ function Sidebar({ pr, me, route, covered, onDialog, onSearch }: SidebarProps) {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'commits'} onClick={() => setTab('commits')}>
           <TabLabel text="Commits" count={pr.commits.length} />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'pipelines'}
+          onClick={() => setTab('pipelines')}
+        >
+          Pipelines
         </button>
       </div>
       <button
@@ -1185,16 +1227,17 @@ function Sidebar({ pr, me, route, covered, onDialog, onSearch }: SidebarProps) {
         {pr.threads.length > 0 && <span className="count">{pr.threads.length}</span>}
       </button>
       <div className="scroll">
-        {tab === 'changes' ? (
+        {tab === 'changes' && (
           <FileList pr={pr} compare={compare} selected={route.file} onSearch={onSearch} />
-        ) : (
-          <CommitList pr={pr} selected={route.commit} />
         )}
+        {tab === 'commits' && <CommitList pr={pr} selected={route.commit} />}
+        {tab === 'pipelines' && <PrRuns pr={pr.id} run={run} route={route} />}
       </div>
-      {pr.status === 'active' && low && (
+      {onRun && <RunActions run={run} className="side-foot side-pair" onDialog={onRunDialog} />}
+      {!onRun && pr.status === 'active' && low && (
         <PrActions pr={pr} me={me} className="side-foot side-pair" onDialog={onDialog} />
       )}
-      {pr.status === 'active' && !low && (pr.canEdit || pr.canMerge) && (
+      {!onRun && pr.status === 'active' && !low && (pr.canEdit || pr.canMerge) && (
         <footer className="side-foot">
           {pr.canEdit && (!mine || drafts > 0) && (
             <ReviewForm key={`${pr.id}${pr.isDraft}`} pr={pr} myVote={myVote(pr, me)} />

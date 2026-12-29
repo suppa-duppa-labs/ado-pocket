@@ -55,7 +55,7 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
     queryClient,
     persister: createAsyncStoragePersister({ storage: storage.cache, throttleTime: 2000 }),
     maxAge: 7 * DAY,
-    buster: '12',
+    buster: '13',
     dehydrateOptions: {
       shouldDehydrateQuery: ({ queryKey, state }) =>
         state.status === 'success' && persisted.has(String(queryKey[0])) && !isSignedOut(state.data),
