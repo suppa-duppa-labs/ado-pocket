@@ -27,6 +27,7 @@ pub extern service Mac {
     fn browse(url: [u8]) = "pocket_browse"
     fn share(title: [u8], url: [u8], x: f32, y: f32) = "pocket_share"
     fn view_menu(smaller: i32, usual: i32, larger: i32) = "pocket_view_menu"
+    fn go_menu(back: i32, forward: i32) = "pocket_go_menu"
 }
 
 pub enum Arrival {
@@ -41,6 +42,7 @@ pub enum Arrival {
     RightClick { x: i64, y: i64 }
     Resize { by: i64 }
     CopyLink
+    Travel { forward: bool }
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -59,6 +61,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         9 => .RightClick { x: id.to_i64(), y: status.to_i64() }
         10 => .Resize { by: status.to_i64() }
         11 => .CopyLink
+        12 => .Travel { forward: status == 1 }
         _ => .Look
     })
 }

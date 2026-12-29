@@ -107,6 +107,7 @@ priv fn lend(mut from: State, mut to: State) {
     std.mem.swap(mut from.logins, mut to.logins)
     std.mem.swap(mut from.manages, mut to.manages)
     std.mem.swap(mut from.shelf, mut to.shelf)
+    std.mem.swap(mut from.trail, mut to.trail)
     std.mem.swap(mut from.visited, mut to.visited)
     std.mem.swap(mut from.phone, mut to.phone)
     std.mem.swap(mut from.wants_tailscale, mut to.wants_tailscale)
@@ -255,6 +256,7 @@ priv fn State.forget_gone(mut s: State, before: Vec<Space>) {
         let id = x.id.clone()
         if s.space_at(id) is .Some(_) { continue }
         s.net.forget_space(id)
+        s.trail.forget(id)
         s.shelf.retain({ was => was.id != id })
         if s.prefs.space == id { s.prefs.turn_to("") }
         s.prefs.rooms.retain({ r => r.id != id })

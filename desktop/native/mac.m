@@ -10,7 +10,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -507,6 +507,20 @@ static void pass_on_right_clicks(void) {
     }];
 }
 
+static void pass_on_travels(void) {
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskOtherMouseDown | NSEventMaskSwipe
+                                          handler:^NSEvent *(NSEvent *event) {
+        NSWindow *window = main_window();
+        if (!window || event.window != window) return event;
+        BOOL swipe = event.type == NSEventTypeSwipe;
+        BOOL back = swipe ? event.deltaX > 0 : event.buttonNumber == 3;
+        BOOL forward = swipe ? event.deltaX < 0 : event.buttonNumber == 4;
+        if (!back && !forward) return event;
+        post(EventTravel, 0, forward, nil);
+        return nil;
+    }];
+}
+
 // The close button puts the window away and the app stays for its notifications; a click in the Dock brings it back.
 void pocket_stay(void) {
     static PocketWindow *keeper;
@@ -514,6 +528,7 @@ void pocket_stay(void) {
     if (keeper || !close) return;
     keeper = [PocketWindow new];
     pass_on_right_clicks();
+    pass_on_travels();
     close.target = keeper;
     close.action = @selector(close:);
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:keeper andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
@@ -564,6 +579,39 @@ void pocket_view_menu(int32_t smaller, int32_t usual, int32_t larger) {
     view->able[0] = smaller != 0;
     view->able[1] = usual != 0;
     view->able[2] = larger != 0;
+}
+
+@interface PocketGo : NSObject <NSMenuItemValidation> {
+@public
+    BOOL able[2];
+}
+@end
+@implementation PocketGo
+- (void)travel:(NSMenuItem *)item {
+    post(EventTravel, 0, (int32_t)item.tag, nil);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return main_window().visible && able[item.tag];
+}
+@end
+
+void pocket_go_menu(int32_t back, int32_t forward) {
+    static PocketGo *go;
+    if (!go) {
+        NSMenu *bar = NSApp.mainMenu;
+        NSUInteger view = [bar.itemArray indexOfObjectPassingTest:^BOOL(NSMenuItem *item, NSUInteger i, BOOL *stop) {
+            return [item.submenu.title isEqualToString:@"View"];
+        }];
+        if (!bar || view == NSNotFound) return;
+        go = [PocketGo new];
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Go"];
+        [menu addItemWithTitle:@"Back" action:@selector(travel:) keyEquivalent:@"["].tag = 0;
+        [menu addItemWithTitle:@"Forward" action:@selector(travel:) keyEquivalent:@"]"].tag = 1;
+        for (NSMenuItem *item in menu.itemArray) item.target = go;
+        [bar insertItemWithTitle:@"Go" action:nil keyEquivalent:@"" atIndex:(NSInteger)view + 1].submenu = menu;
+    }
+    go->able[0] = back != 0;
+    go->able[1] = forward != 0;
 }
 
 void pocket_drag_areas(float left, float left_width, float right, float right_width, float height) {

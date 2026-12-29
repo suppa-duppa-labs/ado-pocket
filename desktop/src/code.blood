@@ -114,12 +114,14 @@ pub struct CodeLook {
     priv key: str = ""
     priv made: str = ""
     priv reel: Reel
+    priv marks: Bookmarks = Bookmarks {}
     priv x: f32 = 0.0
     priv followed: f32 = 0.0
     priv reads: u64 = 0
     priv aimed: f32 = 0.0
 }
 pub fn CodeLook.new() -> CodeLook { CodeLook { reel: Reel.new() } }
+pub fn CodeLook.rest(mut look: CodeLook, wheel: Wheel) { look.reel.rest(wheel); look.followed = wheel.x }
 
 priv fn read_line(open: OpenCode, i: u64) -> DiffLine {
     let tokens: Vec<Token> = []
@@ -137,6 +139,7 @@ priv fn lay_code(mut look: Look, open: OpenCode, total: u64, across: Across) nee
 pub fn draw_code(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, r: Reading, wide: f32) needs { Mac } {
     let q = look.p
     look.diff.rest(s.wheel)
+    look.log.rest(s.wheel)
     v.row("code-head", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 4.0, align: .Center, pad: inset(5.0, 0.0, EDGE, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
         icon_button(look, mut v, "back", "chevron-left", "Back", .StopReading, 26.0)
         path_line(mut look, mut v, r.path, wide - 60.0)
@@ -156,12 +159,14 @@ pub fn draw_code(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
     let tall = v.height() - s.diff_top()
     let made = "$key ${file.sha} $wide ${across.wrap} ${open.pages.len()}"
     let aims = look.code.key != key || look.code.reads != s.reads
+    let each: [u64; 0] = []
+    let left: Option<ReelPlace> = if aims { look.code.marks.turn("$key ${r.line ?? 0}", look.code.reel, each) } else { .None }
     if look.code.made != made {
         let top = look.code.reel.at(0.0)
         let into = look.code.reel.y - look.code.reel.top(top)
         lay_code(mut look, open, file.total, across)
         look.code.made = made.clone()
-        if !aims && s.wheel.y == look.code.aimed { aim(mut look.code.reel, r, tall) } else if !aims { look.code.reel.go(look.code.reel.top(top) + into) }
+        if !aims && !r.kept && s.wheel.y == look.code.aimed { aim(mut look.code.reel, r, tall) } else if !aims { look.code.reel.go(look.code.reel.top(top) + into) }
     }
     if aims {
         look.code.key = key.clone()
@@ -171,6 +176,7 @@ pub fn draw_code(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
         look.code.followed = s.wheel.x
         look.code.x = 0.0
         aim(mut look.code.reel, r, tall)
+        if r.kept && left is .Some(place) { look.code.reel.go_back(place, each) }
     }
     look.code.reel.follow(s.wheel, tall)
     let most = if across.wrap { 0.0 } else { std.num.max(file.longest.to_f32() * digit - across.room() + 20.0, 0.0) }

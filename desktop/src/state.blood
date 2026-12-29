@@ -9,12 +9,12 @@ pub enum Appearance { system, light, dark }
 @derive(Copy, Eq, Show, std.Json)
 pub enum RunsView { deployments, all, environments }
 
-/// Where the app gets everything from: a server, or with any other its own engine. `microsoft` and `token` say how the project of a version without spaces was opened.
 @derive(Copy, Eq, Show, std.Json)
 pub enum PrFilter { ready, drafts, approved, problems, comments, unread }
 @derive(Copy, Eq, Show, std.Json)
 pub enum PrOrder { newest, activity }
 
+/// Where the app gets everything from: a server, or with any other its own engine. `microsoft` and `token` say how the project of a version without spaces was opened.
 @derive(Copy, Eq, Show, std.Json)
 pub enum Account { none, microsoft, token, server }
 
@@ -191,7 +191,8 @@ pub struct OpenDiff {
 }
 
 /// A file outside the diff, as it is in `commit`: at `line`, or with `top` as the first line on screen.
-pub struct Reading { pub path: str, pub commit: str, pub line: Option<u64> = .None, pub top: u64 = 1 }
+/// `kept` puts it where it was left instead.
+pub struct Reading { pub path: str, pub commit: str, pub line: Option<u64> = .None, pub top: u64 = 1, pub kept: bool = false }
 
 pub struct OpenCode {
     pub file: Loaded<CodeFile> = unloaded<CodeFile>()
@@ -371,6 +372,7 @@ pub struct State {
     pub browsed_at: i64 = 0
 
     pub section: Section = .prs
+    pub trail: Trail = Trail {}
     pub filtering: bool = false
     pub finding: bool = false
     pub status: PrStatus = .active
@@ -456,7 +458,7 @@ pub struct State {
 @derive(Copy)
 pub struct Wheel { pub x: f32 = 0.0, pub y: f32 = 0.0, pub drag: Option<f32> = .None }
 @derive(Copy)
-pub enum Jump { Line { side: Side, at: u64 }, Top }
+pub enum Jump { Line { side: Side, at: u64 }, Top, Kept }
 
 pub enum Order {
     Browse { url: str }
@@ -528,6 +530,8 @@ pub enum Msg {
     Disconnect { id: str }
     Refresh
     Section { to: Section }
+    Travel { forward: bool }
+    Rested { step: u64 }
     Status { to: PrStatus }
     More
     OpenPr { id: u64 }

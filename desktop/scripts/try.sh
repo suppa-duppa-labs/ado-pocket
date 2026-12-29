@@ -4,6 +4,7 @@
 # first asks for it. Then opens links to a stand-in Azure DevOps while the app is signed out, running, without its
 # window and not running, and links the browser has to get. Copies and shares the link of a pull request in between,
 # also at the largest and the smallest size.
+# Goes back and forward with the title bar, the keys, the menu and a mouse.
 # Last, drags a ticket on the board and takes it back, and narrows the board to the current sprint.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,8 +59,10 @@ function run([side, right, down, ...asked]) {
   const start = side === 'middle' ? shown.size()[0] / 2 : 0;
   const at = $.CGPointMake(x + start + Number(right), y + Number(down));
   const control = asked.includes('Control');
-  for (const kind of asked.filter((k) => k !== 'Control')) {
-    const event = $.CGEventCreateMouseEvent(null, $[`kCGEvent${kind}`], at, kind.startsWith('Right') ? 1 : 0);
+  const other = asked.includes('Forward') ? 4 : 3;
+  for (const kind of asked.filter((k) => k !== 'Control' && k !== 'Forward')) {
+    const button = kind.startsWith('Right') ? 1 : kind.startsWith('Other') ? other : 0;
+    const event = $.CGEventCreateMouseEvent(null, $[`kCGEvent${kind}`], at, button);
     $.CGEventSetFlags(event, control ? $.kCGEventFlagMaskControl : 0);
     $.CGEventPost($.kCGHIDEventTap, event);
     delay(0.2);
@@ -241,6 +244,29 @@ picture link-ticket-short
 copied_ticket() { [[ "$(pbpaste)" == */_workitems/edit/"$1" ]]; }
 copy_link
 within 5 copied_ticket 4322
+
+shows() {
+  sleep 1
+  copy_link
+  within 5 "$@"
+}
+press left 133 26
+shows copied_ticket 4321
+keys '['
+shows copied 102
+osascript -e 'tell application "System Events" to tell process "ADO Pocket" to click menu bar item "Go" of menu bar 1'
+sleep 1
+picture go-menu
+osascript -e 'tell application "System Events" to key code 53'
+osascript -e 'tell application "System Events" to tell process "ADO Pocket" to click menu item "Forward" of menu 1 of menu bar item "Go" of menu bar 1'
+shows copied_ticket 4321
+mouse left 600 300 MouseMoved OtherMouseDown OtherMouseUp
+shows copied 102
+mouse left 600 300 MouseMoved OtherMouseDown OtherMouseUp Forward
+shows copied_ticket 4321
+keys ']'
+shows copied_ticket 4322
+picture go-forward
 
 for elsewhere in "$shop/_workitems/edit/5" https://dev.azure.com/acme/Archive/_git/app/pullrequest/104; do
   open -a "$app" "$elsewhere"

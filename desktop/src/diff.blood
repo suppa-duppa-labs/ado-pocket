@@ -25,6 +25,7 @@ pub struct DiffLook {
     priv lines: Vec<DiffLine> = []
     priv longest: f32 = 0.0
     priv reel: Reel
+    priv marks: Bookmarks = Bookmarks {}
     priv x: f32 = 0.0
     priv followed: f32 = 0.0
     priv jumps: u64 = 0
@@ -243,7 +244,11 @@ pub fn draw_diff(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
     let across = Across { wide, split, wrap: s.prefs.wrap || split, gutter: if split { GUTTER } else { GUTTER * 2.0 } }
     let picked = match p.pick { .Some(k) => if k.writing { "${k.side}${k.end}" } else { "" }, .None => "" }
     let made = "$key ${open.diff.rev} ${open.extra.len()} ${p.marks} ${p.detail.rev} ${p.drafts.len()} $wide $split ${across.wrap} ${s.snippets.len()} $picked"
+    look.log.rest(s.wheel)
     let fresh = !look.diff.key.starts_with("$key ")
+    let each: [u64; 0] = []
+    let goes = fresh || look.diff.jumps != s.jumps
+    let left: Option<ReelPlace> = if goes { look.diff.marks.turn(key, look.diff.reel, each) } else { .None }
     if look.diff.key != made || look.diff.stale {
         if fresh { look.diff.x = 0.0; look.diff.reel.y = 0.0 }
         relay(mut look, s, p, d, set, f, open, diff, across)
@@ -251,12 +256,13 @@ pub fn draw_diff(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
         look.diff.stale = false
     }
     let tall = v.height() - s.diff_top()
-    if fresh || look.diff.jumps != s.jumps {
+    if goes {
         look.diff.reel.follow(s.wheel, tall)
         look.diff.followed = s.wheel.x
         look.diff.jumps = s.jumps
         match s.jump {
             .Top => look.diff.reel.go(0.0)
+            .Kept => match left { .Some(place) => look.diff.reel.go_back(place, each), .None => look.diff.reel.go(0.0) }
             .Line { side, at } => { let y = look.diff.y_of(side, at); look.diff.reel.go(y - tall / 3.0) }
         }
     }

@@ -359,3 +359,60 @@ test "a comment on a ticket stays with the space it was written in" {
     handle(mut s, .GoSpace { id: "a" })
     assert s.area("ticket:11").is_empty() && [c.id for c in comments_of(s)] == [2]
 }
+
+test "back and forward return to the space a place belongs to, also with the same number in both" {
+    let s = in_two()
+    goes(mut s, [.OpenPr { id: 5 }, .OpenFile { path: "a" }, .GoSpace { id: "b" }, .OpenPr { id: 5 }, .GoSpace { id: "a" }])
+    back(mut s)
+    assert s.net.space == "b" && stopped_at(s) == "prs 5"
+    back(mut s)
+    assert s.net.space == "a" && stopped_at(s) == "prs 5 a"
+    assert s.shelf.len() == 1 && s.shelf[0].view.pr is .Some(p) && p.file is .None
+    back(mut s)
+    assert s.net.space == "a" && stopped_at(s) == "prs 5"
+    forward(mut s)
+    forward(mut s)
+    assert s.net.space == "b" && stopped_at(s) == "prs 5"
+    s.net.out = []
+    back(mut s)
+    answers_to(mut s, "a", "/api/prs/5", 200, titled_pr(5, "From acme"))
+    goes(mut s, [.Answer { space: "b", ask: .Pr { id: 5 }, status: 200, body: std.bytes.of_str(titled_pr(5, "From globex")) }])
+    assert shown_title(s) == "From acme" && s.can_travel(false) && s.can_travel(true)
+}
+
+test "a board is a place to go back to only while its own space has one" {
+    let s = in_two()
+    came(mut s, .Teams, 200, TEAMS)
+    goes(mut s, [.OpenPr { id: 5 }, .OpenTicket { id: 11 }, .GoSpace { id: "b" }])
+    assert !s.has_board()
+    back(mut s)
+    assert s.net.space == "a" && stopped_at(s) == "board 11"
+    forward(mut s)
+    goes(mut s, [.Answer { space: "a", ask: .Teams, status: 200, body: std.bytes.of_str("[]") }])
+    back(mut s)
+    assert s.net.space == "a" && stopped_at(s) == "prs 5"
+}
+
+test "a removed space takes its places with it, on screen or not, and leaves the others" {
+    for on_screen in [false, true] {
+        let s = in_two()
+        goes(mut s, [.OpenPr { id: 5 }, .GoSpace { id: "b" }, .OpenPr { id: 5 }, .OpenRun { id: 30 }, .GoSpace { id: "a" }, .OpenPr { id: 6 }])
+        if on_screen { back(mut s); back(mut s) }
+        assert s.net.space == (if on_screen { "b" } else { "a" })
+        came(mut s, .Entrance, 200, entrance(a_space("a", "acme", "Web Shop")))
+        for p in s.trail.back { assert p.space == "a" }
+        for p in s.trail.ahead { assert p.space == "a" }
+        if on_screen { forward(mut s) } else { back(mut s) }
+        assert s.net.space == "a" && stopped_at(s) == (if on_screen { "prs 6" } else { "prs 5" })
+    }
+}
+
+test "signing out forgets every place, and coming back starts anew where it was" {
+    let s = in_two()
+    goes(mut s, [.OpenPr { id: 5 }, .GoSpace { id: "b" }, .OpenPr { id: 6 }])
+    came(mut s, .Pr { id: 6 }, 401, "{}")
+    assert s.phase is .SignedOut && s.trail.at is .None && s.trail.back.is_empty()
+    s.enter()
+    came(mut s, .Entrance, 200, entrance(BOTH))
+    assert s.net.space == "b" && stopped_at(s) == "prs 6" && !s.can_travel(false) && !s.can_travel(true)
+}

@@ -27,9 +27,12 @@ pub fn sheet_key(sheet: Sheet) -> str { match sheet { .People { .. } => "people"
 
 pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .FocusAt { id } { c.focus(id); return }
-    let (toasts, searches) = (s.toasts.len(), s.searches)
+    let (toasts, searches, steps) = (s.toasts.len(), s.searches, s.trail.steps)
+    let course = course_of(m)
     let wanted: Option<str> = if m is .Type { name, text } { if name == "find" { .Some(text.clone()) } else { .None } } else { .None }
     handle(mut s, move m)
+    s.remember(course)
+    if s.trail.steps > steps { c.after(std.time.millis(1_000), .Rested { step: s.trail.steps }) }
     if s.searches > searches && s.is_searching() {
         c.after(std.time.millis(150), .Settled { search: s.searches })
         c.after(std.time.millis(400), .Overdue { search: s.searches })
@@ -97,6 +100,8 @@ pub fn handle(mut s: State, move m: Msg) {
         .Refresh => if s.phase is .In { s.ask_entrance(); s.net.ask(.Silent, "POST", "/api/refresh", .Json { text: "{}" }); s.load_everything(); retry_code(mut s) }
 
         .Section { to } => { s.carry = .None; if to is .board { show_board(mut s) } else { s.section = to }; s.filtering = false; s.finding = false; s.swipe = .None; s.over_list = false }
+        .Travel { forward } => travel(mut s, forward)
+        .Rested { step } => if step == s.trail.steps { s.trail.passing = false }
         .OpenTicket { id } => open_ticket(mut s, id)
         .CloseTicket => s.ticket = .None
         .Pressing { on } => s.keeps = if on { s.typing() } else { "" }
@@ -377,10 +382,7 @@ priv const KEPT: u64 = 12
 pub fn open_pr(mut s: State, id: u64) {
     s.section = .prs
     if s.pr is .Some(p) { if p.id == id { s.load_pr(id); return } }
-    match move std.mem.replace(mut s.pr, .None) {
-        .Some(was) => { let left = move was; left.reading = .None; left.searching = false; left.found = Found {}; s.kept.push(move left); if s.kept.len() > KEPT { let _ = s.kept.try_remove(0) } }
-        .None => {}
-    }
+    put_away_pr(mut s)
     let at = s.kept.find_index({ p => p.id == id })
     let view: Option<PrView> = match at { .Some(i) => s.kept.try_remove(i), .None => .None }
     s.pr = .Some(view ?? PrView { id })
@@ -394,6 +396,13 @@ pub fn open_pr(mut s: State, id: u64) {
     s.load_pr(id)
     s.net.ask(.Silent, "POST", "/api/prs/$id/seen", .Json { text: "{}" })
     edit(mut s.active.value, { mut page => for pr in mut page.prs { if pr.id == id { pr.unread = false } } })
+}
+
+pub fn put_away_pr(mut s: State) {
+    match move std.mem.replace(mut s.pr, .None) {
+        .Some(was) => { let left = move was; left.reading = .None; left.searching = false; left.found = Found {}; s.kept.push(move left); if s.kept.len() > KEPT { let _ = s.kept.try_remove(0) } }
+        .None => {}
+    }
 }
 
 pub fn open_file(mut s: State, path: str, jump: Jump) {

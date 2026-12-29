@@ -1,0 +1,155 @@
+namespace pocket
+
+priv const MOST_STOPS: u64 = 50
+
+/// What was on screen in one section of a space. `id` is the pull request, run or ticket that was open, 0 for none.
+pub struct Stop {
+    pub space: str = ""
+    pub section: Section = .prs
+    pub id: u64 = 0
+    pub tab: SideTab = .changes
+    pub compare: Compare = Compare {}
+    pub file: Option<str> = .None
+    pub reading: Option<Reading> = .None
+    pub pick: Option<Pick> = .None
+    pub step: Option<str> = .None
+    pub failed: Option<TestId> = .None
+}
+
+pub struct Trail {
+    /// `.None` until someone is signed in, and once its space is gone.
+    pub at: Option<Stop> = .None
+    pub back: Vec<Stop> = []
+    pub ahead: Vec<Stop> = []
+    /// How often a key moved to another file, and whether the last one is only being passed.
+    pub steps: u64 = 0
+    pub passing: bool = false
+}
+
+/// `Settled` is a move nobody asked for, such as another file because the one on screen is gone.
+@derive(Copy, Eq)
+pub enum Course { Went, Stepped, Settled }
+
+pub fn course_of(m: Msg) -> Course { match m { .Step { .. } => .Stepped, .Answer { .. } | .Push { .. } | .Travel { .. } => .Settled, _ => .Went } }
+
+priv fn same_code(a: Option<Reading>, b: Option<Reading>) -> bool {
+    match a { .Some(x) => match b { .Some(y) => x.key() == y.key() && x.line == y.line, .None => false }, .None => b is .None }
+}
+
+pub fn Stop.is_same(a: Stop, b: Stop) -> bool {
+    a.space == b.space && a.section == b.section && a.id == b.id && a.tab == b.tab && a.compare == b.compare && a.file == b.file && same_code(a.reading, b.reading) && a.step == b.step && a.failed == b.failed
+}
+
+priv fn Stop.is_empty(p: Stop) -> bool { p.id == 0 && !(p.section is .board) }
+
+pub fn Trail.go(mut t: Trail, move to: Stop, course: Course) {
+    let .Some(was) = std.mem.replace(mut t.at, .Some(to.clone())) else { return }
+    if to.is_same(was) { return }
+    let beside = to.space == was.space && to.section == was.section
+    let replaces = match course {
+        .Went => false
+        .Stepped => t.passing
+        .Settled => beside && to.id == was.id
+    } || was.is_empty() && beside
+    if !replaces { push_stop(mut t.back, move was) }
+    if !t.back.is_empty() && t.back[t.back.len() - 1].is_same(to) { let _ = t.back.try_pop() }
+    if !replaces || !(course is .Settled) { t.ahead = [] }
+    if course is .Stepped { t.steps += 1; t.passing = true } else if !(course is .Settled) { t.passing = false }
+}
+
+priv fn push_stop(mut all: Vec<Stop>, move p: Stop) {
+    all.push(move p)
+    if all.len() > MOST_STOPS { let _ = all.try_remove(0) }
+}
+
+/// Goes to one of the places on a side, and forgets those between that no longer lead anywhere.
+priv fn Trail.turn(mut t: Trail, forward: bool, at: u64) -> Stop {
+    let to = if forward { t.ahead[at].clone() } else { t.back[at].clone() }
+    if forward { t.ahead.truncate(at) } else { t.back.truncate(at) }
+    if std.mem.replace(mut t.at, .Some(to.clone())) is .Some(was) { if forward { push_stop(mut t.back, was.clone()) } else { push_stop(mut t.ahead, was.clone()) } }
+    t.passing = false
+    to
+}
+
+pub fn Trail.forget(mut t: Trail, space: str) {
+    t.back.retain({ p => p.space != space })
+    t.ahead.retain({ p => p.space != space })
+    if t.at is .Some(p) { if p.space == space { t.at = .None } }
+}
+
+pub fn State.stop(s: State) -> Stop {
+    let space = s.net.space.clone()
+    match s.section {
+        .prs => match s.pr { .Some(p) => Stop { space, id: p.id, tab: p.tab, compare: p.compare.clone(), file: p.file.clone(), reading: p.reading.clone(), pick: p.pick.clone() }, .None => Stop { space } },
+        .pipelines => match s.run { .Some(r) => Stop { space, section: .pipelines, id: r.id, step: r.step.clone(), failed: r.failed }, .None => Stop { space, section: .pipelines } },
+        .board => Stop { space, section: .board, id: match s.ticket { .Some(t) => t.id, .None => 0 } }
+    }
+}
+
+pub fn State.remember(mut s: State, course: Course) {
+    if !(s.phase is .In) { s.trail = Trail {}; return }
+    let now = s.stop()
+    s.trail.go(move now, course)
+}
+
+priv fn State.reaches(s: State, p: Stop) -> bool {
+    if s.space_at(p.space) is .None || s.trail.at is .Some(at) && p.is_same(at) { return false }
+    if !(p.section is .board) { return true }
+    if p.space == s.net.space { return s.has_board() }
+    match s.shelf.find_index({ x => x.id == p.space }) { .Some(i) => s.shelf[i].view.has_board(), .None => false }
+}
+
+/// The nearest place on a side that can still be shown.
+pub fn State.leads(s: State, forward: bool) -> Option<u64> {
+    let side = if forward { s.trail.ahead } else { s.trail.back }
+    let i = side.len()
+    while i > 0 { i -= 1; if s.reaches(side[i]) { return .Some(i) } }
+    .None
+}
+
+pub fn State.can_travel(s: State, forward: bool) -> bool { s.phase is .In && s.sheets.is_empty() && s.carry is .None && s.leads(forward) is .Some(_) }
+
+pub fn travel(mut s: State, forward: bool) {
+    if !s.can_travel(forward) { return }
+    let .Some(at) = s.leads(forward) else { return }
+    let to = s.trail.turn(forward, at)
+    s.menu = .None
+    if to.section != s.section { s.over_list = false }
+    if to.space != s.net.space { go_space(mut s, to.space) }
+    s.swipe = .None
+    if to.section != s.section { s.filtering = false; s.finding = false }
+    match to.section {
+        .prs => return_to_pr(mut s, to),
+        .pipelines => return_to_run(mut s, to),
+        .board => if to.id > 0 { open_ticket(mut s, to.id) } else { show_board(mut s); s.ticket = .None }
+    }
+}
+
+priv fn return_to_pr(mut s: State, to: Stop) {
+    if to.id == 0 { s.section = .prs; put_away_pr(mut s); return }
+    open_pr(mut s, to.id)
+    stop_reading(mut s)
+    let writes = s.areas.contains_str("new:${to.id}")
+    let other = false
+    edit(mut s.pr, { mut p =>
+        other = p.compare != to.compare
+        p.tab = to.tab
+        p.compare = to.compare.clone()
+        p.file = to.file.clone()
+        if !other && p.files.value is .Some(_) && p.file_at() is .None { p.file = .None }
+        p.pick = if writes { to.pick.clone() } else { .None }
+        p.marks += 1
+    })
+    s.leap(.Kept)
+    if other { s.load_files() } else { load_shown(mut s); s.load_snippets() }
+    if to.reading is .Some(r) { read_code(mut s, Reading { kept: true, ..r.clone() }) }
+}
+
+priv fn return_to_run(mut s: State, to: Stop) {
+    if to.id == 0 { s.section = .pipelines; s.run = .None; return }
+    open_run(mut s, to.id)
+    edit(mut s.run, { mut r => r.step = to.step.clone(); r.failed = to.failed })
+    s.leap(.Kept)
+    s.load_log()
+    s.load_test()
+}

@@ -42,6 +42,8 @@ priv fn keys(look: Look, mut v: ui.View<Msg>, s: State) {
     v.key(.Char('1'), cmd, .Section { to: .prs })
     v.key(.Char('2'), cmd, .Section { to: .pipelines })
     if s.has_board() { v.key(.Char('3'), cmd, .Section { to: .board }) }
+    v.key(.Char('['), cmd, .Travel { forward: false })
+    v.key(.Char(']'), cmd, .Travel { forward: true })
     v.key(.Char('s'), ui.Mods { cmd: true, ctrl: true }, .Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } })
     if s.section is .board && s.undo is .Some(_) && typing.is_empty() && !s.filtering { v.key(.Char('z'), cmd, .UndoMove) }
     let reviews = s.section is .prs && s.pr is .Some(_)
@@ -71,7 +73,7 @@ priv fn bar_button(look: Look, mut v: ui.View<Msg>, key: str, icon: str, name: s
         if !off { v.on_click(move msg) }
         symbol(mut v, "icon", icon, 14.5, if off { p.bar_muted.with_alpha(0.45) } else { p.bar_muted })
     }
-    v.describe(0u8, name)
+    v.describe(if off { ui.DISABLED } else { 0u8 }, name)
 }
 
 priv fn draw_bar(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
@@ -87,16 +89,20 @@ priv fn draw_bar(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     let lights = LIGHTS / s.zoom()
     let right = if inside { 30.0 + 4.0 + 30.0 + 10.0 + (if phone { 34.0 } else { 0.0 }) + (if ago.is_empty() { 0.0 } else { look.widths.of(ago, regular(SMALL)) + 8.0 }) } else { 0.0 }
     let switch: Option<SpaceButton> = if inside { s.space_button(mut look) } else { .None }
-    let left = if inside { lights + (match switch { .Some(b) => b.wide + 4.0, .None => 0.0 }) + 30.0 + 4.0 + picker } else { lights }
+    let left = if inside { lights + (match switch { .Some(b) => b.wide + 4.0, .None => 0.0 }) + 3.0 * 34.0 + picker } else { lights }
     let open = s.menu is .Some(_)
     look.bar = if open { BarRoom {} } else { BarRoom { left: 0.0, left_w: lights, right: left, right_w: std.num.max(wide - left - right, 0.0) } }
     v.stack("bar", ui.Box { w: .Fill, h: .Fixed(s.bar_tall()), style: v.style(ui.Style { bg: .Some(p.bar) }) }) { mut v =>
         if inside {
-            v.row("where", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 7.0 }) { mut v => whereabouts(mut look, mut v, s, wide - 2.0 * std.num.max(left, right) - 24.0) }
+            let centred = wide - 2.0 * std.num.max(left, right) - 24.0
+            let (from, to): (f32, f32) = if centred < 240.0 { (left, right) } else { (0.0, 0.0) }
+            v.row("where", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 7.0, pad: inset(from, 0.0, to, 0.0) }) { mut v => whereabouts(mut look, mut v, s, if from > 0.0 { wide - left - right - 24.0 } else { centred }) }
             v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: inset(lights, 0.0, 10.0, 0.0), gap: 4.0 }) { mut v =>
                 if switch is .Some(b) { draw_space_button(look, mut v, s, b) }
                 let has = match s.section { .prs => s.pr is .Some(_), .pipelines => s.run is .Some(_), .board => false }
                 bar_button(look, mut v, "side", if s.prefs.listOpen { "sidebar-expand" } else { "sidebar-collapse" }, if s.prefs.listOpen { "Hide list" } else { "Show list" }, .Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } }, !has)
+                bar_button(look, mut v, "back", "chevron-left", "Back", .Travel { forward: false }, s.leads(false) is .None)
+                bar_button(look, mut v, "forward", "chevron-right", "Forward", .Travel { forward: true }, s.leads(true) is .None)
                 v.row("repos", ui.Box { w: .Fixed(picker), h: .Fixed(30.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(if picks { p.bar_hover } else { clear() }), pressed_bg: .Some(if picks { p.bar_hover } else { clear() }), radius: 7.0 }) }) { mut v =>
                     symbol(mut v, "book", if board { "project" } else { "repo" }, 13.0, p.bar_muted)
                     say(mut v, "name", picked, semibold(BODY), p.bar_text)

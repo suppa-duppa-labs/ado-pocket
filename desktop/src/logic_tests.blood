@@ -1632,3 +1632,156 @@ test "pressing a person to mention keeps the list, and typing goes on behind the
     write_in(mut s, area, "- done")
     assert s.area(area) == "Ask @Lee Park - done" && s.typing() == area
 }
+
+priv fn goes(mut s: State, all: Vec<Msg>) { for m in all { let c = ui.Cmds.new<Msg>(); update(mut s, m.clone(), mut c) } }
+priv fn back(mut s: State) { goes(mut s, [.Travel { forward: false }]) }
+priv fn forward(mut s: State) { goes(mut s, [.Travel { forward: true }]) }
+priv fn came(mut s: State, move ask: Ask, status: i32, body: str) { goes(mut s, [.Answer { space: s.net.space.clone(), ask, status, body: std.bytes.of_str(body) }]) }
+
+/// What is on screen, in the words of an address.
+priv fn stopped_at(s: State) -> str {
+    let p = s.stop()
+    let deeper = match p.section {
+        .prs => match p.reading { .Some(r) => " reads ${r.path}", .None => match p.file { .Some(f) => " $f", .None => "" } },
+        .pipelines => match p.step { .Some(x) => " $x", .None => "" },
+        .board => ""
+    }
+    let section = match p.section { .prs => "prs", .pipelines => "pipelines", .board => "board" }
+    "$section ${p.id}$deeper"
+}
+
+priv const THREE: str = "{\"base\":\"def\",\"head\":\"abc\",\"files\":[${a_file("a")},${a_file("b")},${a_file("c")}]}"
+priv fn a_file(name: str) -> str { "{\"path\":\"$name\",\"status\":\"modified\",\"oldSha\":\"o$name\",\"newSha\":\"n$name\",\"additions\":1,\"deletions\":1,\"binary\":false,\"viewed\":false}" }
+
+priv fn in_files(id: u64) -> State {
+    let s = signed_in()
+    goes(mut s, [.OpenPr { id }])
+    came(mut s, .Pr { id }, 200, detail(id, APPROVED))
+    came(mut s, .Files { pr: id, compare: Compare {} }, 200, THREE)
+    s
+}
+
+test "back and forward go through what was open, and a new place drops what was ahead" {
+    let s = with_board()
+    goes(mut s, [.Section { to: .prs }, .OpenPr { id: 5 }, .Side { to: .commits }, .OpenPr { id: 6 }, .Section { to: .pipelines }, .OpenRun { id: 30 }, .OpenStep { step: "x" }, .OpenTicket { id: 11 }, .CloseTicket])
+    let seen: Vec<str> = []
+    while s.can_travel(false) { back(mut s); seen.push(stopped_at(s)) }
+    assert seen == ["board 11", "pipelines 30 x", "pipelines 30", "prs 6", "prs 5", "prs 5"]
+    assert s.pr is .Some(p) && p.tab is .changes
+    forward(mut s)
+    assert s.pr is .Some(p) && p.tab is .commits
+    forward(mut s)
+    assert stopped_at(s) == "prs 6" && s.can_travel(true)
+    goes(mut s, [.OpenRun { id: 31 }])
+    assert !s.can_travel(true)
+    back(mut s)
+    assert stopped_at(s) == "prs 6"
+}
+
+test "files passed with the keyboard leave no place behind, one that was rested on does" {
+    let s = in_files(5)
+    goes(mut s, [.Step { down: true }, .Step { down: true }, .Step { down: true }])
+    assert stopped_at(s) == "prs 5 c"
+    back(mut s)
+    assert stopped_at(s) == "prs 5"
+    goes(mut s, [.Step { down: true }, .Rested { step: s.trail.steps + 1 }, .Step { down: true }, .Step { down: true }])
+    back(mut s)
+    assert stopped_at(s) == "prs 5 a"
+    back(mut s)
+    assert stopped_at(s) == "prs 5"
+}
+
+test "going back shows the comment that was being written, and a file where it was left" {
+    let s = in_files(5)
+    let pick = Pick { path: "a", side: .right, anchor: 2, start: 2, end: 2, writing: true }
+    goes(mut s, [.OpenFile { path: "a" }, .Pick { pick: .Some(pick.clone()) }, .Area { name: "new:5", edit: .Pasted { text: "Half a thought" } }, .OpenFile { path: "b" }, .Read { to: Reading { path: "whole", commit: "abc" } }, .OpenPr { id: 6 }])
+    back(mut s)
+    assert stopped_at(s) == "prs 5 reads whole" && s.pr is .Some(p) && p.reading is .Some(r) && r.kept
+    back(mut s)
+    back(mut s)
+    assert stopped_at(s) == "prs 5 a" && s.area("new:5") == "Half a thought" && s.jump is .Kept
+    assert s.pr is .Some(p) && p.pick == .Some(pick)
+    forward(mut s)
+    goes(mut s, [.Unwrite { area: "new:5" }])
+    back(mut s)
+    assert s.pr is .Some(p) && p.pick is .None
+}
+
+test "a place that is gone or cannot be loaded leaves the others within reach" {
+    let s = with_board()
+    goes(mut s, [.Nothing, .OpenRun { id: 30 }, .OpenTicket { id: 11 }, .OpenPr { id: 5 }, .OpenPr { id: 6 }])
+    back(mut s)
+    came(mut s, .Pr { id: 5 }, 404, "{\"error\":\"Not found\"}")
+    assert s.can_travel(false) && s.can_travel(true)
+    came(mut s, .Teams, 200, "[]")
+    back(mut s)
+    assert stopped_at(s) == "pipelines 30" && !s.can_travel(false)
+    forward(mut s)
+    forward(mut s)
+    assert stopped_at(s) == "prs 6"
+
+    let files = in_files(5)
+    goes(mut files, [.OpenFile { path: "c" }, .OpenFile { path: "a" }])
+    came(mut files, .Files { pr: 5, compare: Compare {} }, 200, CHANGED)
+    assert stopped_at(files) == "prs 5 src/a.ts"
+    back(mut files)
+    assert stopped_at(files) == "prs 5"
+    back(mut files)
+    assert !files.can_travel(false)
+}
+
+test "a link and a notification are one place each, also when they lead into a file" {
+    let s = in_shop()
+    goes(mut s, [.Nothing, .OpenRun { id: 30 }, .Clicked { path: "/pr/5/changes/src/a.ts" }])
+    assert stopped_at(s) == "prs 5 src/a.ts"
+    back(mut s)
+    assert stopped_at(s) == "pipelines 30"
+    goes(mut s, [.Link { url: "$SHOP/_git/app/pullrequest/6" }])
+    assert stopped_at(s) == "prs 6"
+    back(mut s)
+    assert stopped_at(s) == "pipelines 30" && s.trail.back.len() == 1
+}
+
+test "back waits for an open dialog, closes a menu, and forgets everything with the account" {
+    let s = in_files(5)
+    goes(mut s, [.OpenPr { id: 6 }, .Open { sheet: .Settings }, .Travel { forward: false }])
+    assert stopped_at(s) == "prs 6"
+    goes(mut s, [.Close, .OpenMenu { at: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, menu: .Pr }, .Travel { forward: false }])
+    assert stopped_at(s) == "prs 5" && s.menu is .None
+    for id in 10..100 { goes(mut s, [.OpenPr { id }]) }
+    assert s.trail.back.len() == 50
+    s.leave("")
+    goes(mut s, [.Nothing])
+    s.enter()
+    gets_in(mut s)
+    goes(mut s, [.Nothing])
+    assert !s.can_travel(false) && !s.can_travel(true)
+}
+
+test "a column goes back to where each thing on it was left" {
+    let (marks, reel) = (Bookmarks {}, Reel.new())
+    let none: [u64; 0] = []
+    reel.follow(Wheel {}, 100.0)
+    assert marks.turn("a", reel, none) is .None
+    reel.fill([20.0 for _ in 0..50])
+    reel.go(310.0)
+    assert marks.turn("b", reel, none) is .None
+    reel.fill([20.0 for _ in 0..10])
+    reel.go(40.0)
+    let left = marks.turn("a", reel, none)
+    reel.fill([30.0 for _ in 0..50])
+    if left is .Some(place) { reel.go_back(place, none) }
+    assert reel.y == 465.0
+}
+
+test "filters and order are no places, and going back leaves them as they are" {
+    let s = with_board()
+    goes(mut s, [.OpenTicket { id: 11 }, .OpenPr { id: 5 }, .OpenPr { id: 6 }])
+    let stops = s.trail.back.len()
+    goes(mut s, [.Change { prefs: Prefs { prFilters: [.ready], prOrder: .activity, ..s.prefs.clone() } }, .OverList { on: true }])
+    assert s.trail.back.len() == stops
+    back(mut s)
+    assert stopped_at(s) == "prs 5" && s.over_list && s.prefs.prFilters == [.ready] && s.prefs.prOrder is .activity
+    back(mut s)
+    assert stopped_at(s) == "board 11" && !s.over_list
+}

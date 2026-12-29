@@ -60,6 +60,7 @@ There are two ways to sign in:
 It also needs Git, and offers to install Apple's when there is none.
 The app says so when there is a newer version, and installs it when you choose to.
 Closing the window leaves it running for notifications; quit it with ⌘Q.
+The arrows in the title bar, ⌘[ and ⌘] go back to what was open before and forward again, as do the side buttons of a mouse.
 
 ## Open links in the Mac app
 

@@ -29,6 +29,7 @@ pub struct ReelPlace { part: u64, share: f32, ended: bool }
 
 priv fn Reel.span(r: Reel, starts: [u64], part: u64) -> (f32, f32) {
     if starts.is_empty() { return (r.top(part), r.top(part + 1)) }
+    let part = std.num.min(part, starts.len() - 1)
     (r.top(starts[part]), if part + 1 < starts.len() { r.top(starts[part + 1]) } else { r.tall() })
 }
 
@@ -43,6 +44,18 @@ pub fn Reel.place(r: Reel, starts: [u64]) -> ReelPlace {
 pub fn Reel.go_back(mut r: Reel, place: ReelPlace, starts: [u64]) {
     let (top, end) = r.span(starts, place.part)
     r.y = if place.ended { r.tall() } else { top + place.share * (end - top) }
+}
+
+/// Where everything a reel has shown was left.
+pub struct Bookmarks { priv on: str = "", priv left: Vec<(str, ReelPlace)> = [] }
+
+/// To call before the reel is filled with what is on `to`; answers where that was left.
+pub fn Bookmarks.turn(mut b: Bookmarks, to: str, reel: Reel, starts: [u64]) -> Option<ReelPlace> {
+    if b.on == to { return .Some(reel.place(starts)) }
+    let was = std.mem.replace(mut b.on, to.clone())
+    if !was.is_empty() { b.left.retain({ x => x.0 != was }); b.left.push((was, reel.place(starts))) }
+    if b.left.len() > 100 { let _ = b.left.try_remove(0) }
+    match b.left.find_index({ x => x.0 == to }) { .Some(i) => .Some(b.left[i].1), .None => .None }
 }
 
 pub fn Reel.follow(mut r: Reel, wheel: Wheel, view: f32) {
