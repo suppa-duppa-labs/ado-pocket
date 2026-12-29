@@ -51,7 +51,7 @@ export function NewRun({ seed, onClose }: { seed: RunSeed; onClose: () => void }
       });
       queryClient.invalidateQueries({ queryKey: ['runs'] });
       dismissSheet();
-      navigation.navigate(paths.run(id));
+      navigation.navigate(paths.run(id), { arrived: navigation.snapshot().route.pr !== null });
     } catch (e) {
       toast.error((e as Error).message);
       setBusy(false);
