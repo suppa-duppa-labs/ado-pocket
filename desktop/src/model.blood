@@ -9,6 +9,8 @@ pub enum Strategy { noFastForward, squash, rebase, rebaseMerge }
 @derive(Copy, Eq, Show, std.Json)
 pub enum ThreadStatus { active, pending, fixed, wontFix, closed, byDesign, unknown }
 @derive(Copy, Eq, Show, std.Json)
+pub enum MergeState { clean, conflicts, checking, unknown }
+@derive(Copy, Eq, Show, std.Json)
 pub enum CheckState { passed, failed, running, waiting }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Side { left, right }
@@ -177,6 +179,8 @@ pub struct PrDetail {
     pub timeline: Vec<TimelineEvent>
     pub workItems: Vec<WorkItem>
     pub labels: Vec<str>
+    /// Nothing from a server older than the app.
+    pub mergeState: Option<MergeState> = .None
     pub conflictFiles: Vec<str>
     pub canMerge: bool = false
     pub canEdit: bool = false

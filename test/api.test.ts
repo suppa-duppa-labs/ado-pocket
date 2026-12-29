@@ -6,7 +6,7 @@ import { ado, origin } from './env';
 import { ana, me, PROJECT_NAME, REPO } from './fake-ado';
 import { harness } from './harness';
 
-const { alerts, push, watcher, cookie, request, close } = harness('data');
+const { alerts, events, push, watcher, cookie, request, close } = harness('data');
 
 afterAll(close);
 beforeEach(() => {
@@ -359,6 +359,35 @@ test('alerts only about what needs me, once', async () => {
   expect(await unread()).toEqual([104, 103, 101]);
   await ok('POST', '/prs/104/seen');
   expect(await unread()).toEqual([103, 101]);
+});
+
+test('says what Azure DevOps knows about conflicts, and tells a page when that changes', async () => {
+  const pr = ado.state.prs.get(103);
+  if (!pr) throw new Error('103 is missing');
+  for (const [status, state] of [
+    ['conflicts', 'conflicts'],
+    ['notSet', 'checking'],
+    ['failure', 'unknown'],
+    ['rejectedByPolicy', 'unknown'],
+    ['succeeded', 'clean'],
+  ] as const) {
+    pr.mergeStatus = status;
+    expect((await detail(103)).mergeState).toBe(state);
+  }
+  await watcher.refresh();
+  await ok('POST', '/prs/103/restart-merge');
+  expect((await detail(103)).mergeState).toBe('checking');
+  await watcher.refresh();
+
+  const told: number[] = [];
+  const stop = events.subscribe((e) => e.type === 'pr' && told.push(e.id));
+  await watcher.refresh();
+  expect(told).toEqual([]);
+  pr.mergeStatus = 'succeeded';
+  await watcher.refresh();
+  await watcher.refresh();
+  stop();
+  expect(told).toEqual([103]);
 });
 
 test('lists the alerts sent while a phone was away, the latest of each', async () => {

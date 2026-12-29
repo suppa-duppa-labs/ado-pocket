@@ -69,6 +69,11 @@ test "signing in keeps the token, and a refused code says why" {
     assert asked(s, "/api/prs?status=active")
 }
 
+test "what a pull request says about conflicts is read, and is nothing from an older server" {
+    assert showing(5, "\"mergeState\":\"checking\",$APPROVED").pr is .Some(p) && p.detail.value is .Some(d) && d.mergeState is .Some(x) && x == .checking
+    assert showing(5, APPROVED).pr is .Some(p) && p.detail.value is .Some(d) && d.mergeState is .None
+}
+
 test "a session that ended signs out but keeps what was written" {
     let s = showing(5, APPROVED)
     write_in(mut s, "general:5", "Half a thought")

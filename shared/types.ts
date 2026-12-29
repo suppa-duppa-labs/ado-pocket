@@ -94,6 +94,9 @@ export type CompletionDefaults = {
   message: string;
 };
 
+/** `unknown` is when Azure DevOps tried and could not tell. */
+export type MergeState = 'clean' | 'conflicts' | 'checking' | 'unknown';
+
 export type PrDetail = PrSummary & {
   description: string;
   baseSha: string;
@@ -104,6 +107,7 @@ export type PrDetail = PrSummary & {
   timeline: TimelineEvent[];
   workItems: WorkItem[];
   labels: string[];
+  mergeState: MergeState;
   conflictFiles: string[];
   canMerge: boolean;
   canEdit: boolean;

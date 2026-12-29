@@ -499,6 +499,7 @@ pub enum Order {
     /// Puts the keyboard in a composer or, as `field:NAME`, in a field.
     Focus { area: str }
     ShowTalk
+    ShowConflicts
     Show
     Look
     Permission { ask: bool }
@@ -626,6 +627,7 @@ pub enum Msg {
     Pressing { on: bool }
     WidestTicket { from: f32, room: f32 }
     ShowTalk
+    ShowConflicts
     Slide { column: str, by: f32, over: Option<(f32, f32)> = .None }
     Drag { column: str, by: Option<f32> }
     OverBoard { at: Option<(f32, f32)> }

@@ -58,10 +58,11 @@ Bun.serve({
       ado.boards.addComment(Number(ticket), ana, says);
     }
     if (url.pathname === '/edit') {
-      const { pr, draft, status, refusal } = Object.fromEntries(url.searchParams);
+      const { pr, draft, status, merge, refusal } = Object.fromEntries(url.searchParams);
       const found = ado.state.prs.get(Number(pr));
       if (found && draft) found.isDraft = draft === 'true';
       if (found && status) found.status = status as 'completed';
+      if (found && merge) found.mergeStatus = merge;
       if (refusal) {
         const path = new RegExp(`^PATCH .*pullRequests/${pr}$`);
         ado.state.failNext = { path, status: 403, message: refusal };

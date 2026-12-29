@@ -9,7 +9,10 @@ type App = {
   writes: () => Promise<Write[]>;
   deny: (...permissions: number[]) => Promise<unknown>;
   commit: (branch: string, paths: string | string[], lines?: number) => Promise<unknown>;
-  editPr: (pr: number, how: { draft?: string; status?: string; refusal?: string }) => Promise<unknown>;
+  editPr: (
+    pr: number,
+    how: { draft?: string; status?: string; merge?: string; refusal?: string },
+  ) => Promise<unknown>;
   boardAccess: (access: 'refused' | 'off' | 'reader') => Promise<unknown>;
   loseAnswers: (lost: boolean) => Promise<unknown>;
   addMany: () => Promise<unknown>;

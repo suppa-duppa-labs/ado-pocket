@@ -2646,6 +2646,9 @@ button.failed-tests-more:hover {
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
+.conversation .notice {
+  scroll-margin-block: 12px;
+}
 .notice ul {
   margin-top: 4px;
   font: var(--text-caption) / 1.6 var(--mono);
@@ -2677,6 +2680,12 @@ button.failed-tests-more:hover {
   align-items: center;
   gap: 8px;
   min-height: 28px;
+}
+.detail li > button.ellipsis {
+  color: var(--link);
+}
+.detail li > button.ellipsis:hover {
+  text-decoration: underline;
 }
 .detail li > .ellipsis,
 .detail li > .clamp {

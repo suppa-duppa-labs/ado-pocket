@@ -227,7 +227,8 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
         .Relaunch => { save(mut s, g); Mac.relaunch(); r.request_quit() }
         .Notify { title, body, path } => if g.live { let _ = try ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone(), identifier: .Some(path.clone()) }) }
         .Focus { area } => if look.spots.lookup_str(area) is .Some(id) { post(mut r, mut s, .FocusAt { id }) } else { s.later.push((area.clone(), 3)) }
-        .ShowTalk => g.fit.reach = true
+        .ShowTalk => g.fit.reach = "talk"
+        .ShowConflicts => g.fit.reach = "conflicts"
         .Show => if g.live { Mac.show() }
         .Look => if !g.feed.is_empty() { s.net.ask(.Feed, "GET", FEED) }
         .Permission { ask } => if g.live { Mac.permission(if ask { 1 } else { 0 }) }

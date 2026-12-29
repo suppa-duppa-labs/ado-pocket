@@ -120,6 +120,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .TicketWidth { to } => s.prefs.ticketWidth = to
         .WidestTicket { from, room } => toggle_widest(mut s, from, room)
         .ShowTalk => s.orders.push(.ShowTalk)
+        .ShowConflicts => s.orders.push(.ShowConflicts)
         .Slide { column, by, over } => { let at = s.slide(column); s.slides.insert(column.clone(), Wheel { y: at.y + by }); s.over_board = over }
         .OverBoard { at } => s.over_board = at
         .Drag { column, by } => { let at = s.slide(column); s.slides.insert(column.clone(), Wheel { y: at.y, drag: by }) }

@@ -3,6 +3,7 @@ import type {
   CheckState,
   Comment,
   Group,
+  MergeState,
   MergeStrategy,
   Person,
   PrSummary,
@@ -40,6 +41,16 @@ export function classify(pr: Pick<RawPr, 'createdBy' | 'reviewers'>, me: Me): Gr
   const asked = pr.reviewers.some((r) => r.id === me.id || (r.isContainer && me.teams.includes(r.id)));
   return asked ? 'review' : 'other';
 }
+
+const mergeStates: Record<string, MergeState> = {
+  succeeded: 'clean',
+  conflicts: 'conflicts',
+  queued: 'checking',
+  notSet: 'checking',
+};
+
+export const mergeState = ({ mergeStatus = 'notSet' }: RawPr): MergeState =>
+  mergeStates[mergeStatus] ?? 'unknown';
 
 export function summary(
   pr: RawPr,

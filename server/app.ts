@@ -406,7 +406,9 @@ export function createApp(deps: Deps) {
   app.get('/api/prs/:id', async (c) => {
     const ref = await prRef(c.req.param('id'));
     const me = await api.whoAmI();
-    return c.json(await api.detail(ref, me, store.unread().has(ref.id), mergeDefaults(ref.repoId)));
+    const pr = await api.detail(ref, me, store.unread().has(ref.id), mergeDefaults(ref.repoId));
+    watcher.showed(pr);
+    return c.json(pr);
   });
   app.get('/api/prs/:id/runs', async (c) =>
     c.json(await runs.forPr(await api.rawPr(await prRef(c.req.param('id'))))),

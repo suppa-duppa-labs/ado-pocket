@@ -14,8 +14,8 @@ pub struct Fitting {
     pub size: u32 = USUAL
     priv spots: Vec<Spot> = []
     priv frames: u64 = 0
-    /// Asks to bring the comments of the ticket to the top.
-    pub reach: bool = false
+    /// The part of a ticket or a pull request to bring to the top, or into view for the conflicts.
+    pub reach: str = ""
     priv ticket: TicketFit = TicketFit {}
 }
 
@@ -87,7 +87,7 @@ pub fn fit_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, look: Look
 
 /// Gives a ticket the width asked for. What is read and written in it stays where it is.
 pub fn fit_ticket(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost } {
-    if look.ticket == s.prefs.ticketWidth && !g.fit.ticket.waits && !g.fit.reach { return }
+    if look.ticket == s.prefs.ticketWidth && !g.fit.ticket.waits && g.fit.reach.is_empty() { return }
     let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
     let taken = r.take_slot(at)
     let .Some(w) = move taken else { return }
@@ -105,8 +105,8 @@ pub fn fit_ticket(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
         g.fit.ticket.waits = true
         g.fit.ticket.frames = w.session.scene.frames
     } else {
-        g.fit.reach = false
-        if part_of(w.session.scene, look, "talk", 0) is .Some(i) { bring(mut w.session.scene, look, STORY, i, 20.0) }
+        let name = std.mem.replace(mut g.fit.reach, "")
+        if part_of(w.session.scene, look, name, 0) is .Some(i) { if name == "talk" || !in_view(w.session.scene, look, i) { bring(mut w.session.scene, look, "talk-list", i, 20.0) } }
     }
     w.session.invalidate()
     r.restore_slot(at, move w)
@@ -184,6 +184,14 @@ priv fn bring(mut scene: ui.Scene<Msg>, look: Look, page: str, part: u64, under:
     let to = row.y - frame.y - std.num.min(under, std.num.max(view - row.h, 0.0))
     let _ = scene.eph.scroll_by(list, to - scene.eph.scroll_of(list), most, scene.now_ns)
     scene.scroll_moved = true
+}
+
+priv fn in_view(scene: ui.Scene<Msg>, look: Look, part: u64) -> bool {
+    let .Some(list) = look.spots.lookup_str("talk-list") else { return false }
+    let .Some(i) = node_of(scene, list) else { return false }
+    let (frame, row) = (scene.slab.laid.target[i], scene.slab.laid.target[part])
+    let top = row.y - frame.y - scene.eph.scroll_of(list)
+    top >= 0.0 && top + row.h <= frame.h
 }
 
 pub fn node_of(scene: ui.Scene<Msg>, id: ui.Id) -> Option<u64> { scene.slab.v.decl.id.find_index({ x => x == id }) }

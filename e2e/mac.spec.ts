@@ -167,6 +167,39 @@ test('cannot merge while there are conflicts', async ({ app }) => {
   await expect(sheet.getByRole('button', { name: 'Bypass and merge' })).toBeDisabled();
 });
 
+test('says in the checks whether there are conflicts', async ({ app }) => {
+  const page = await app.open('/pr/102');
+  const checks = page.locator('.detail', { hasText: 'Checks' }).getByRole('listitem');
+  const refresh = () => page.evaluate(() => fetch('/api/refresh', { method: 'POST' }));
+  await expect(checks.last()).toHaveText('No conflicts');
+  await expect(checks.last().getByLabel('Passed')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Pull request', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Check for conflicts again' }).click();
+  await expect(checks.last()).toHaveText('Checking for conflicts');
+  await expect(checks.last().getByLabel('Running')).toBeVisible();
+
+  await app.editPr(102, { merge: 'failure' });
+  await refresh();
+  await expect(checks.last()).toHaveText('Could not check for conflicts');
+
+  await app.editPr(102, { merge: 'conflicts' });
+  await refresh();
+  await expect(checks.first()).toHaveText('Conflicts');
+  await expect(checks.first().getByLabel('Failed')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 400 });
+  const file = page.locator('.notice').getByText('src/values.ts');
+  await page.locator('.conversation').evaluate((el) => el.closest('.scroll')?.scrollTo(0, 9999));
+  await expect(file).not.toBeInViewport();
+  await checks.first().getByRole('button').click();
+  await expect(file).toBeInViewport();
+
+  await app.editPr(102, { status: 'abandoned' });
+  await refresh();
+  await expect(page.getByRole('heading', { name: 'Checks' })).toHaveCount(0);
+});
+
 test('moves through files and marks them viewed from the keyboard', async ({ app }) => {
   const page = await app.open('/pr/101/changes');
   await expect(page).toHaveURL(/shot\.png$/);

@@ -1,6 +1,6 @@
-import { KebabHorizontalIcon, PlusIcon, SyncIcon, XIcon } from '@primer/octicons-react';
+import { AlertIcon, KebabHorizontalIcon, PlusIcon, SyncIcon, XIcon } from '@primer/octicons-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
-import type { Person, PrDetail } from '../../../shared/types';
+import type { MergeState, Person, PrDetail } from '../../../shared/types';
 import { usePeople, usePrAction, usePrRuns } from '../api';
 import { TicketLink } from '../board/bits';
 import { StageIcons } from '../pipelines/RunList';
@@ -42,17 +42,44 @@ export function Section({
 
 type Adding = 'person' | 'item' | 'label' | null;
 
-export function Details({ pr }: { pr: PrDetail }) {
+function MergeRow({ state, onConflicts }: { state: MergeState; onConflicts: () => void }) {
+  if (state === 'conflicts')
+    return (
+      <li>
+        <CheckIconFor state="failed" />
+        <button type="button" className="ellipsis" onClick={onConflicts}>
+          Conflicts
+        </button>
+      </li>
+    );
+  if (state === 'unknown')
+    return (
+      <li>
+        <AlertIcon className="tone-warn" />
+        <span className="ellipsis">Could not check for conflicts</span>
+      </li>
+    );
+  return (
+    <li>
+      <CheckIconFor state={state === 'clean' ? 'passed' : 'running'} />
+      <span className="ellipsis">{state === 'clean' ? 'No conflicts' : 'Checking for conflicts'}</span>
+    </li>
+  );
+}
+
+export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => void }) {
   const act = usePrAction(pr.id);
   const [adding, setAdding] = useKept<Adding>(`adding/${pr.id}`, null);
   const runs = usePrRuns(pr.id).data ?? [];
   const open = pr.status === 'active';
   const close = () => setAdding(null);
+  const merge = <MergeRow state={pr.mergeState} onConflicts={onConflicts} />;
   return (
     <aside className="details">
-      {open && pr.checks.length > 0 && (
+      {open && (
         <Section title="Checks">
           <ul>
+            {pr.conflicts && merge}
             {pr.checks.map((c) => (
               <li key={c.id}>
                 <CheckIconFor state={c.state} />
@@ -79,6 +106,7 @@ export function Details({ pr }: { pr: PrDetail }) {
                 )}
               </li>
             ))}
+            {!pr.conflicts && merge}
           </ul>
         </Section>
       )}

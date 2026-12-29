@@ -21,6 +21,7 @@ import {
   lastActivity,
   lastReviewedUpdate,
   type Me,
+  mergeState,
   needsResolving,
   person,
   refName,
@@ -302,6 +303,7 @@ export async function detail(
     timeline: raw.map(timelineEvent).filter((e) => e !== null),
     workItems: items,
     labels: labelNames(labels),
+    mergeState: mergeState(pr),
     conflictFiles: conflicts.value.map((c) => c.conflictPath.replace(/^\//, '')),
     ...permissions,
     completion: {

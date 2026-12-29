@@ -271,6 +271,7 @@ priv fn head(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDeta
     }
     v.spacer("under", .Fill, .Fixed(12.0))
     if d.conflicts {
+        look.anchors.push(("conflicts", v.scope_id().child("conflicts")))
         notice(look, mut v, "conflicts", { mut v =>
             wrap(mut v, "what", "Conflicts in ${plural(d.conflictFiles.len(), "file")}", semibold(BODY), q.text)
             for i in 0..d.conflictFiles.len() { v.text_box("file$i", d.conflictFiles[i], .Fill, .Hug, v.style(ui.Style { font: mono(CODE), color: .Some(q.muted) })) }
@@ -292,22 +293,42 @@ pub fn section_head(look: Look, mut v: ui.View<Msg>, title: str, wide: f32, add:
     }
 }
 
+priv fn merge_row(look: Look, mut v: ui.View<Msg>, d: PrDetail, row: ui.Box) {
+    let .Some(state) = d.mergeState else { return }
+    let ink = look.inks()
+    v.row("merge", row) { mut v =>
+        match state {
+            .clean => check_icon(mut v, "icon", .passed, ink),
+            .conflicts => check_icon(mut v, "icon", .failed, ink),
+            .checking => check_icon(mut v, "icon", .running, ink),
+            .unknown => symbol(mut v, "icon", "alert", 14.0, ink.warn),
+        }
+        let text = match state { .clean => "No conflicts", .conflicts => "Conflicts", .checking => "Checking for conflicts", .unknown => "Could not check for conflicts" }
+        v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
+            if state is .conflicts { v.on_click(.ShowConflicts) }
+            fit(mut v, "text", text, regular(BODY), if state is .conflicts { look.p.link } else { look.p.text })
+        }
+    }
+}
+
 priv fn details(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
     let q = look.p
     let open = d.status is .active
     let row = ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }
-    if open && !d.checks.is_empty() {
+    if open && (d.mergeState is .Some(_) || !d.checks.is_empty()) {
         section_head(look, mut v, "Checks", wide, .None)
-        v.col("Checks-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for c in d.checks {
-            v.row("check${c.id}", row) { mut v =>
+        v.col("Checks-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v =>
+            if d.conflicts { merge_row(look, mut v, d, row) }
+            for c in d.checks { v.row("check${c.id}", row) { mut v =>
                 check_icon(mut v, "icon", c.state, look.inks())
                 v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
                     if c.run is .Some(run) { v.on_click(.OpenRun { id: run }) } else if c.url is .Some(url) { v.on_click(.Do { order: .Browse { url: url.clone() } }) }
                     fit(mut v, "text", c.name, regular(BODY), if c.run is .None && c.url is .None { q.text } else { q.link })
                 }
                 if c.canRequeue && !(c.state is .running) { icon_button(look, mut v, "again", "sync", "Run ${c.name} again", .Call { call: Call { method: "POST", path: "/api/prs/${d.id}/checks/${c.id}/requeue" } }, 24.0) }
-            }
-        } }
+            } }
+            if !d.conflicts { merge_row(look, mut v, d, row) }
+        }
     }
     if !p.runs.is_empty() {
         section_head(look, mut v, "Pipelines", wide, .None)

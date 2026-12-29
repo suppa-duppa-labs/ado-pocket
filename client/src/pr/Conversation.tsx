@@ -39,6 +39,7 @@ const stateLabel = (pr: PrDetail) =>
 
 export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null }) {
   const root = useRef<HTMLDivElement>(null);
+  const conflicts = useRef<HTMLDivElement>(null);
   const drafts = useDrafts(pr.id).data ?? [];
   const { newestFirst, size } = usePrefs();
   const reading = useStill(root, newestFirst, size);
@@ -125,7 +126,7 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
           </span>
         </div>
         {pr.conflicts && (
-          <div className="notice">
+          <div className="notice" ref={conflicts}>
             <AlertIcon className="tone-warn" />
             <div>
               <strong>Conflicts in {plural(pr.conflictFiles.length, 'file')}</strong>
@@ -145,7 +146,10 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
         )}
         {pr.description && <Markdown text={pr.description} mentions={pr.mentions} />}
       </div>
-      <Details pr={pr} />
+      <Details
+        pr={pr}
+        onConflicts={() => mover.current(() => conflicts.current?.scrollIntoView({ block: 'nearest' }))}
+      />
       <div className="timeline" data-newest={newestFirst || undefined}>
         {newestFirst ? [box, ...unposted.reverse(), ...posted] : [...posted, ...unposted, box]}
       </div>

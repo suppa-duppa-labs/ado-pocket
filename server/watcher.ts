@@ -1,4 +1,4 @@
-import type { Check, ListedPr, Thread } from '../shared/types';
+import type { Check, ListedPr, MergeState, PrDetail, Thread } from '../shared/types';
 import {
   listPrs,
   type PrRef,
@@ -9,7 +9,7 @@ import {
   reviewState,
   whoAmI,
 } from './ado/api';
-import { classify, type Me, needsResolving, summary, tagsOf } from './ado/map';
+import { classify, type Me, mergeState, needsResolving, summary, tagsOf } from './ado/map';
 import type { RawPr } from './ado/raw';
 import { type Alert, alertsFor, type Tracked, track } from './alerts';
 import type { Events } from './events';
@@ -39,6 +39,7 @@ type Deps = {
 
 export function createWatcher({ store, notify, events: { emit }, totals, search }: Deps) {
   const states = new Map<number, State>();
+  const shown = new Map<number, MergeState>();
   let active: RawPr[] = [];
   let drafts = new Set<number>();
   const edited = new Map<number, RawPr>();
@@ -101,6 +102,12 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
     for (const pr of edited.values()) place(pr);
     refreshedAt = Date.now();
     if (changed.length > 0) emit({ type: 'list' });
+    for (const pr of latest) {
+      const id = pr.pullRequestId;
+      if (!shown.has(id) || shown.get(id) === mergeState(pr)) continue;
+      shown.delete(id);
+      if (!changed.includes(id)) changed.push(id);
+    }
     for (const id of changed) emit({ type: 'pr', id });
     if (alerts.length > 0) await notify(alerts);
   }
@@ -133,6 +140,10 @@ export function createWatcher({ store, notify, events: { emit }, totals, search 
           tags: tagsOf(pr),
         };
       });
+    },
+    /** Remembers what a page says about conflicts, so that it hears when Azure DevOps says otherwise. */
+    showed({ id, mergeState }: Pick<PrDetail, 'id' | 'mergeState'>) {
+      shown.set(id, mergeState);
     },
     /** Shows an edit at once, also when a list asked for before it comes later. */
     put(pr: Partial<RawPr> & Pick<RawPr, 'pullRequestId'>) {
