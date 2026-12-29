@@ -1,3 +1,5 @@
+import { type Api, github } from './github';
+
 export const ATTEMPTS = 8;
 const STATUS = 'Mac app';
 
@@ -11,7 +13,6 @@ type Run = {
   head_repository: { id: number } | null;
 };
 type Job = { id: number; name: string; conclusion: string | null; steps: unknown[] };
-export type Api = (method: 'GET' | 'POST', path: string, body?: object) => Promise<unknown>;
 
 async function neverStarted(api: Api, job: Job) {
   if (job.conclusion !== 'cancelled' || job.steps.length) return false;
@@ -20,7 +21,6 @@ async function neverStarted(api: Api, job: Job) {
 }
 
 async function isReplaced(api: Api, run: Run) {
-  if (run.event !== 'pull_request') return false;
   const query = new URLSearchParams({ event: run.event, branch: run.head_branch, per_page: '100' });
   const { workflow_runs: runs } = (await api(
     'GET',
@@ -67,17 +67,6 @@ export async function findMac(api: Api, run: Run) {
 }
 
 if (import.meta.main) {
-  const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_EVENT_PATH, GH_TOKEN } = process.env;
-  const api: Api = async (method, path, body) => {
-    const answer = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: 'application/vnd.github+json' },
-      body: body && JSON.stringify(body),
-    });
-    if (!answer.ok) throw new Error(`${method} ${path}: ${answer.status} ${await answer.text()}`);
-    const text = await answer.text();
-    return text ? JSON.parse(text) : null;
-  };
-  const { workflow_run } = await Bun.file(GITHUB_EVENT_PATH ?? '').json();
-  console.log(await findMac(api, workflow_run));
+  const { workflow_run } = await Bun.file(process.env.GITHUB_EVENT_PATH ?? '').json();
+  console.log(await findMac(github, workflow_run));
 }

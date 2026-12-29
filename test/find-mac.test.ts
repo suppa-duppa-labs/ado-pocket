@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { type Api, ATTEMPTS, findMac } from '../scripts/find-mac';
+import { ATTEMPTS, findMac } from '../scripts/find-mac';
+import type { Api } from '../scripts/github';
 
 const run = {
   id: 50,
@@ -63,7 +64,7 @@ test('says that the Mac app was not tested when no Mac came in the last attempt'
 
 test('the workflow leaves the Mac job out right after the last attempt', async () => {
   const workflow = await Bun.file(`${import.meta.dir}/../.github/workflows/check.yml`).text();
-  expect(workflow).toContain(`github.run_attempt <= ${ATTEMPTS}\n`);
+  expect(workflow).toContain(`github.run_attempt <= ${ATTEMPTS})\n`);
 });
 
 test('never runs a Mac job again that failed, was stopped by a person or a newer push, or was left out', async () => {
@@ -79,7 +80,7 @@ test('never runs a Mac job again that failed, was stopped by a person or a newer
   }
 });
 
-test('leaves a pull request alone that has a newer run, but not for the same branch name in a fork', async () => {
+test('leaves a branch alone that has a newer run, but not for the same branch name in a fork', async () => {
   const replaced = github({ conclusion: 'cancelled' }, { runs: [{ ...run, id: 51 }, run] });
   await findMac(replaced.api, run);
   expect(replaced.writes).toEqual([]);

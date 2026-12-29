@@ -6,16 +6,52 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
-  web:
+  tested:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      web: ${{ steps.tested.outputs.web }}
+      mac: ${{ steps.tested.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 2
+        with:
+          bun-version: 1.4.4
+      - id: tested
+        run: TREE=$(git rev-parse 'HEAD^{tree}') bun scripts/tested.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  code:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.web != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+      - id: tree
+        if: github.event_name == 'pull_request'
+        run: |
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tree"
+          echo "name=tree-$(cat "$RUNNER_TEMP/tree")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        with:
+          name: ${{ steps.tree.outputs.name }}
+          path: ${{ runner.temp }}/tree
+          overwrite: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 2
         with:
@@ -28,28 +64,64 @@ jobs:
         timeout-minutes: 3
       - run: bun run build
         timeout-minutes: 1
+
+  browsers:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.web != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+        timeout-minutes: 2
+      - run: bun run build
+        timeout-minutes: 1
       - name: Get the browsers
         timeout-minutes: 5
         run: |
           version=$(bun -p 'require("@playwright/test/package.json").version')
           echo "BROWSERS=mcr.microsoft.com/playwright:v$version-noble" >> "$GITHUB_ENV"
           docker pull --quiet "mcr.microsoft.com/playwright:v$version-noble"
-      - name: bun run e2e
+      - name: bun run e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }}
         timeout-minutes: 10
         run: |
           docker run --rm --init --ipc=host --user "$(id -u):$(id -g)" --env CI --env HOME=/tmp \
             --volume "$PWD:$PWD" --workdir "$PWD" --volume "$(which bun):/usr/local/bin/bun:ro" \
-            "$BROWSERS" bun run e2e
+            "$BROWSERS" bun run e2e --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         timeout-minutes: 2
         with:
-          name: web
+          name: web-${{ matrix.shard }}
           path: test-results
           if-no-files-found: ignore
 
+  web:
+    needs: [tested, code, browsers]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: '[ "$TESTED" = true ] || [ "$CODE $BROWSERS" = "success success" ]'
+        env:
+          TESTED: ${{ needs.tested.outputs.web }}
+          CODE: ${{ needs.code.result }}
+          BROWSERS: ${{ needs.browsers.result }}
+
   mac:
-    if: github.triggering_actor != 'github-actions[bot]' || github.run_attempt <= 8
+    needs: tested
+    if: >-
+      !cancelled() && needs.tested.outputs.mac != 'true' &&
+      (github.triggering_actor != 'github-actions[bot]' || github.run_attempt <= 8)
     runs-on: macos-26
     timeout-minutes: 35
     env:
