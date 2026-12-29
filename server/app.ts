@@ -2,6 +2,7 @@ import { Hono, type HonoRequest } from 'hono';
 import { compress } from 'hono/compress';
 import { HTTPException } from 'hono/http-exception';
 import { inOrganization } from '../shared/address';
+import { distinctTags } from '../shared/search';
 import type {
   ChangedFile,
   CompletionDefaults,
@@ -24,6 +25,7 @@ import * as api from './ado/api';
 import { AdoError, adoFetch } from './ado/client';
 import { type Me, summary, tagsOf } from './ado/map';
 import type { RawPr } from './ado/raw';
+import { isRefused } from './board/ado';
 import { createBoards } from './board/service';
 import { codeFile, findFiles, searchCode } from './code';
 import { config } from './config';
@@ -195,6 +197,10 @@ export function createApp(deps: Deps) {
   app.get('/api/people', async (c) => {
     const q = (c.req.query('q') ?? '').trim();
     return c.json(q.length < 2 ? [] : await api.searchPeople(q));
+  });
+  app.get('/api/tags', async (c) => {
+    if (watcher.refreshedAt() === 0) await watcher.refresh();
+    return c.json(distinctTags(store.prTags()));
   });
   app.get('/api/avatars/:id', async (c) => {
     const res = await api.avatar(guid(c.req.param('id'), 'person'));
@@ -421,6 +427,18 @@ export function createApp(deps: Deps) {
   app.get('/api/prs/:id/runs', async (c) =>
     c.json(await runs.forPr(await api.rawPr(await prRef(c.req.param('id'))))),
   );
+  app.get('/api/prs/:id/work-items', async (c) => {
+    const ref = await prRef(c.req.param('id'));
+    const text = (c.req.query('q') ?? '').trim();
+    if (text.length > LONGEST_SEARCH) throw bad('Search for fewer words');
+    try {
+      return c.json(text ? await boards.find(text) : await boards.suggest(await api.rawPr(ref)));
+    } catch (e) {
+      // Being signed out and not being allowed to read work items look the same until something else is read.
+      if (isRefused(e)) await api.rawPr(ref);
+      throw e;
+    }
+  });
   app.get('/api/prs/:id/follow', async (c) => c.json(await runs.following(await prRef(c.req.param('id')))));
   app.put('/api/prs/:id/follow', async (c) => {
     await runs.followPr(await prRef(c.req.param('id')));
@@ -615,7 +633,7 @@ export function createApp(deps: Deps) {
     await showLabels(ref);
   });
   action('PUT', '/work-items/:item', async (ref, _body, param) => {
-    await api.linkWorkItem(ref, Number(param('item')));
+    await api.linkWorkItem(ref, ticketId(param('item')));
   });
   action('DELETE', '/work-items/:item', async (ref, _body, param) => {
     await api.unlinkWorkItem(ref, Number(param('item')));

@@ -1,0 +1,191 @@
+namespace pocket
+
+priv const CHOICE_PAD: f32 = 5.0
+
+/// The list a sheet offers to choose from, which the text above it searches or narrows.
+pub struct Chooser {
+    pub items: Loaded<Vec<TicketRef>> = unloaded<Vec<TicketRef>>()
+    /// The text `items` answers. Nothing can be chosen while another one is typed.
+    pub found_by: Option<str> = .None
+    pub tags: Loaded<Vec<str>> = unloaded<Vec<str>>()
+    /// The choice the arrow keys moved to.
+    pub at: str = ""
+    pub follows: bool = false
+}
+
+pub struct Choice { pub key: str, pub label: str, pub item: Option<TicketRef> = .None, pub call: Call }
+priv fn Choice.tall(c: Choice) -> f32 { if c.item is .Some(_) { 46.0 } else { 34.0 } }
+
+/// The work item a text names by its number, as `12`, `#12` or `AB#12`; 0 when it does not.
+pub fn item_number(text: str) -> u64 {
+    let t = text.trim()
+    if t.lower().starts_with("ab#") { t = t[3..].clone() } else if t.starts_with("#") { t = t[1..].clone() }
+    if t.len() > 9 { 0 } else { std.text.parse_u64(t) ?? 0 }
+}
+
+priv fn State.choosing(s: State) -> Option<Sheet> {
+    if s.sheets.is_empty() { return .None }
+    let top = s.sheets[s.sheets.len() - 1].clone()
+    if top is .LinkItem { .. } | .AddTag { .. } { .Some(top) } else { .None }
+}
+
+pub fn State.find_items(mut s: State, text: str) {
+    let .Some(.LinkItem { pr }) = s.choosing() else { return }
+    let query = text.trim()
+    if s.text("item").trim() != query { return }
+    s.net.ask(.Items { pr, query: query.clone() }, "GET", "/api/prs/$pr/work-items?q=${encode(query)}")
+}
+
+pub fn State.load_known_tags(mut s: State) { s.net.ask(.KnownTags, "GET", "/api/tags") }
+
+pub fn items_came(mut s: State, pr: u64, query: str, status: i32, body: [u8]) {
+    let .Some(.LinkItem { pr: shown }) = s.choosing() else { return }
+    if shown != pr || s.text("item").trim() != query { return }
+    let come = unloaded<Vec<TicketRef>>()
+    let _ = settle(mut come, status, body)
+    s.chooser.items = move come
+    s.chooser.found_by = .Some(query.clone())
+}
+
+priv fn link_item(pr: u64, id: u64) -> Call { Call { method: "PUT", path: "/api/prs/$pr/work-items/$id", then: .CloseSheet } }
+priv fn add_tag(pr: u64, name: str) -> Call { Call { method: "POST", path: "/api/prs/$pr/labels", body: object([("name", quoted(name))]), then: .CloseSheet } }
+
+priv fn has_words(text: str, words: str) -> bool {
+    let low = fold(text)
+    for w in fold(words).split(" ") { if !w.is_empty() && !low.contains(w) { return false } }
+    true
+}
+
+pub fn State.choices(s: State) -> Vec<Choice> {
+    let detail: Option<PrDetail> = match s.pr { .Some(p) => p.detail.value.clone(), .None => .None }
+    let out: Vec<Choice> = []
+    match s.choosing() {
+        .Some(.LinkItem { pr }) => {
+            let n = item_number(s.text("item"))
+            let linked: Vec<u64> = match detail { .Some(d) => [w.id for w in d.workItems], .None => [] }
+            match s.chooser.items.value {
+                .Some(found) => for t in found { if !linked.contains(t.id) { out.push(Choice { key: "${t.id}", label: t.title.clone(), item: .Some(t.clone()), call: link_item(pr, t.id) }) } }
+                .None => if n > 0 && !s.chooser.items.why.is_empty() { out.push(Choice { key: "$n", label: "#$n", call: link_item(pr, n) }) }
+            }
+        }
+        .Some(.AddTag { pr }) => {
+            let name = s.text("tag").trim()
+            let taken: Vec<str> = match detail { .Some(d) => [fold(x) for x in d.labels], .None => [] }
+            let known = taken.contains(fold(name))
+            for tag in s.chooser.tags.value ?? [] {
+                if taken.contains(fold(tag)) || !has_words(tag, name) { continue }
+                let choice = Choice { key: tag.clone(), label: tag.clone(), call: add_tag(pr, tag) }
+                if fold(tag) == fold(name) { known = true; let _ = try out.insert(0, move choice) } else { out.push(move choice) }
+            }
+            if !name.is_empty() && !known { out.push(Choice { key: "new:$name", label: "New tag “$name”", call: add_tag(pr, name) }) }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn State.can_choose(s: State) -> bool {
+    if !s.busy.is_empty() { return false }
+    match s.choosing() {
+        .Some(.LinkItem { .. }) => s.chooser.found_by == .Some(s.text("item").trim())
+        .Some(.AddTag { .. }) => s.chooser.tags.value is .Some(_) || !s.chooser.tags.why.is_empty()
+        _ => false
+    }
+}
+
+/// The choice Enter takes: the one moved to, or else the number that was typed or the first tag that matches.
+pub fn State.chosen(s: State, all: [Choice]) -> Option<u64> {
+    if !s.can_choose() { return .None }
+    if !s.chooser.at.is_empty() { if all.find_index({ c => c.key == s.chooser.at }) is .Some(i) { return .Some(i) } }
+    match s.choosing() {
+        .Some(.LinkItem { .. }) => { let n = item_number(s.text("item")); all.find_index({ c => n > 0 && c.key == "$n" }) }
+        .Some(.AddTag { .. }) => if s.text("tag").trim().is_empty() || all.is_empty() { .None } else { .Some(0) }
+        _ => .None
+    }
+}
+
+pub fn take_choice(mut s: State, key: str) {
+    if !s.can_choose() { return }
+    for c in s.choices() { if c.key == key { s.call(c.call.clone()); return } }
+}
+
+pub fn take_chosen(mut s: State) {
+    let all = s.choices()
+    if s.chosen(all) is .Some(i) { take_choice(mut s, all[i].key) }
+}
+
+pub fn step_choice(mut s: State, down: bool) {
+    let all = s.choices()
+    if all.is_empty() || !s.can_choose() { return }
+    let last = all.len() - 1
+    let to = match s.chosen(all) { .Some(i) => if down { if i == last { 0 } else { i + 1 } } else { if i == 0 { last } else { i - 1 } }, .None => if down { 0 } else { last } }
+    s.chooser.at = all[to].key.clone()
+    s.chooser.follows = true
+}
+
+/// Scrolls the list to the choice the arrow keys moved to.
+pub fn show_chosen(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, look: Look) {
+    if !s.chooser.follows { return }
+    s.chooser.follows = false
+    let all = s.choices()
+    let .Some(i) = s.chosen(all) else { return }
+    let .Some(list) = look.spots.lookup_str("choices") else { return }
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let taken = r.take_slot(at)
+    let .Some(w) = move taken else { return }
+    if node_of(w.session.scene, list) is .Some(n) {
+        let high = w.session.scene.slab.laid.target[n].h
+        let y = w.session.scene.eph.scroll_of(list)
+        let tall = all[i].tall()
+        let top = i.to_f32() * tall
+        let to = if top < y { top } else { std.num.max(y, top + tall + 2.0 * CHOICE_PAD - high) }
+        if to != y {
+            let most = std.num.max(all.len().to_f32() * tall + 2.0 * CHOICE_PAD - high, 0.0)
+            let _ = w.session.scene.eph.scroll_by(list, to - y, most, w.session.scene.now_ns)
+            w.session.scene.scroll_moved = true
+            w.session.invalidate()
+        }
+    }
+    r.restore_slot(at, move w)
+    r.wake_now()
+}
+
+pub fn draw_choices(mut look: Look, mut v: ui.View<Msg>, s: State, high: f32) {
+    let all = s.choices()
+    let at = s.chosen(all)
+    let ready = s.can_choose()
+    let tags = s.choosing() is .Some(.AddTag { .. })
+    let (why, came) = if tags { (s.chooser.tags.why.clone(), s.chooser.tags.value is .Some(_)) } else { (s.chooser.items.why.clone(), s.chooser.items.value is .Some(_)) }
+    look.spots.insert("choices", v.scope_id().child("choices"))
+    v.scroll("choices", ui.Box { w: .Fill, h: .Fixed(high), pad: ui.Insets.xy(0.0, CHOICE_PAD) }) { mut v =>
+        for i in 0..all.len() { choice_row(look, mut v, all[i], at == .Some(i), ready) }
+        if !why.is_empty() { failure(look, mut v, "why", why, "", if tags { .LoadTags } else { .FindItems { text: s.text("item") } }) }
+        else if !came { bones(look, mut v, "bones", 6) }
+        else if all.is_empty() && ready {
+            let typed = !s.text(if tags { "tag" } else { "item" }).trim().is_empty()
+            empty(look, mut v, "none", "No ${if tags { "tags" } else { "work items" }}${if typed { " match" } else { "" }}")
+        }
+    }
+}
+
+priv fn choice_row(look: Look, mut v: ui.View<Msg>, c: Choice, on: bool, ready: bool) {
+    let q = look.p
+    let (ink, dim) = if on { (q.on_accent, q.on_accent) } else if ready { (q.text, q.muted) } else { (q.faint, q.faint) }
+    let style = if on { ui.Style { bg: .Some(q.accent), hover_bg: .Some(q.accent), pressed_bg: .Some(q.accent_hover), radius: 6.0 } } else if ready { option_style(look) } else { ui.Style { radius: 6.0 } }
+    v.row("choice-${c.key}", ui.Box { w: .Fill, h: .Fixed(c.tall()), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(style) }) { mut v =>
+        if ready { v.on_click(.TakeChoice { key: c.key.clone() }) }
+        let .Some(t) = c.item else {
+            if c.key.starts_with("new:") { symbol(mut v, "new", "plus", 14.0, ink) }
+            fit(mut v, "name", c.label, regular(BODY), ink)
+            return
+        }
+        if on { symbol(mut v, "type", ticket_symbol(t.r#type), 16.0, ink) } else { type_icon(look, mut v, "type", t.r#type, 16.0) }
+        v.col("about", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            fit(mut v, "title", c.label, regular(BODY), ink)
+            v.row("facts", ui.Box { w: .Fill, h: .Fixed(18.0), gap: 10.0, align: .Center }) { mut v =>
+                say(mut v, "number", "#${t.id}", regular(SMALL), dim)
+                state_mark(look, mut v, "state", t.state, regular(SMALL), dim, if on { .Some(q.on_accent) } else { .None })
+            }
+        }
+    }
+}

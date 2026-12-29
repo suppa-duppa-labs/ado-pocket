@@ -1,7 +1,7 @@
 import { AlertIcon, KebabHorizontalIcon, PlusIcon, SyncIcon, XIcon } from '@primer/octicons-react';
-import { type FormEvent, type ReactNode, useState } from 'react';
-import type { MergeState, Person, PrDetail } from '../../../shared/types';
-import { usePeople, usePrAction, usePrRuns } from '../api';
+import type { ReactNode } from 'react';
+import type { MergeState, PrDetail } from '../../../shared/types';
+import { usePrAction, usePrRuns } from '../api';
 import { StageIcons } from '../pipelines/RunList';
 import { paths } from '../router';
 import { TextLink } from '../TextLink';
@@ -9,7 +9,7 @@ import { useKept } from '../turning';
 import { Avatar, CheckIconFor, RunIcon, VoteIcon } from '../ui/bits';
 import { Link } from '../ui/Link';
 import { Menu } from '../ui/Menu';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { PeopleSheet, TagSheet, WorkItemSheet } from './Pickers';
 
 export function Section({
   title,
@@ -199,101 +199,8 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
           onPick={(p) => act('PUT', `/reviewers/${p.id}`, { required: false })}
         />
       )}
-      {adding === 'item' && (
-        <AskSheet
-          title="Link work item"
-          label="Number"
-          numeric
-          onClose={close}
-          onSubmit={(v) => act('PUT', `/work-items/${v}`)}
-        />
-      )}
-      {adding === 'label' && (
-        <AskSheet
-          title="Add tag"
-          label="Tag"
-          onClose={close}
-          onSubmit={(name) => act('POST', '/labels', { name })}
-        />
-      )}
+      {adding === 'item' && <WorkItemSheet pr={pr} onClose={close} />}
+      {adding === 'label' && <TagSheet pr={pr} onClose={close} />}
     </aside>
-  );
-}
-
-type AskProps = {
-  title: string;
-  label: string;
-  numeric?: boolean;
-  onClose: () => void;
-  onSubmit: (value: string) => Promise<unknown>;
-};
-
-function AskSheet({ title, label, numeric, onClose, onSubmit }: AskProps) {
-  const [value, setValue] = useKept(`ask/${title}`, '');
-  const [busy, setBusy] = useState(false);
-  const clean = numeric ? value.replace(/\D/g, '') : value.trim();
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!clean || busy) return;
-    setBusy(true);
-    const ok = await onSubmit(clean);
-    setBusy(false);
-    if (ok !== undefined) dismissSheet();
-  };
-  return (
-    <Sheet title={title} size="small" onClose={onClose}>
-      <form onSubmit={submit} className="ask">
-        <label className="field">
-          <span>{label}</span>
-          <input
-            autoFocus
-            data-autofocus
-            value={value}
-            inputMode={numeric ? 'numeric' : 'text'}
-            onChange={(e) => setValue(e.target.value)}
-          />
-        </label>
-        <button type="submit" className="button primary" disabled={!clean || busy}>
-          {title}
-        </button>
-      </form>
-    </Sheet>
-  );
-}
-
-type PeopleProps = { exclude: Person[]; onClose: () => void; onPick: (p: Person) => unknown };
-
-export function PeopleSheet({ exclude, onClose, onPick }: PeopleProps) {
-  const [query, setQuery] = useState('');
-  const found = usePeople(query.trim());
-  const people = (found.data ?? []).filter((p) => !exclude.some((x) => x.id === p.id));
-  return (
-    <Sheet title="Add reviewer" size="small" onClose={onClose}>
-      <label className="field">
-        <span>Name</span>
-        <input
-          autoFocus
-          data-autofocus
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <div className="menu-rows">
-        {people.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => {
-              onPick(p);
-              dismissSheet();
-            }}
-          >
-            <Avatar person={p} />
-            <span>{p.name}</span>
-          </button>
-        ))}
-      </div>
-    </Sheet>
   );
 }

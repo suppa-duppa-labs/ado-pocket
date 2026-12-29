@@ -7,6 +7,7 @@ import type { RawArea, RawAreas, RawBoard, RawColumn, RawItemType, RawSprint, Ra
 
 export const RECENT_DAYS = 183;
 const NEUTRAL = '#6e7781';
+const TITLE_PARTS = 6;
 
 const ICONS: Record<string, TicketIcon> = {
   icon_book: 'book',
@@ -172,6 +173,24 @@ export function boardQuery(
   const by = done ? '[System.ChangedDate] DESC' : order ? `[${order}] ASC` : '[System.Id] ASC';
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY ${by}`;
 }
+
+/**
+ * The query names only letters and digits of the text: how WIQL reads the other characters is not documented, so
+ * those are left to whoever compares the titles that come back.
+ */
+export function titleHas(text: string): string[] {
+  const parts = new Set(text.normalize('NFC').match(/[\p{L}\p{M}\p{N}]+/gu));
+  return [...parts]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, TITLE_PARTS)
+    .map((part) => `[System.Title] CONTAINS ${quoted(part)}`);
+}
+
+export const inStatesNamed = (names: string[], not: '' | 'NOT ' = '') =>
+  `[System.State] ${not}IN (${names.map(quoted).join(', ')})`;
+
+export const itemsQuery = (where: string[]) =>
+  `SELECT [System.Id] FROM WorkItems WHERE ${['[System.TeamProject] = @project', ...where].join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
 
 export function ticketQuery(id: number, board: RawBoard, areas: RawAreas): string | null {
   const types = new Set(board.columns.flatMap((c) => Object.keys(c.stateMappings)));

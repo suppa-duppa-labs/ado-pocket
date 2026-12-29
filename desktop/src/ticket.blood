@@ -7,15 +7,17 @@ pub fn color_of(hex: str, other: ui.Color) -> ui.Color {
     ui.Color.srgb(all[0], all[1], all[2], 1.0)
 }
 
+pub fn ticket_symbol(t: TicketType) -> str { icon_of(t.icon) }
+
 priv fn icon_of(icon: str) -> str {
     match icon.clone() { "book" | "bug" | "milestone" | "trophy" | "comment" | "flame" | "alert" | "star" | "gear" => icon.clone(), "task" => "tasklist", "flask" => "beaker", _ => "issue-opened" }
 }
 
 pub fn type_icon(look: Look, mut v: ui.View<Msg>, key: str, t: TicketType, size: f32) { symbol(mut v, key, icon_of(t.icon), size, ui.Color.mix_srgb(color_of(t.color, look.p.muted), look.p.text, 0.18)) }
 
-priv fn state_mark(look: Look, mut v: ui.View<Msg>, key: str, state: TicketState, font: ui.Font, ink: ui.Color) {
+fn state_mark(look: Look, mut v: ui.View<Msg>, key: str, state: TicketState, font: ui.Font, ink: ui.Color, ring: Option<ui.Color> = .None) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), gap: 6.0, align: .Center }) { mut v =>
-        v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(color_of(state.color, look.p.muted)), radius: 4.5 }) })
+        v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(color_of(state.color, look.p.muted)), border: ring, border_w: if ring is .Some(_) { 1.0 } else { 0.0 }, radius: 4.5 }) })
         say(mut v, "name", state.name, font, ink)
     }
 }

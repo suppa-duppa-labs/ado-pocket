@@ -8,6 +8,7 @@ import { config } from '../config';
 import { mapLimited } from '../limited';
 import * as ado from './ado';
 import { createComments, peopleIn, readComment } from './comments';
+import { createFinder } from './find';
 import {
   areaTokens,
   assignee,
@@ -214,6 +215,7 @@ export function createBoards() {
   return {
     teams,
     comments: createComments(),
+    ...createFinder({ types, inWritableAreas, canWrite }),
     async board(wantedTeam?: string, wantedLevel?: string, wantedSprint?: string): Promise<Board> {
       const all = await teams();
       const team = all.find((t) => t.id === wantedTeam) ?? all[0];

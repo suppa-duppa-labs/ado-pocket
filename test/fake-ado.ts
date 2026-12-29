@@ -605,7 +605,9 @@ export function createFakeAdo(root: string, port = 0) {
     return c.json({ value, count: value.length });
   });
   pr.post('/labels', async (c) => {
-    state.labels.get(c.get('pr').pullRequestId)?.push((await c.req.json<{ name: string }>()).name);
+    const { name } = await c.req.json<{ name: string }>();
+    const labels = state.labels.get(c.get('pr').pullRequestId);
+    if (!labels?.some((l) => l.toLowerCase() === name.toLowerCase())) labels?.push(name);
     return c.json({});
   });
   pr.delete('/labels/:name', (c) => {
@@ -728,6 +730,7 @@ export function createFakeAdo(root: string, port = 0) {
   );
   app.get(`/${PROJECT_NAME}/_apis/wit/workitems/:id`, (c) => {
     const n = Number(c.req.param('id'));
+    if (!boards.tickets.has(n)) return c.json({ message: `TF401232: Work item ${n} does not exist.` }, 404);
     const linked = [...state.workItems].filter(([, items]) => items.includes(n));
     return c.json({
       rev: 3,

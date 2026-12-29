@@ -127,6 +127,16 @@ export function openStore(dataDir: string) {
         .all(before, JSON.stringify(repoIds), JSON.stringify(words), limit)
         .map((r) => JSON.parse(r.pr) as RawPr);
     },
+    prTags(): string[] {
+      return db
+        .query<{ name: string }, []>(
+          `SELECT DISTINCT label.value ->> 'name' AS name
+           FROM prs, json_each(prs.pr, '$.labels') AS label
+           WHERE label.value ->> 'active'`,
+        )
+        .all()
+        .map((r) => r.name);
+    },
     forgetPrs() {
       db.exec('DELETE FROM prs');
     },

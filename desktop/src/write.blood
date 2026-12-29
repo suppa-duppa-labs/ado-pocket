@@ -159,8 +159,8 @@ pub fn prepare(mut s: State, sheet: Sheet) {
             s.orders.push(.Focus { area: "field:new-source" })
         }
         .People { .. } => { s.texts.insert("people", ""); s.orders.push(.Focus { area: "field:people" }) }
-        .LinkItem { .. } => { s.texts.insert("item", ""); s.orders.push(.Focus { area: "field:item" }) }
-        .AddTag { .. } => { s.texts.insert("tag", ""); s.orders.push(.Focus { area: "field:tag" }) }
+        .LinkItem { pr } => { s.texts.insert("item", ""); s.chooser = Chooser {}; s.net.ask(.Items { pr, query: "" }, "GET", "/api/prs/$pr/work-items?q="); s.orders.push(.Focus { area: "field:item" }) }
+        .AddTag { .. } => { s.texts.insert("tag", ""); s.chooser = Chooser {}; s.load_known_tags(); s.orders.push(.Focus { area: "field:tag" }) }
         .Approve { .. } => { s.areas.insert("approve", TextArea {}); s.orders.push(.Focus { area: "approve" }) }
         .NewRun { pipeline, ref, .. } => use_pipeline(mut s, pipeline, ref)
         .Picture { url } => open_gallery(mut s, url)
@@ -207,6 +207,7 @@ pub fn choose_ref(mut s: State) { if s.run_ref() is .Some(x) { let _ = s.load_pa
 
 pub fn typed(mut s: State, name: str, text: str) {
     if name == "people" { s.load_people(text) }
+    if name == "item" || name == "tag" { s.chooser.at = "" }
     if name == "prs" { s.search_anew() }
     if name == "run-ref" { choose_ref(mut s) }
     if name == "server" { s.why = "" }
@@ -232,8 +233,6 @@ pub fn State.ready(s: State) -> bool {
             let (from, to) = (s.text("new-source"), s.text("new-target"))
             s.has_branch(repo, from) && s.has_branch(repo, to) && from != to && !s.text("new-title").trim().is_empty()
         }
-        .LinkItem { .. } => (std.text.parse_u64(s.text("item").replace("#", "").trim()) ?? 0) > 0
-        .AddTag { .. } => !s.text("tag").trim().is_empty()
         .NewRun { .. } => match s.run_ref() { .Some(x) => match s.parameters.get_view_str("${x.0.id}:${x.1.tag}:${x.1.name}") { .Some(p) => p.value is .Some(_), .None => false }, .None => false }
         _ => true
     }
@@ -251,8 +250,7 @@ pub fn submit(mut s: State) {
             let body = object([("repoId", quoted(repo)), ("source", quoted(s.text("new-source"))), ("target", quoted(s.text("new-target"))), ("title", quoted(s.text("new-title").trim())), ("description", quoted(s.to_ids(s.area("description")))), ("isDraft", "$draft"), ("reviewers", who)])
             s.call(Call { method: "POST", path: "/api/prs", body, then: .OpenPr })
         }
-        .LinkItem { pr } => { let n = std.text.parse_u64(s.text("item").replace("#", "").trim()) ?? 0; s.call(Call { method: "PUT", path: "/api/prs/$pr/work-items/$n", then: .CloseSheet }) }
-        .AddTag { pr } => s.call(Call { method: "POST", path: "/api/prs/$pr/labels", body: object([("name", quoted(s.text("tag").trim()))]), then: .CloseSheet })
+        .LinkItem { .. } | .AddTag { .. } => take_chosen(mut s)
         .Approve { run, name, approval, yes } => s.call(Call { method: "POST", path: "/api/runs/$run/approvals/$approval", body: object([("status", if yes { "\"approved\"" } else { "\"rejected\"" }), ("comment", quoted(s.area("approve")))]), then: .CloseSheet, toast: if yes { "Approved $name" } else { "Rejected $name" } })
         .TurnOnNotifications => { s.prefs.notify = true; let _ = s.sheets.try_pop(); if s.is_blocked() { handle(mut s, .PermissionSettings) } else { s.ask_permission() } }
         .CancelRun { run } => s.call(Call { method: "POST", path: "/api/runs/$run/cancel", then: .CloseSheet, toast: "Canceling" })

@@ -213,10 +213,10 @@ pub fn field_style(look: Look, symbol: bool = false) -> ui.Style {
     ui.Style { font: regular(BODY), color: .Some(p.text), caret_ink: .Some(p.text), bg: .Some(p.bg), hover_bg: .Some(p.bg), pressed_bg: .Some(p.bg), border: .Some(p.field_line), hover_border: .Some(p.faint), pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0, pad: inset(if symbol { 30.0 } else { 9.0 }, 0.0, 8.0, 0.0) }
 }
 
-pub fn input(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, hint: str, w: ui.Sizing = .Fill, enter: Msg = .Submit) {
+pub fn input(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, hint: str, w: ui.Sizing = .Fill, enter: Msg = .Submit, steps: bool = false) {
     look.spots.insert("field:$name", v.scope_id().child(name))
     v.field(name, hint, s.text(name), ui.FieldSpec { w, h: .Fixed(28.0), style: v.style(field_style(look)) }) { move text => .Type { name: name.clone(), text: move text } }
-    v.on_input { move e => match e.kind { .Key { key: .Enter, .. } => .Send(enter.clone()), _ => .Pass } }
+    v.on_input { move e => match e.kind { .Key { key: .Enter, .. } => .Send(enter.clone()), .Key { key: .Down, .. } => if steps { .Send(.StepChoice { down: true }) } else { .Pass }, .Key { key: .Up, .. } => if steps { .Send(.StepChoice { down: false }) } else { .Pass }, _ => .Pass } }
 }
 
 pub fn search(look: Look, mut v: ui.View<Msg>, s: State, name: str) {
@@ -239,10 +239,10 @@ pub fn bones(look: Look, mut v: ui.View<Msg>, key: str, rows: u64) {
     }
 }
 
-pub fn failure(look: Look, mut v: ui.View<Msg>, key: str, why: str, link: str = "") {
+pub fn failure(look: Look, mut v: ui.View<Msg>, key: str, why: str, link: str = "", move again: Msg = .Refresh) {
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 40.0) }) { mut v =>
         v.text_box("why", why, .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(BODY, ui.FACE_REGULAR, .Center), color: .Some(look.p.text) }))
-        button(look, mut v, "again", "Try again", .Plain, .Refresh)
+        button(look, mut v, "again", "Try again", .Plain, move again)
         if !link.is_empty() { button(look, mut v, "browse", "Open in Azure DevOps", .Plain, .Do { order: .Browse { url: link.clone() } }) }
     }
 }

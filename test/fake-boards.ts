@@ -49,10 +49,11 @@ const TYPES: RawItemType[] = [
   color,
   icon: { id: icon },
   states: [
-    { name: 'New', color: 'b2b2b2' },
-    { name: 'Active', color: '007acc' },
-    { name: 'Resolved', color: 'ff9d00' },
-    { name: 'Closed', color: '339933' },
+    { name: 'New', color: 'b2b2b2', category: 'Proposed' },
+    { name: 'Active', color: '007acc', category: 'InProgress' },
+    { name: 'Resolved', color: 'ff9d00', category: 'Resolved' },
+    { name: 'Closed', color: '339933', category: 'Completed' },
+    { name: 'Removed', color: 'ffffff', category: 'Removed' },
   ],
 }));
 const LEVELS = [
@@ -235,7 +236,8 @@ function matcher(where: string, me: RawIdentity, project: string, isIteration: (
       return typeof found === 'object' && found ? (found as RawIdentity).id : String(found ?? '');
     };
     const operator = next();
-    if (operator === 'IN') {
+    if (operator === 'IN' || operator === 'NOT') {
+      if (operator === 'NOT') expect('IN');
       expect('(');
       const all = [value()];
       while (tokens[at] === ',') {
@@ -243,7 +245,12 @@ function matcher(where: string, me: RawIdentity, project: string, isIteration: (
         all.push(value());
       }
       expect(')');
-      return (fields) => all.includes(held(fields));
+      return (fields) => all.includes(held(fields)) === (operator === 'IN');
+    }
+    if (operator === 'CONTAINS') {
+      if (name !== 'System.Title') throw new Error(`TF51006: CONTAINS does not work with ${name}.`);
+      const part = value().toLowerCase();
+      return (fields) => held(fields).toLowerCase().includes(part);
     }
     const wanted = value();
     if (name === 'System.IterationPath' && !isIteration(wanted))
@@ -292,6 +299,7 @@ export function createFakeBoards(o: {
   const state = {
     access: 'full' as 'full' | 'refused' | 'off' | 'reader',
     asked: [] as string[],
+    queries: [] as string[],
     orderRefused: null as string | null,
     sprints: structuredClone(SPRINTS),
     sprintsFail: false,
@@ -861,6 +869,7 @@ export function createFakeBoards(o: {
 
   api.post(`/${project.name}/_apis/wit/wiql`, async (c) => {
     const { query } = await c.req.json<{ query: string }>();
+    state.queries.push(query);
     const [, where = '', by = '', direction] =
       /^SELECT \[System\.Id\] FROM WorkItems WHERE (.+) ORDER BY \[([^\]]+)\] (ASC|DESC)$/.exec(query) ?? [];
     try {
@@ -1059,6 +1068,7 @@ export function createFakeBoards(o: {
   return {
     api,
     state,
+    types: TYPES,
     tickets,
     add,
     change,

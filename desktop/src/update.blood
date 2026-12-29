@@ -29,7 +29,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .FocusAt { id } { c.focus(id); return }
     let (toasts, searches, steps) = (s.toasts.len(), s.searches, s.trail.steps)
     let course = course_of(m)
-    let wanted: Option<str> = if m is .Type { name, text } { if name == "find" { .Some(text.clone()) } else { .None } } else { .None }
+    let wanted: Option<str> = if m is .Type { name, text } { if name == "find" || name == "item" { .Some(text.clone()) } else { .None } } else { .None }
     handle(mut s, move m)
     s.remember(course)
     if s.trail.steps > steps { c.after(std.time.millis(1_000), .Rested { step: s.trail.steps }) }
@@ -37,7 +37,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         c.after(std.time.millis(150), .Settled { search: s.searches })
         c.after(std.time.millis(400), .Overdue { search: s.searches })
     }
-    if wanted is .Some(text) { c.after(std.time.millis(200), .FindNow { text: text.clone() }) }
+    if wanted is .Some(text) { c.after(std.time.millis(200), if s.sheets.is_empty() { .FindNow { text: text.clone() } } else { .FindItems { text: text.clone() } }) }
     if s.toasts.len() > toasts { c.after(std.time.seconds(if s.toasts[s.toasts.len() - 1].acts() { 9 } else { 5 }), .Later) }
 }
 
@@ -260,6 +260,10 @@ pub fn handle(mut s: State, move m: Msg) {
         .Wheel { dx, dy } => { s.wheel.x += dx; s.wheel.y += dy; s.wheel.drag = .None }
         .Scrub { by } => s.wheel.drag = .Some(by)
         .ToggleStage { id } => edit(mut s.run, { mut r => let open = r.open.lookup_str(id) ?? stage_opens(r, id); r.open.insert(id.clone(), !open) })
+        .TakeChoice { key } => take_choice(mut s, key)
+        .StepChoice { down } => step_choice(mut s, down)
+        .FindItems { text } => s.find_items(text)
+        .LoadTags => s.load_known_tags()
         .AddReviewer { person } => add_reviewer(mut s, person)
         .DropReviewer { id } => s.invited.retain({ p => p.id != id })
         .Merge { bypass } => merge(mut s, bypass)

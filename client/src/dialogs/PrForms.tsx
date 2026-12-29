@@ -2,7 +2,7 @@ import { XIcon } from '@primer/octicons-react';
 import { useEffect, useState } from 'react';
 import type { Person, PrDetail } from '../../../shared/types';
 import { useBranches, usePrAction, useRepos } from '../api';
-import { PeopleSheet } from '../pr/Details';
+import { PeopleSheet } from '../pr/Pickers';
 import { useSpacePrefs } from '../prefs';
 import { paths } from '../router';
 import { useSpace } from '../space';

@@ -14,6 +14,7 @@ export default defineConfig({
       name: 'mac',
       testMatch: [
         'mac.spec.ts',
+        'choosing.spec.ts',
         'filters.spec.ts',
         'files.spec.ts',
         'conversation.spec.ts',
@@ -25,12 +26,18 @@ export default defineConfig({
     },
     {
       name: 'touch',
-      testMatch: ['touch.spec.ts', 'sideways.spec.ts', 'taps.spec.ts'],
+      testMatch: ['choosing.spec.ts', 'touch.spec.ts', 'sideways.spec.ts', 'taps.spec.ts'],
       use: { ...devices['Pixel 7'], channel: 'chromium' },
     },
     {
       name: 'iphone',
-      testMatch: ['iphone.spec.ts', 'conversation.spec.ts', 'spaces.spec.ts', 'links.spec.ts'],
+      testMatch: [
+        'iphone.spec.ts',
+        'choosing.spec.ts',
+        'conversation.spec.ts',
+        'spaces.spec.ts',
+        'links.spec.ts',
+      ],
       use: {
         ...devices['iPhone 15 Pro'],
         launchOptions: { executablePath: process.env.WEBKIT_PATH || undefined },

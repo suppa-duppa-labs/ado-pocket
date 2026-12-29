@@ -3242,9 +3242,62 @@ select:focus-visible {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
-.ask {
-  display: grid;
-  gap: 14px;
+.sheet-body:has(.picker) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  height: 420px;
+  min-height: 0;
+  margin: 10px -16px 0;
+  padding: 0 11px 11px;
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sheet.small .picker {
+  height: 260px;
+}
+.picker .menu-rows {
+  padding: 5px 0 0;
+}
+.picker .menu-rows button {
+  scroll-margin-block: 5px 11px;
+}
+.picker .menu-rows button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.picker .menu-rows button[aria-selected="true"] .ticket-state i {
+  box-shadow: 0 0 0 1px var(--on-accent);
+}
+.picker[aria-busy="true"] .menu-rows {
+  opacity: 0.5;
+}
+.picker .menu-rows button:disabled {
+  opacity: 1;
+}
+.picker-item {
+  flex: 1;
+  min-width: 0;
+}
+.picker-facts {
+  display: flex;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.picker
+  .menu-rows
+  button:is(:hover:not(:disabled), [aria-selected="true"])
+  :is(.picker-facts, .ticket-state, .ticket-type) {
+  color: inherit;
 }
 
 .popover {
@@ -4519,9 +4572,6 @@ select:focus-visible {
   .field-pair {
     grid-template-columns: 1fr;
   }
-  .ask .button {
-    min-height: 46px;
-  }
   .sheet .menu-rows {
     padding: 0;
     border-radius: 10px;
@@ -4550,6 +4600,28 @@ select:focus-visible {
   .sheet .menu-rows button.danger:hover {
     background: none;
     color: var(--bad);
+  }
+  .sheet .picker .menu-rows button[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .picker .menu-rows button:hover:not([aria-selected="true"]) :is(.picker-facts, .ticket-state) {
+    color: var(--muted);
+  }
+  .picker .menu-rows button:hover:not([aria-selected="true"]) .ticket-type {
+    color: color-mix(in oklab, var(--color) 82%, var(--text));
+  }
+  .picker {
+    padding: 2px 16px calc(16px + var(--safe-bottom));
+    border-top: 0;
+  }
+  .picker .menu-rows {
+    flex: none;
+    padding: 0;
+    overflow: hidden;
+  }
+  [data-keyboard] .picker {
+    padding-bottom: 10px;
   }
   .sheet .menu-rows button:active:not(:disabled) {
     background: var(--selected);

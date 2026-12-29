@@ -517,7 +517,7 @@ async function workItemRelation(pr: PrRef, workItemId: number) {
   const url = `vstfs:///Git/PullRequestId/${await projectId()}%2F${pr.repoId}%2F${pr.id}`;
   const item = await ado<{ rev: number; relations?: { url: string }[] }>(
     `${project}/_apis/wit/workitems/${workItemId}`,
-    { query: { $expand: 'relations' } },
+    { query: { $expand: 'relations' }, refusable: true },
   );
   const index = (item.relations ?? []).findIndex((r) => r.url.toLowerCase() === url.toLowerCase());
   return { url, index, rev: item.rev };
@@ -527,6 +527,7 @@ const patchWorkItem = (id: number, body: unknown) =>
     method: 'PATCH',
     body,
     contentType: 'application/json-patch+json',
+    refusable: true,
   });
 
 export async function linkWorkItem(pr: PrRef, workItemId: number) {

@@ -74,6 +74,8 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         .FindFiles { pr, text } => with_pr(mut s, pr, { mut p => if p.found.text == text { let _ = settle(mut p.found.files, status, body); p.found.files_for = text.clone(); p.found.all = false } })
         .FindCode { pr, text } => with_pr(mut s, pr, { mut p => if p.found.text == text { let _ = settle(mut p.found.code, status, body); p.found.code_for = text.clone() } })
         .People { query } => if read<Vec<Person>>(status, body) is .Some(x) { s.people.insert(query.clone(), x.clone()) }
+        .Items { pr, query } => items_came(mut s, pr, query, status, body)
+        .KnownTags => { let _ = settle(mut s.chooser.tags, status, body) }
         .Branches { repo } => if read<Vec<str>>(status, body) is .Some(x) { s.branches.insert(repo.clone(), x.clone()); choose_ref(mut s) }
         .Tags { repo } => if read<Vec<str>>(status, body) is .Some(x) { s.tags.insert(repo.clone(), x.clone()); choose_ref(mut s) }
         .Runs { view, more } => runs_came(mut s, view, more, status, body)

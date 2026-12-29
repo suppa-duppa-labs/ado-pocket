@@ -64,6 +64,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
     fit_size(mut r, mut s, look, mut g)
     fit_ticket(mut r, mut s, mut look, mut g)
     hold_talk(mut r, mut s, mut look)
+    show_chosen(mut r, mut s, look)
     save(mut s, g)
     true
 }

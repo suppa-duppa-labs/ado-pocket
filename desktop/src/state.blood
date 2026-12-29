@@ -129,6 +129,8 @@ pub enum Ask {
     FindFiles { pr: u64, text: str }
     FindCode { pr: u64, text: str }
     People { query: str }
+    Items { pr: u64, query: str }
+    KnownTags
     Branches { repo: str }
     Tags { repo: str }
     Runs { view: RunsView, more: bool }
@@ -431,6 +433,7 @@ pub struct State {
     pub branches: Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
     pub tags: Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
     pub people: Map<str, Vec<Person>> = std.Map.new<str, Vec<Person>>()
+    pub chooser: Chooser = Chooser {}
     pub snippets: Map<str, Vec<Vec<Token>>> = std.Map.new<str, Vec<Vec<Token>>>()
 
     pub pr: Option<PrView> = .None
@@ -661,6 +664,10 @@ pub enum Msg {
     MoveTicket { id: u64, to: Place }
     UndoMove
     AddReviewer { person: Person }
+    TakeChoice { key: str }
+    StepChoice { down: bool }
+    FindItems { text: str }
+    LoadTags
     DropReviewer { id: str }
     Merge { bypass: bool }
     MergeLater

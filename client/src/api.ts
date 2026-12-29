@@ -40,6 +40,7 @@ import type {
   Team,
   TestFailure,
   Ticket,
+  TicketRef,
   Token,
 } from '../../shared/types';
 import type { Call, Method } from './request';
@@ -308,6 +309,24 @@ export const usePeople = (query: string) => {
     placeholderData: keepPreviousData,
     staleTime: 600_000,
   });
+};
+
+/** Read anew each time a list to choose from opens, and then left as it is under the eyes of who chooses. */
+const asOpened = { gcTime: 0, staleTime: Number.POSITIVE_INFINITY, retry: false };
+
+export const useWorkItems = (pr: number, text: string) => {
+  const call = useCall();
+  return useQuery({
+    queryKey: ['linkable', pr, text],
+    queryFn: () => call<TicketRef[]>('GET', `/prs/${pr}/work-items?${new URLSearchParams({ q: text })}`),
+    placeholderData: keepPreviousData,
+    ...asOpened,
+  });
+};
+
+export const useKnownTags = () => {
+  const call = useCall();
+  return useQuery({ queryKey: ['known-tags'], queryFn: () => call<string[]>('GET', '/tags'), ...asOpened });
 };
 
 export const isActive = (state: RunState) => state === 'queued' || state === 'waiting' || state === 'running';

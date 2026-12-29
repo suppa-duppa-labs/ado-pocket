@@ -1,4 +1,4 @@
-import { fold } from '../../shared/search';
+import { distinctTags, fold } from '../../shared/search';
 import type { ListedPr, Person, PrStatus } from '../../shared/types';
 
 export type PrFilter = 'ready' | 'drafts' | 'approved' | 'problems' | 'comments' | 'unread';
@@ -65,12 +65,5 @@ export const hasTag = (tags: string[], tag: string) => tags.some((t) => fold(t) 
 export const toggledTag = (tags: string[], tag: string) =>
   hasTag(tags, tag) ? tags.filter((t) => fold(t) !== fold(tag)) : [...tags, tag];
 
-/** Every tag to choose from, once however it is written. */
-export function tagsIn(prs: ListedPr[], chosen: string[]): string[] {
-  const all = new Map<string, string>();
-  for (const tag of [...chosen, ...prs.flatMap((pr) => pr.tags ?? [])]) {
-    const known = all.get(fold(tag));
-    if (known === undefined || tag < known) all.set(fold(tag), tag);
-  }
-  return [...all.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-}
+export const tagsIn = (prs: ListedPr[], chosen: string[]) =>
+  distinctTags([...chosen, ...prs.flatMap((pr) => pr.tags ?? [])]);

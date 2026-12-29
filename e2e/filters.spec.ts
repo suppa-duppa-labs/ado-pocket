@@ -113,10 +113,11 @@ test('shows what has any of the chosen tags, of the title or of Azure DevOps, an
   await row(page, 'Remember the chosen currency').waitFor({ state: 'detached' });
   await page.goto(`${app.url}/pr/111`);
   await page.getByRole('button', { name: 'Add to tags' }).click();
-  await page.getByRole('textbox', { name: 'Tag' }).fill('Bug');
+  await page.getByRole('combobox', { name: 'Tag' }).fill('Bug');
+  await expect(page.getByRole('option', { selected: true })).toHaveText(/bug/i);
   await page.keyboard.press('Enter');
   await expect(row(page, 'Remember the chosen currency')).toBeVisible();
-  await page.getByRole('button', { name: 'Remove Bug' }).click();
+  await page.getByRole('button', { name: /^Remove bug$/i }).click();
   await expect(row(page, 'Remember the chosen currency')).toHaveCount(0);
 
   await page.getByRole('tab', { name: 'Completed' }).click();

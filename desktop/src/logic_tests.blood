@@ -2156,3 +2156,82 @@ test "settings of 0.8.0 show folders, and the list that is chosen after that sta
     s.prefs = read_prefs(std.json.encode<Prefs>(s.prefs))
     assert listed_files(s) == ["0 b", "0 c"] && s.prefs == Prefs { inFolders: false, ..kept }
 }
+
+priv fn an_item(id: u64, title: str) -> str { "{\"id\":$id,\"title\":\"$title\",\"type\":{\"name\":\"Bug\",\"icon\":\"bug\",\"color\":\"#cc293d\"},\"state\":{\"name\":\"Active\",\"color\":\"#007acc\"}}" }
+priv fn choice_keys(s: State) -> Vec<str> { [c.key.clone() for c in s.choices()] }
+priv fn taken(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for q in s.net.out { if q.ask is .Done { .. } { out.push("${q.method} ${q.path}") } }
+    out
+}
+priv fn linking() -> State {
+    let s = showing(5, APPROVED)
+    handle(mut s, .Open { sheet: .LinkItem { pr: 5 } })
+    assert asked(s, "/api/prs/5/work-items?q=")
+    s
+}
+
+test "a work item is chosen from a list, and Enter takes none that was not moved to" {
+    let s = linking()
+    handle(mut s, .Submit)
+    assert taken(s).is_empty()
+    comes(mut s, .Items { pr: 5, query: "" }, 200, "[${an_item(11, "Totals")},${an_item(12, "Basket")}]")
+    assert choice_keys(s) == ["11", "12"]
+    handle(mut s, .Submit)
+    assert taken(s).is_empty()
+    handle(mut s, .StepChoice { down: false })
+    handle(mut s, .StepChoice { down: false })
+    handle(mut s, .Submit)
+    handle(mut s, .Submit)
+    assert taken(s) == ["PUT /api/prs/5/work-items/11"]
+}
+
+test "nothing is linked while the list belongs to an earlier text, and a late answer is left out" {
+    let s = linking()
+    comes(mut s, .Items { pr: 5, query: "" }, 200, "[${an_item(11, "Totals")}]")
+    handle(mut s, .StepChoice { down: true })
+    handle(mut s, .Type { name: "item", text: "12" })
+    handle(mut s, .Submit)
+    handle(mut s, .TakeChoice { key: "11" })
+    assert taken(s).is_empty()
+    handle(mut s, .FindItems { text: "1" })
+    assert !asked(s, "/api/prs/5/work-items?q=1")
+    handle(mut s, .FindItems { text: "12" })
+    assert asked(s, "/api/prs/5/work-items?q=12")
+    comes(mut s, .Items { pr: 5, query: "1" }, 200, "[${an_item(1, "Late")}]")
+    assert choice_keys(s) == ["11"]
+    comes(mut s, .Items { pr: 5, query: "12" }, 200, "[${an_item(12, "Basket")},${an_item(13, "Raise to 12")}]")
+    handle(mut s, .Submit)
+    assert taken(s) == ["PUT /api/prs/5/work-items/12"]
+}
+
+test "a number can be linked when searching fails, and words cannot" {
+    let s = linking()
+    handle(mut s, .Type { name: "item", text: "AB#12" })
+    comes(mut s, .Items { pr: 5, query: "AB#12" }, 403, "{\"error\":\"Refused\"}")
+    assert choice_keys(s) == ["12"] && s.chooser.items.why == "Refused"
+    handle(mut s, .Type { name: "item", text: "basket" })
+    comes(mut s, .Items { pr: 5, query: "basket" }, 403, "{\"error\":\"Refused\"}")
+    assert choice_keys(s).is_empty()
+    let cases: Vec<(str, u64)> = [("12", 12), (" #12 ", 12), ("12a", 0), ("", 0), ("1234567890", 0)]
+    for x in cases { assert item_number(x.0) == x.1 }
+}
+
+test "tags to add are the ones the pull request does not have, and a new one is added by its name" {
+    let s = showing(5, APPROVED)
+    edit(mut s.pr, { mut p => edit(mut p.detail.value, { mut d => d.labels = ["Bug"] }) })
+    handle(mut s, .Open { sheet: .AddTag { pr: 5 } })
+    comes(mut s, .KnownTags, 200, "[\"bug\",\"Release\",\"Release 2\",\"urgent\"]")
+    assert choice_keys(s) == ["Release", "Release 2", "urgent"]
+    handle(mut s, .Submit)
+    assert taken(s).is_empty()
+    handle(mut s, .Type { name: "tag", text: "BUG" })
+    assert choice_keys(s).is_empty()
+    handle(mut s, .Type { name: "tag", text: "release 2" })
+    assert choice_keys(s) == ["Release 2"]
+    handle(mut s, .Type { name: "tag", text: "rel" })
+    assert choice_keys(s) == ["Release", "Release 2", "new:rel"]
+    handle(mut s, .StepChoice { down: false })
+    handle(mut s, .Submit)
+    assert sent_body(s, "/api/prs/5/labels") == .Some("{\"name\":\"rel\"}")
+}

@@ -12,7 +12,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
     if sheet is .Picture { .. } { v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_gallery(mut look, mut v, s) }; return }
     let q = look.p
     let (title, wide) = s.heading(sheet)
-    let foot = !(sheet is .Settings | .Phone | .People { .. } | .AddSpace | .Space { .. })
+    let foot = !(sheet is .Settings | .Phone | .People { .. } | .LinkItem { .. } | .AddTag { .. } | .AddSpace | .Space { .. })
     v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let pin: Option<Pin> = if sheet is .Settings { s.pin } else { .None }
         let dim = ui.Color.srgb(0u8, 0u8, 0u8, if pin is .Some(_) { 0.0 } else { 0.5 })
@@ -54,7 +54,7 @@ priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
         .EditPr { .. } => ("Edit pull request", LARGE_FORM)
         .NewPr { .. } => ("New pull request", LARGE_FORM)
         .People { .. } => ("Add reviewer", SMALL_FORM)
-        .LinkItem { .. } => ("Link work item", SMALL_FORM)
+        .LinkItem { .. } => ("Link work item", FORM)
         .AddTag { .. } => ("Add tag", SMALL_FORM)
         .NewRun { .. } => ("Run pipeline", FORM)
         .Rerun { name, .. } => ("Rerun $name?", SMALL_FORM)
@@ -83,8 +83,8 @@ priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, 
         }
         .NewPr { repo, draft } => new_pr_form(mut look, mut v, s, repo, draft, room)
         .People { of } => people_form(mut look, mut v, s, of)
-        .LinkItem { .. } => field(mut look, mut v, s, "item", "Number")
-        .AddTag { .. } => field(mut look, mut v, s, "tag", "Tag")
+        .LinkItem { .. } => choose_form(mut look, mut v, s, "item", "Title or number", 396.0)
+        .AddTag { .. } => choose_form(mut look, mut v, s, "tag", "Tag", 240.0)
         .NewRun { pipeline, values, .. } => run_form(mut look, mut v, s, pipeline, values)
         .Rerun { .. } | .CancelRun { .. } => what_run(look, mut v, s)
         .Approve { .. } => { what_run(look, mut v, s); long_field(mut look, mut v, s, "approve", "Comment", room, 3) }
@@ -114,8 +114,6 @@ priv fn sheet_foot(look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet) {
             let (act, kind): (str, Kind) = match sheet {
                 .EditPr { .. } => ("Save", .Primary)
                 .NewPr { .. } => ("Create", .Primary)
-                .LinkItem { .. } => ("Link work item", .Primary)
-                .AddTag { .. } => ("Add tag", .Primary)
                 .NewRun { .. } => (match s.run_ref() { .Some(x) => "Run on ${shorten(x.1.name, 40)}", .None => "Run" }, .Primary)
                 .CancelRun { .. } => ("Cancel run", .Danger)
                 .Approve { yes, .. } => if yes { ("Approve", .Primary) } else { ("Reject", .Danger) }
@@ -215,6 +213,15 @@ priv fn people_form(mut look: Look, mut v: ui.View<Msg>, s: State, of: PeopleFor
             fit(mut v, "name", found[i].name, regular(BODY), look.p.text)
         }
     } }
+}
+
+priv fn choose_form(mut look: Look, mut v: ui.View<Msg>, s: State, name: str, title: str, high: f32) {
+    v.col("field-$name", titled()) { mut v =>
+        label(look, mut v, "label", title)
+        input(mut look, mut v, s, name, "", .Fill, .Submit, true)
+    }
+    let room = v.height() - 240.0
+    draw_choices(mut look, mut v, s, std.num.clamp(room, 120.0, high))
 }
 
 priv fn merge_form(mut look: Look, mut v: ui.View<Msg>, s: State, strategy: Strategy, delete_source: bool, transition: bool, room: f32) needs { Mac } {

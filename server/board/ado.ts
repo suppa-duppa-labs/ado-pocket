@@ -65,7 +65,11 @@ export type RawItemType = {
   name: string;
   color?: string;
   icon?: { id: string };
-  states?: { name: string; color: string }[];
+  states?: {
+    name: string;
+    color: string;
+    category?: 'Proposed' | 'InProgress' | 'Resolved' | 'Completed' | 'Removed';
+  }[];
 };
 
 export async function teams(): Promise<RawTeam[]> {
@@ -100,16 +104,24 @@ export const areaTree = (depth: number) =>
     refusable: true,
   });
 
-export async function query(wiql: string, top: number): Promise<number[]> {
+/** A refusal, which can look like being signed out, then fails the request alone. */
+type Asked = { refusable?: boolean };
+
+export async function query(wiql: string, top: number, { refusable }: Asked = {}): Promise<number[]> {
   const { workItems } = await ado<{ workItems: { id: number }[] }>(`${project}/_apis/wit/wiql`, {
     method: 'POST',
     query: { $top: top },
     body: { query: wiql },
+    refusable,
   });
   return workItems.map((w) => w.id);
 }
 
-export async function items(ids: number[], fields: string[]): Promise<RawWorkItem[]> {
+export async function items(
+  ids: number[],
+  fields: string[],
+  { refusable }: Asked = {},
+): Promise<RawWorkItem[]> {
   const batches = Array.from({ length: Math.ceil(ids.length / BATCH) }, (_, i) =>
     ids.slice(i * BATCH, (i + 1) * BATCH),
   );
@@ -117,6 +129,7 @@ export async function items(ids: number[], fields: string[]): Promise<RawWorkIte
     const { value } = await ado<List<RawWorkItem | null>>('_apis/wit/workitemsbatch', {
       method: 'POST',
       body: { ids: batch, fields, errorPolicy: 'omit' },
+      refusable,
     });
     return value.filter((item) => item !== null);
   });
@@ -226,7 +239,7 @@ export async function attach(owner: string, fileName: string, data: ArrayBuffer)
 }
 
 export const itemTypes = async () =>
-  (await ado<List<RawItemType>>(`${project}/_apis/wit/workitemtypes`)).value;
+  (await ado<List<RawItemType>>(`${project}/_apis/wit/workitemtypes`, { refusable: true })).value;
 
 export const linkedPr = (owner: string, id: string) =>
   ado<{
