@@ -16,8 +16,7 @@ priv fn branch(files: [ChangedFile], which: [u64], within: str, depth: u64, mut 
     let done: Vec<str> = []
     for at in which {
         let path = folder_after(files[at].path, within.len())
-        if path.is_empty() { rows.push(.File { at, depth }); continue }
-        if done.contains(path) { continue }
+        if path.is_empty() || done.contains(path) { continue }
         done.push(path.clone())
         let inside = [i for i in which if files[i].path.starts_with(path)]
         while true {
@@ -28,9 +27,10 @@ priv fn branch(files: [ChangedFile], which: [u64], within: str, depth: u64, mut 
         rows.push(.Folder { of: Folder { path: path.clone(), name: path[within.len()..path.len() - 1].clone(), depth, files: inside.clone() } })
         branch(files, inside, path, depth + 1, mut rows)
     }
+    for at in which { if folder_after(files[at].path, within.len()).is_empty() { rows.push(.File { at, depth }) } }
 }
 
-/// The files in their folders, each where the first of its files is in the list.
+/// The files in their folders, which come before the files beside them.
 pub fn tree_of(files: [ChangedFile], which: [u64]) -> Vec<FileRow> {
     let rows: Vec<FileRow> = []
     branch(files, which, "", 0, mut rows)

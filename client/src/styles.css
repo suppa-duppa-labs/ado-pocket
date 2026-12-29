@@ -1866,8 +1866,6 @@ button.failed-tests-more:hover {
 }
 .file-row a,
 .folder {
-  --step: calc(min(var(--depth), 5) * 14px);
-  padding-left: var(--step);
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -1881,20 +1879,66 @@ button.failed-tests-more:hover {
   border-color: var(--on-accent);
   background: none;
 }
-.folder {
+[data-tree] {
+  --step: round(down, min(14px, 30cqi / var(--deepest)), 1px);
+  --twist: 16px;
+  --box-inset: 7px;
+  --guide: var(--line);
+  container-type: inline-size;
+}
+[data-tree] .file-row {
+  --in: calc(var(--depth) * var(--step));
+  position: relative;
   gap: 0;
-  text-align: left;
+  padding-right: calc(var(--edge) + var(--right) - var(--box-inset));
+  padding-left: calc(var(--edge) + var(--left) - 3px + var(--in));
+}
+[data-tree] .file-row[aria-current] {
+  --guide: color-mix(in srgb, var(--on-accent) 30%, transparent);
+}
+[data-tree] .file-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 calc(var(--edge) + var(--left) - 3px + var(--twist) / 2);
+  width: var(--in);
+  background: linear-gradient(90deg, var(--guide) 1px, transparent 0) 0 0 / var(--step);
+}
+[data-tree] .file-row a {
+  padding-left: calc(var(--twist) + 1px);
+  gap: 7px;
+}
+[data-tree] .file-row a > svg {
+  order: -1;
+  flex: none;
+}
+.folder {
+  gap: 7px;
+  color: var(--muted);
 }
 .folder > svg {
   flex: none;
-  margin: 0 3px 0 -1px;
-  color: var(--muted);
+}
+.folder > svg:nth-child(2) {
+  color: var(--faint);
+}
+.folder > svg:first-child {
+  width: var(--twist);
+  margin-right: -6px;
 }
 .folder .file-name {
-  flex: 1;
   direction: rtl;
   text-align: left;
   unicode-bidi: plaintext;
+}
+[data-tree] .checkbox > span {
+  border-color: var(--field-line);
+}
+[data-tree] .checkbox:is([aria-checked="true"], [aria-checked="mixed"]) > span {
+  background: none;
+  color: var(--muted);
+}
+[data-tree] .checkbox i {
+  background: var(--muted);
 }
 .file-path {
   flex: 1;
@@ -3948,6 +3992,9 @@ select:focus-visible {
 }
 
 @media (hover: none) and (min-width: 761px) {
+  [data-tree] {
+    --box-inset: 10px;
+  }
   .found-file,
   .found-more,
   .found-line {
@@ -4254,9 +4301,12 @@ select:focus-visible {
     height: 58px;
     border-bottom: 1px solid var(--line);
   }
+  [data-tree] {
+    --box-inset: 14px;
+  }
   [data-tree] .file-row {
-    height: auto;
-    min-height: 48px;
+    height: 44px;
+    border-bottom: 0;
   }
   .file-fit {
     height: auto;

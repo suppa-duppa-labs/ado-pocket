@@ -12,7 +12,7 @@ import type {
 } from '../server/ado/raw';
 import { createFakeBoards } from './fake-boards';
 import { createFakePipelines, MERGE_COMMIT } from './fake-pipelines';
-import { buildApiFixture, buildFixture, commitFiles } from './fixture-repo';
+import { buildApiFixture, buildFixture, commitFiles, type PushedFile } from './fixture-repo';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 export const OTHER_PROJECT = '55555555-5555-4555-8555-555555555555';
@@ -779,9 +779,9 @@ export function createFakeAdo(root: string, port = 0) {
       state.threads.get(prId)?.push(thread);
       return thread;
     },
-    addPr: (pr: Parameters<typeof addPr>[0]) => addPr(pr, [fixture.mineHead]),
+    addPr: (pr: Parameters<typeof addPr>[0], heads = [fixture.mineHead]) => addPr(pr, heads),
     push,
-    commit(branchName: string, files: { path: string; body: string | Uint8Array }[]) {
+    commit(branchName: string, files: PushedFile[]) {
       const branch = state.branches.get(`${REPO} refs/heads/${branchName}`);
       if (!branch) throw new Error(`There is no branch ${branchName}`);
       movedTo(REPO, branch, commitFiles(join(root, REPO), branch, 'More work', files));

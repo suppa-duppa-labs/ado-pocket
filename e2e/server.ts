@@ -1,5 +1,6 @@
 import { ado, origin } from '../test/env';
 import { ana } from '../test/fake-ado';
+import { addManyFiles } from '../test/many-files';
 import { addManyPrs } from '../test/many-prs';
 import { signIn } from '../test/session';
 
@@ -73,6 +74,7 @@ Bun.serve({
       }
     }
     if (url.pathname === '/many') addManyPrs(ado);
+    if (url.pathname === '/folders') addManyFiles(ado);
     if (url.pathname === '/writes') return Response.json(ado.state.writes);
     if (url.pathname === '/pr') return Response.json(ado.state.prs.get(Number(url.searchParams.get('id'))));
     return new Response('ok');

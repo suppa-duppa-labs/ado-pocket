@@ -519,6 +519,15 @@ pub fn file_icon(mut v: ui.View<Msg>, key: str, status: FileStatus, ink: Inks) {
     }
 }
 
+pub fn tree_icon(mut v: ui.View<Msg>, key: str, status: FileStatus, ink: Inks) {
+    match status {
+        .added => symbol(mut v, key, "file-added", 14.0, ink.good),
+        .deleted => symbol(mut v, key, "file-removed", 14.0, ink.bad),
+        .modified => symbol(mut v, key, "file-diff", 14.0, ink.warn),
+        .renamed => symbol(mut v, key, "file-moved", 14.0, ink.link),
+    }
+}
+
 priv fn draw_row(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, f: ChangedFile, mine: DiffLook, i: u64, across: Across) needs { Mac } {
     let q = look.p
     match mine.rows[i] {

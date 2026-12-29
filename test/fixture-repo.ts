@@ -12,12 +12,15 @@ export type Fixture = {
   files: string[];
 };
 
+/** Without a `body` the file is removed. */
+export type PushedFile = { path: string; body: string | Uint8Array | null };
+
 /** Commits onto a branch of a bare repository, the way a push through the REST API does. */
 export function commitFiles(
   dir: string,
   branch: { name: string; objectId: string },
   message: string,
-  files: { path: string; body: string | Uint8Array }[],
+  files: PushedFile[],
 ): string {
   const git = (args: string[], stdin?: string | Uint8Array) => {
     const run = Bun.spawnSync(['git', '-C', dir, ...args], {
@@ -37,6 +40,10 @@ export function commitFiles(
   };
   git(['read-tree', branch.objectId]);
   for (const { path, body } of files) {
+    if (body === null) {
+      git(['update-index', '--index-info'], `0 ${'0'.repeat(40)}\t${path}\n`);
+      continue;
+    }
     const blob = git(['hash-object', '-w', '--stdin'], body);
     git(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
   }

@@ -2182,15 +2182,15 @@ test "a test file stays in the list while a comment on it waits" {
     assert listed_files(s) == ["0 a", "0 b.test"]
 }
 
-test "folders that hold only one folder share a row, and the keys follow the order of the list" {
+test "folders come first, those that hold only one folder share a row, and the keys follow the order of the list" {
     let s = reviewing(["a/b/c", "a/b/d/e/f", "a/b/z.test", "g", "h/i"])
     in_folders(mut s)
-    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/e/", "2 f", "1 z.test", "0 g", "0 h/", "1 i"]
+    assert listed_files(s) == ["0 a/b/", "1 d/e/", "2 f", "1 c", "1 z.test", "0 h/", "1 i", "0 g"]
     hiding(mut s, true)
-    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/e/", "2 f", "0 g", "0 h/", "1 i"] && folder_at(s, "a/b").files.len() == 2
+    assert listed_files(s) == ["0 a/b/", "1 d/e/", "2 f", "1 c", "0 h/", "1 i", "0 g"] && folder_at(s, "a/b").files.len() == 2
     let seen: Vec<str> = []
     for _ in 0..5 { goes(mut s, [.Step { down: true }]); seen.push(stopped_at(s)) }
-    assert seen == ["prs 5 a/b/c", "prs 5 a/b/d/e/f", "prs 5 g", "prs 5 h/i", "prs 5 h/i"]
+    assert seen == ["prs 5 a/b/d/e/f", "prs 5 a/b/c", "prs 5 h/i", "prs 5 g", "prs 5 g"]
 }
 
 test "folding is no place, and a file that is opened unfolds what it is in" {
@@ -2199,12 +2199,12 @@ test "folding is no place, and a file that is opened unfolds what it is in" {
     let stops = s.trail.back.len()
     goes(mut s, [.FoldFolder { of: folder_at(s, "d") }, .FoldFolder { of: folder_at(s, "a/b") }])
     assert listed_files(s) == ["0 a/b/", "0 g"] && s.trail.back.len() == stops
-    goes(mut s, [.Step { down: true }])
-    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/", "0 g"]
+    goes(mut s, [.OpenFile { path: "a/b/c" }])
+    assert listed_files(s) == ["0 a/b/", "1 d/", "1 c", "0 g"]
     goes(mut s, [.OpenFile { path: "a/b/d/e" }, .OpenFile { path: "g" }, .FoldFolder { of: folder_at(s, "a/b") }])
     assert listed_files(s) == ["0 a/b/", "0 g"]
     back(mut s)
-    assert stopped_at(s) == "prs 5 a/b/d/e" && listed_files(s) == ["0 a/b/", "1 c", "1 d/", "2 e", "0 g"]
+    assert stopped_at(s) == "prs 5 a/b/d/e" && listed_files(s) == ["0 a/b/", "1 d/", "2 e", "1 c", "0 g"]
 }
 
 test "a folder stays folded when it comes to share its row" {

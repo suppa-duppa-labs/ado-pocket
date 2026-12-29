@@ -22,17 +22,17 @@ const isBranch = (x: Branch | ChangedFile | undefined): x is Branch => x !== und
 const branch = (path: string): Branch => ({ path, branches: new Map(), inside: [] });
 
 function rowsIn({ path, inside }: Branch, depth: number): Row[] {
-  return inside.flatMap((x): Row[] => {
-    if (!isBranch(x)) return [{ file: x, depth }];
+  const folders = inside.filter(isBranch).flatMap((x): Row[] => {
     let last = x;
     while (last.inside.length === 1 && isBranch(last.inside[0])) last = last.inside[0];
     const rows = rowsIn(last, depth + 1);
     const files = rows.flatMap((r) => ('file' in r ? [r.file] : []));
     return [{ folder: { path: last.path, name: last.path.slice(path.length), depth, files } }, ...rows];
   });
+  return [...folders, ...inside.flatMap((x) => (isBranch(x) ? [] : [{ file: x, depth }]))];
 }
 
-/** The files in their folders, each where the first of its files is in the list. */
+/** The files in their folders, which come before the files beside them. */
 export function treeOf(files: ChangedFile[]): Row[] {
   const root = branch('');
   for (const file of files) {

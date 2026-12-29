@@ -122,14 +122,15 @@ test('shows a change that only has test files as it is', async ({ app }) => {
 test('shows the files in folders that fold, in the order of the keys', async ({ app }) => {
   await app.commit('feature/values', ['src/shop/basket/total.ts', 'src/shop/basket/total.test.ts', 'zoo.md']);
   await app.addThread(101, 'Is this rounded?', 0, 'src/shop/basket/total.ts');
-  const page = await app.open('/pr/101/changes/src/removed.py');
+  const page = await app.open('/pr/101/changes/docs/shot.png');
   await expect(names(page)).toHaveText([
-    ...['docs', 'shot.png', 'src', 'added.sql', 'new-name.ts', 'removed.py'],
-    ...['shop/basket', 'total.test.ts', 'total.ts', 'values.ts', 'zoo.md'],
+    ...['docs', 'shot.png', 'src', 'shop/basket', 'total.test.ts', 'total.ts'],
+    ...['added.sql', 'new-name.ts', 'removed.py', 'values.ts', 'zoo.md'],
   ]);
   const folder = page.getByRole('button', { name: /^shop\/basket/ });
   await folder.click();
   await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await expect(folder.locator('.counts')).toHaveText('+2');
   await expect(folder.locator('.pr-comments')).toHaveText('1');
   await expect(row(page, 'total.ts')).toHaveCount(0);
   await testFiles(page).click();
@@ -149,6 +150,24 @@ test('shows the files in folders that fold, in the order of the keys', async ({ 
   );
   await page.reload();
   await expect(folders(page)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('sets every level apart and keeps its names readable in the narrowest list', async ({ app }) => {
+  await app.addManyFiles();
+  const page = await app.open('/');
+  await page.evaluate(() => localStorage.setItem('prefs', JSON.stringify({ filesWidth: 200 })));
+  await page.goto(`${app.url}/pr/140/changes`);
+  const deepest = ['server', 'services', 'payments', 'providers/refunds', 'partial', 'reasons'];
+  await expect(row(page, 'refund-reasons.ts')).toBeVisible();
+  const lefts: number[] = [];
+  for (const name of [...deepest, 'refund-reasons.ts']) {
+    const at = await page.locator('.file-row .file-name').getByText(name, { exact: true }).boundingBox();
+    expect(at?.width).toBeGreaterThan(30);
+    lefts.push(at?.x ?? 0);
+  }
+  const steps = lefts.slice(1).map((x, i) => x - (lefts[i] ?? 0));
+  expect(Math.min(...steps)).toBeGreaterThanOrEqual(8);
+  await expect(names(page).last()).toHaveText('README.md');
 });
 
 const SAVED_BY_0_8_0 = {

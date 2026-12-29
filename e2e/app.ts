@@ -16,6 +16,7 @@ type App = {
   boardAccess: (access: 'refused' | 'off' | 'reader') => Promise<unknown>;
   loseAnswers: (lost: boolean) => Promise<unknown>;
   addMany: () => Promise<unknown>;
+  addManyFiles: () => Promise<unknown>;
   addTicket: (id: number, title: string) => Promise<unknown>;
   changeTicket: (id: number, fields: Record<string, string>) => Promise<unknown>;
   addThread: (pr: number, says?: string, hoursAgo?: number, path?: string) => Promise<number>;
@@ -110,6 +111,11 @@ export const test = base.extend<{
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const ask = (path: string) => fetch(`http://127.0.0.1:${control}${path}`);
+    const add = async (what: string) => {
+      await ask(what);
+      const session = await (await ask('/session')).text();
+      await fetch(`${url}/api/refresh`, { method: 'POST', headers: { cookie: session, origin: url } });
+    };
     await answering(() => ask('/'));
     await use({
       url,
@@ -127,11 +133,8 @@ export const test = base.extend<{
       editPr: (pr, how) => ask(`/edit?${new URLSearchParams({ pr: `${pr}`, ...how })}`),
       boardAccess: (access) => ask(`/boards?access=${access}`),
       loseAnswers: (lost) => ask(`/lose?answers=${lost}`),
-      addMany: async () => {
-        await ask('/many');
-        const session = await (await ask('/session')).text();
-        await fetch(`${url}/api/refresh`, { method: 'POST', headers: { cookie: session, origin: url } });
-      },
+      addMany: () => add('/many'),
+      addManyFiles: () => add('/folders'),
       addTicket: (id, title) => ask(`/ticket?${new URLSearchParams({ id: `${id}`, title })}`),
       changeTicket: (id, fields) => ask(`/change?${new URLSearchParams({ id: `${id}`, ...fields })}`),
       addThread: async (pr, says = 'One more thing', hoursAgo = 0, path) => {

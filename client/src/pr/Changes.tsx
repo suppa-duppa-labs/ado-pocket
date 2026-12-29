@@ -8,8 +8,13 @@ import {
   DiffModifiedIcon,
   DiffRemovedIcon,
   DiffRenamedIcon,
+  FileAddedIcon,
+  FileDiffIcon,
+  FileDirectoryFillIcon,
   FileDirectoryIcon,
   FileIcon,
+  FileMovedIcon,
+  FileRemovedIcon,
   GearIcon,
   SearchIcon,
 } from '@primer/octicons-react';
@@ -60,6 +65,13 @@ const icons: Record<FileStatus, typeof DiffAddedIcon> = {
   modified: DiffModifiedIcon,
   deleted: DiffRemovedIcon,
   renamed: DiffRenamedIcon,
+};
+
+const treeIcons: Record<FileStatus, typeof FileAddedIcon> = {
+  added: FileAddedIcon,
+  modified: FileDiffIcon,
+  deleted: FileRemovedIcon,
+  renamed: FileMovedIcon,
 };
 
 const endsAtLatest = (pr: PrDetail, { until }: Compare) => until === null || until === pr.updates.at(-1)?.id;
@@ -204,7 +216,15 @@ export function FileList({ pr, compare, selected, onSearch }: Props) {
         </button>
         {!compares && search}
       </div>
-      <ul ref={list} data-tree={inFolders || undefined}>
+      <ul
+        ref={list}
+        data-tree={inFolders || undefined}
+        style={
+          {
+            '--deepest': Math.max(1, ...rows.map((r) => ('folder' in r ? r.folder.depth : r.depth))),
+          } as CSSProperties
+        }
+      >
         {rows.map((row) =>
           'folder' in row ? (
             <FolderRow
@@ -266,17 +286,24 @@ type FolderRowProps = Pick<ViewedBoxProps, 'onViewed'> & {
 function FolderRow({ folder, folded, comments, onFold, onViewed }: FolderRowProps) {
   const path = folder.path.slice(0, -1);
   return (
-    <li
-      className="file-row"
-      style={atDepth(folder.depth)}
-      data-viewed={folder.files.every((f) => f.viewed) || undefined}
-    >
-      <ViewedBox label={`${path} viewed`} files={folder.files} onViewed={onViewed} />
+    <li className="file-row" style={atDepth(folder.depth)}>
       <button type="button" className="folder" title={path} aria-expanded={!folded} onClick={onFold}>
         {folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
-        <span className="file-name">{folder.name.slice(0, -1)}</span>
+        <FileDirectoryFillIcon />
+        <span className="file-fit">
+          <span className="file-path">
+            <span className="file-name">{folder.name.slice(0, -1)}</span>
+          </span>
+          {folded && (
+            <LineCounts
+              additions={sum(folder.files, 'additions')}
+              deletions={sum(folder.files, 'deletions')}
+            />
+          )}
+        </span>
         {folded && <CommentCount n={comments} />}
       </button>
+      <ViewedBox label={`${path} viewed`} files={folder.files} onViewed={onViewed} />
     </li>
   );
 }
@@ -295,7 +322,8 @@ function FileRow({ file, depth, inTree, comments, current, to, onViewed }: RowPr
   const { href, navigation } = useSpace();
   const phone = usePhone();
   const [, name] = splitPath(file.path);
-  const Icon = icons[file.status];
+  const Icon = (inTree ? treeIcons : icons)[file.status];
+  const box = <Checkbox label={`${name} viewed`} checked={file.viewed} onChange={onViewed} />;
   const counts = file.additions + file.deletions > 0 && <LineCounts {...file} />;
   return (
     <li
@@ -304,7 +332,7 @@ function FileRow({ file, depth, inTree, comments, current, to, onViewed }: RowPr
       aria-current={current || undefined}
       data-viewed={file.viewed || undefined}
     >
-      <Checkbox label={`${name} viewed`} checked={file.viewed} onChange={onViewed} />
+      {!inTree && box}
       <a
         href={href(to)}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
@@ -327,6 +355,7 @@ function FileRow({ file, depth, inTree, comments, current, to, onViewed }: RowPr
         <CommentCount n={comments} />
         <Icon className={`file-${file.status}`} aria-label={file.status} />
       </a>
+      {inTree && box}
     </li>
   );
 }

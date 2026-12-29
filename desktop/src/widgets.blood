@@ -24,19 +24,20 @@ pub fn spinner(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Color) {
 
 pub fn rule(look: Look, mut v: ui.View<Msg>, key: str) { v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
 
-pub fn tick(look: Look, mut v: ui.View<Msg>, key: str, state: Tick, on: bool) {
+pub fn tick(look: Look, mut v: ui.View<Msg>, key: str, state: Tick, on: bool, quiet: bool = false) {
     let p = look.p
     let full = !(state is .Off)
-    let style = v.style(ui.Style { bg: if full && !on { .Some(p.accent) } else { .Some(clear()) }, border: .Some(if on { p.on_accent } else if full { p.accent } else { p.faint }), border_w: 1.0, radius: 3.5 })
+    let filled = full && !on && !quiet
+    let style = v.style(ui.Style { bg: .Some(if filled { p.accent } else { clear() }), border: .Some(if on { p.on_accent } else if quiet { p.field_line } else if full { p.accent } else { p.faint }), border_w: 1.0, radius: 3.5 })
     v.row(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style }) { mut v =>
-        if full { symbol(mut v, "mark", if state is .Mixed { "dash" } else { "check" }, 12.0, p.on_accent) }
+        if full { symbol(mut v, "mark", if state is .Mixed { "dash" } else { "check" }, 12.0, if quiet && !on { p.muted } else { p.on_accent }) }
     }
 }
 
-pub fn checkbox(look: Look, mut v: ui.View<Msg>, key: str, label: str, state: Tick, on: bool, move msg: Msg) {
+pub fn checkbox(look: Look, mut v: ui.View<Msg>, key: str, label: str, state: Tick, on: bool, move msg: Msg, quiet: bool = false) {
     v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
         v.on_click(move msg)
-        tick(look, mut v, "box", state, on)
+        tick(look, mut v, "box", state, on, quiet)
     }
     v.describe(if state is .On { ui.CHECKED } else { 0u8 }, label)
 }
