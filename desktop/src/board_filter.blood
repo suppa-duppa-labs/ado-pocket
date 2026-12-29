@@ -1,0 +1,93 @@
+namespace pocket
+
+priv const UNASSIGNED: str = ""
+
+/// What the board is narrowed to. Any of the people, the types and the tags will do.
+pub struct BoardFilter { pub people: Vec<Person>, pub types: Vec<str>, pub tags: Vec<str> }
+
+pub fn board_cleared(prefs: Prefs) -> Prefs { Prefs { boardMine: false, boardPeople: [], boardTypes: [], boardTags: [], ..prefs.clone() } }
+
+priv fn holder(c: Card) -> Person { match c.assignee { .Some(p) => p.clone(), .None => Person { id: UNASSIGNED, name: "Unassigned" } } }
+
+priv fn State.types_on_board(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.board.value is .Some(b) { for c in b.columns { for t in c.types { if !out.contains(t) { out.push(t.clone()) } } } }
+    out
+}
+
+priv fn State.all_cards(s: State) -> Vec<Card> {
+    let out: Vec<Card> = []
+    if s.board.value is .Some(b) { for c in b.columns { for g in c.groups { for x in g.cards { out.push(x.clone()) } } } }
+    out
+}
+
+/// A type that the board cannot hold waits for a board that can: every level of the backlog has its own.
+pub fn State.board_filter(s: State) -> BoardFilter {
+    let me = s.me()
+    let people: Vec<Person> = if s.prefs.boardMine { [me.clone()] } else { [] }
+    for p in s.prefs.boardPeople { if p.id != me.id { people.push(p.clone()) } }
+    let known = s.types_on_board()
+    let types = if s.board.value is .Some(_) { [t.clone() for t in s.prefs.boardTypes if known.contains(t)] } else { s.prefs.boardTypes.clone() }
+    BoardFilter { people, types, tags: s.prefs.boardTags.clone() }
+}
+
+pub fn BoardFilter.has(f: BoardFilter, id: str) -> bool { f.people.find_index({ p => p.id == id }) is .Some(_) }
+pub fn BoardFilter.count(f: BoardFilter) -> u64 { (if f.people.is_empty() { 0 } else { 1 }) + (if f.types.is_empty() { 0 } else { 1 }) + (if f.tags.is_empty() { 0 } else { 1 }) }
+/// Tells one filter from another.
+pub fn BoardFilter.key(f: BoardFilter) -> str { "${[p.id.clone() for p in f.people]} ${f.types} ${f.tags}" }
+
+pub fn BoardFilter.fits(f: BoardFilter, c: Card) -> bool {
+    (f.people.is_empty() || f.has(holder(c).id)) && (f.types.is_empty() || f.types.contains(c.r#type.name)) && (f.tags.is_empty() || c.tags.find_index({ t => has_tag(f.tags, t) }) is .Some(_))
+}
+
+pub fn State.is_mine_only(s: State) -> bool {
+    let people = s.board_filter().people
+    people.len() == 1 && people[0].id == s.me().id
+}
+
+/// Everyone with a ticket on the board or chosen already, the user first.
+pub fn State.board_people(s: State) -> Vec<Person> {
+    let me = s.me()
+    let (nobody, others): (Vec<Person>, Vec<Person>) = ([], [])
+    let all = s.board_filter().people
+    for c in s.all_cards() { all.push(holder(c)) }
+    for p in all {
+        if p.id == me.id { continue }
+        if p.id == UNASSIGNED { if nobody.is_empty() { nobody.push(p.clone()) } }
+        else if others.find_index({ x => x.id == p.id }) is .None { others.push(p.clone()) }
+    }
+    others.sort_by({ a, b => fold(a.name).cmp(fold(b.name)) })
+    let out = [me]
+    for p in nobody { out.push(p.clone()) }
+    for p in others { out.push(p.clone()) }
+    out
+}
+
+/// The types that tell the tickets apart, and those chosen already.
+pub fn State.board_types(s: State) -> Vec<str> {
+    let chosen = s.board_filter().types
+    let cards = s.all_cards()
+    let out = [t.clone() for t in s.types_on_board() if chosen.contains(t) || cards.find_index({ c => c.r#type.name == t }) is .Some(_)]
+    if out.len() > 1 || !chosen.is_empty() { out } else { [] }
+}
+
+pub fn State.board_tags(s: State) -> Vec<str> {
+    let all = s.prefs.boardTags.clone()
+    for c in s.all_cards() { for t in c.tags { all.push(t.clone()) } }
+    distinct_tags(all)
+}
+
+pub fn toggled_name(names: Vec<str>, name: str) -> Vec<str> {
+    let rest = [x.clone() for x in names if x != name]
+    if rest.len() == names.len() { rest.push(name.clone()) }
+    rest
+}
+
+pub fn State.with_person(s: State, who: Person) -> Prefs {
+    if who.id == s.me().id { return Prefs { boardMine: !s.prefs.boardMine, ..s.prefs.clone() } }
+    let rest = [p.clone() for p in s.prefs.boardPeople if p.id != who.id]
+    if rest.len() == s.prefs.boardPeople.len() { rest.push(who.clone()) }
+    Prefs { boardPeople: rest, ..s.prefs.clone() }
+}
+
+pub fn State.pick_whose(s: State, mine: bool) -> Msg { .Change { prefs: Prefs { boardMine: mine, boardPeople: [], ..s.prefs.clone() } } }

@@ -353,6 +353,7 @@ export type Card = {
   title: string;
   type: TicketType;
   assignee: Person | null;
+  tags: string[];
   order: number | null;
 };
 export type Lane = { id: string; name: string };

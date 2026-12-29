@@ -796,6 +796,24 @@ test('narrows the board to tickets of the person and to a word', async ({ app })
   await expect(here(page).getByText('No tickets match')).toBeVisible();
 });
 
+test('narrows the board to a person in the sheet, on the smallest phone', async ({ app }) => {
+  const page = await app.open('/board');
+  await page.setViewportSize({ width: 320, height: 568 });
+  const filters = here(page).getByRole('button', { name: /^Filters/ });
+  await filters.tap();
+  await page.getByRole('menuitemradio', { name: 'Assigned to…' }).tap();
+  await page.getByRole('menuitemcheckbox', { name: 'Noah Lind' }).tap();
+  await page.getByRole('dialog', { name: 'Assigned to' }).getByRole('button', { name: 'Close' }).tap();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(filters).toHaveText('1');
+  await expect(here(page).getByRole('tab', { name: 'Mine', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(named(page, /^Ready/)).toHaveAttribute('aria-selected', 'true');
+  await expect(column(page, 'Ready').getByRole('link')).toHaveCount(1);
+  await filters.tap();
+  await page.getByRole('menuitemradio', { name: 'All tickets' }).tap();
+  await expect(named(page, /^New/)).toHaveText('New8');
+});
+
 test('narrows the board to a sprint, and remembers it for the team', async ({ app }) => {
   const page = await app.open('/board');
   await page.setViewportSize({ width: 320, height: 568 });

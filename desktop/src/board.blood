@@ -141,8 +141,8 @@ fn card_fits(c: Card, words: [str]) -> bool {
 
 pub fn State.board_cards(s: State, g: CardGroup) -> Vec<Card> {
     let words = fold(s.text("board")).split_whitespace()
-    let me = s.me().id
-    [c.clone() for c in g.cards if (!s.prefs.boardMine || (match c.assignee { .Some(p) => p.id == me, .None => false })) && card_fits(c, words)]
+    let chosen = s.board_filter()
+    [c.clone() for c in g.cards if chosen.fits(c) && card_fits(c, words)]
 }
 
 priv fn slot_id(x: Slot) -> u64 { match x { .Ticket { card, .. } => card.id, .Name { .. } | .Room { .. } => 0 } }
@@ -167,7 +167,7 @@ fn held(before: Lane, after: [Slot], tops: Reel) -> f32 {
     before.reel.y
 }
 
-priv fn lay_lanes(mut look: Look, s: State, b: Board, filtered: bool, wide: f32, lifted: Option<Carry>) -> Vec<Lane> needs { Mac } {
+priv fn lay_lanes(mut look: Look, s: State, b: Board, complete: bool, wide: f32, lifted: Option<Carry>) -> Vec<Lane> needs { Mac } {
     let out: Vec<Lane> = []
     let room = wide - 2.0 * CARD_SIDE - 2.0 * INSIDE - 2.0
     for c in b.columns {
@@ -187,7 +187,7 @@ priv fn lay_lanes(mut look: Look, s: State, b: Board, filtered: bool, wide: f32,
         }
         if lifted is .Some(x) { slots.push(.Room { tall: x.tall + 2.0 * CARD_GAP }) }
         let takes = match lifted { .Some(x) => c.types.contains(x.card.r#type.name), .None => true }
-        out.push(Lane { id: c.id.clone(), name: c.name.clone(), count: "$n${if c.more && !filtered { "+" } else { "" }}", slots: move slots, reel: Reel.new(), parts: move parts, takes, latest_first: c.latestFirst })
+        out.push(Lane { id: c.id.clone(), name: c.name.clone(), count: "$n${if c.more && !complete { "+" } else { "" }}", slots: move slots, reel: Reel.new(), parts: move parts, takes, latest_first: c.latestFirst })
     }
     out
 }
@@ -199,13 +199,13 @@ priv fn title_lines(mut look: Look, title: str, room: f32) -> Setting needs { Ma
 
 priv fn relay_board(mut look: Look, s: State, b: Board, wide: f32, tall: f32) needs { Mac } {
     let typed = s.text("board").trim()
-    let of = "${b.team} ${b.level} ${s.sprint_choice()} ${s.prefs.boardMine} $typed"
+    let of = "${b.team} ${b.level} ${s.sprint_choice()} ${s.board_filter().key()} $typed"
     let lifted: Option<Carry> = match s.carry { .Some(c) => if c.lifted { .Some(c.clone()) } else { .None }, .None => .None }
     let up: u64 = match lifted { .Some(c) => c.card.id, .None => 0 }
     let key = if up != 0 { "$up ${look.worn} $wide" } else { "${s.board.rev} ${look.worn} $wide $of" }
     if look.board.key == key { return }
     let same = look.board.of == of
-    let lanes = lay_lanes(mut look, s, b, s.prefs.boardMine || !typed.is_empty(), wide, lifted)
+    let lanes = lay_lanes(mut look, s, b, s.is_mine_only() || !typed.is_empty(), wide, lifted)
     let carried = up != 0 || look.board.lifted != 0
     if up != look.board.lifted { look.board.home = home_of(lanes, b, up); look.board.aim = look.board.home.clone(); look.board.lifted = up; look.board.hauled = s.clock.now }
     let old = std.mem.replace(mut look.board.lanes, [])
@@ -392,10 +392,12 @@ pub fn draw_board(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
 
 priv fn board_tools(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     v.row("tools", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        let room = wide - 156.0
+        let on = s.board_filter().count()
+        let room = wide - 156.0 - 8.0 - (if on > 0 { look.widths.of("$on", medium(BODY)) + 36.0 } else { 28.0 })
         if !s.sprints.is_empty() { room -= sprint_button(mut look, mut v, s, room - LEAST_FIND - 16.0) + 16.0; v.spacer("mid", .Fill, .Fixed(1.0)) }
         v.col("find", ui.Box { w: .Fixed(std.num.clamp(room, 60.0, 260.0)), h: .Hug }) { mut v => search(look, mut v, s, "board") }
-        v.col("whose", ui.Box { w: .Fixed(116.0), h: .Hug }) { mut v => segments(look, mut v, "whose", ["All", "Mine"], if s.prefs.boardMine { 1 } else { 0 }, { i => .Change { prefs: Prefs { boardMine: i == 1, ..s.prefs.clone() } } }) }
+        filter_button(look, mut v, on, .BoardFilters)
+        v.col("whose", ui.Box { w: .Fixed(116.0), h: .Hug }) { mut v => segments(look, mut v, "whose", ["All", "Mine"], if s.is_mine_only() { 1 } else if s.board_filter().people.is_empty() { 0 } else { 2 }, { i => s.pick_whose(i == 1) }) }
     }
 }
 
@@ -441,10 +443,21 @@ priv fn lanes(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { 
             }
         }
         draw_handle(look, mut v, s, mine, each, wide, tall + COLUMN_HEAD)
+        if s.is_board_narrowed() && mine.is_empty() {
+            v.col("nothing", ui.Box { w: .Fixed(wide), h: .Hug, pad: inset(0.0, COLUMN_HEAD, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                none_match(look, mut v, "No tickets match", if s.board_filter().count() > 0 { .Some(board_cleared(s.prefs)) } else { .None }, look.p.alt)
+            }
+        }
         mine.across.draw_across(p.faint, mut v, "across", { by => .Drag { column: "", by } })
     }
     v.on_input { move e => mine.answer(s, e, e.x, e.y, each) }
     look.board = move mine
+}
+
+priv fn State.is_board_narrowed(s: State) -> bool { s.sprint() is .Some(_) || s.board_filter().count() > 0 || !s.text("board").trim().is_empty() }
+priv fn BoardLook.is_empty(b: BoardLook) -> bool {
+    for lane in b.lanes { if !lane.slots.is_empty() { return false } }
+    true
 }
 
 priv fn sprint_button(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) -> f32 needs { Mac } {

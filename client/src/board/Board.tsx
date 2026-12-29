@@ -8,6 +8,7 @@ import { useSpacePrefs } from '../prefs';
 import { paths } from '../router';
 import { safeInsets } from '../size';
 import { useSpace } from '../space';
+import { useFocusKept } from '../steady';
 import { useKept, useKeptPlace, useKeptRef } from '../turning';
 import { Avatar, Bones, Failure, Segmented } from '../ui/bits';
 import { usePhone, useTabInView } from '../ui/hooks';
@@ -15,8 +16,10 @@ import { Link } from '../ui/Link';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { PullRefresh } from '../ui/PullRefresh';
 import { toast } from '../ui/Toast';
+import { BoardFilterMenu } from './BoardFilter';
 import { TypeIcon } from './bits';
 import { type Carried, useCarry } from './carry';
+import { chosenOn, cleared, countOn, fits, isMineOnly } from './filter';
 import { KeepPlace } from './KeepPlace';
 import { useMoved } from './moves';
 import { accepts, indexIn, inGroup, withEveryGroup } from './places';
@@ -134,11 +137,18 @@ type Props = {
 export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
   const phone = usePhone();
   const { prefs } = useSpace();
-  const { boardMine } = useSpacePrefs();
+  const saved = useSpacePrefs();
   const { query, team, choice, sprint } = useChosenBoard(!hidden);
   const [text, setText] = useKept('board/text', '');
   const board = useMoved(query.data);
-  const filter = `${boardMine} ${text.trim()}`;
+  const { boardMine, boardPeople, boardTypes, boardTags } = saved;
+  const chosen = useMemo(
+    () => chosenOn(board, { boardMine, boardPeople, boardTypes, boardTags }, me),
+    [board, boardMine, boardPeople, boardTypes, boardTags, me],
+  );
+  const isNarrowed = countOn(chosen) > 0;
+  const mineOnly = isMineOnly(chosen, me);
+  const filter = JSON.stringify([chosen, text.trim()]);
   const columns = useMemo(
     () =>
       (board?.columns ?? []).map((column) => ({
@@ -148,14 +158,13 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
             ...g,
             cards: g.cards.filter(
               (c) =>
-                (!boardMine || c.assignee?.id === me.id) &&
-                matches(text.trim(), `#${c.id}`, c.title, c.type.name, c.assignee?.name),
+                fits(c, chosen) && matches(text.trim(), `#${c.id}`, c.title, c.type.name, c.assignee?.name),
             ),
           }))
           .filter((g) => g.cards.length > 0),
-        more: column.more && !boardMine && !text.trim(),
+        more: column.more && !mineOnly && !text.trim(),
       })),
-    [board, boardMine, text, me.id],
+    [board, chosen, mineOnly, text],
   );
   const sprints = team && board && board.sprints.length > 0 && (
     <SprintMenu team={team} sprints={board.sprints} choice={choice} sprint={sprint} />
@@ -175,14 +184,15 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
   const tools = (
     <>
       <Search name="Board" text={text} onText={setText} />
+      <BoardFilterMenu board={board} chosen={chosen} me={me} />
       <Segmented
         label="Tickets"
-        value={boardMine ? 'mine' : 'all'}
+        value={mineOnly ? 'mine' : chosen.people.length === 0 ? 'all' : undefined}
         options={[
           { value: 'all', label: 'All' },
           { value: 'mine', label: 'Mine' },
         ]}
-        onChange={(v) => prefs.set({ boardMine: v === 'mine' })}
+        onChange={(v) => prefs.set({ boardMine: v === 'mine', boardPeople: [] })}
       />
     </>
   );
@@ -216,7 +226,8 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
           board={board}
           columns={columns}
           filter={filter}
-          filtered={Boolean(sprint) || boardMine || text.trim() !== ''}
+          filtered={Boolean(sprint) || isNarrowed || text.trim() !== ''}
+          narrowed={isNarrowed}
           selected={selected}
         />
       )}
@@ -236,14 +247,15 @@ type ColumnsProps = {
   columns: BoardColumn[];
   filter: string;
   filtered: boolean;
+  narrowed: boolean;
   selected: number | null;
 };
 
-function Columns({ board, columns: current, filter, filtered, selected }: ColumnsProps) {
+function Columns({ board, columns: current, filter, filtered, narrowed, selected }: ColumnsProps) {
   const space = useSpace();
   const { session } = space.storage;
   const phone = usePhone();
-  const track = useRef<HTMLDivElement>(null);
+  const { list: track, onFocus } = useFocusKept('.card');
   const names = useRef<HTMLDivElement>(null);
   const heading = useRef(false);
   const still = useRef(0);
@@ -378,10 +390,16 @@ function Columns({ board, columns: current, filter, filtered, selected }: Column
           ))}
         </div>
       )}
+      {!phone && filtered && columns.every((c) => cardsOf(c).length === 0) && (
+        <div className="board-none">
+          <NoTickets text="No tickets match" narrowed={narrowed} />
+        </div>
+      )}
       <div
         className="board-columns"
         data-movable={board.canMove || undefined}
         ref={track}
+        onFocus={onFocus}
         onPointerDown={() => {
           byHand.current = true;
         }}
@@ -421,12 +439,27 @@ function Columns({ board, columns: current, filter, filtered, selected }: Column
                 filter={filter}
                 selected={selected}
                 empty={phone && i === at ? (filtered ? 'No tickets match' : 'No tickets') : null}
+                narrowed={narrowed}
               />
             </PullRefresh>
           </section>
         ))}
       </div>
     </>
+  );
+}
+
+function NoTickets({ text, narrowed }: { text: string; narrowed: boolean }) {
+  const { prefs } = useSpace();
+  return (
+    <div className="empty">
+      <p>{text}</p>
+      {narrowed && (
+        <button type="button" className="button" onClick={() => prefs.set(cleared)}>
+          Clear filters
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -437,10 +470,11 @@ type CardsProps = {
   filter: string;
   selected: number | null;
   empty: string | null;
+  narrowed: boolean;
 };
 
 const ColumnCards = memo(function ColumnCards(props: CardsProps) {
-  const { column, carried, loose, filter, selected, empty } = props;
+  const { column, carried, loose, filter, selected, empty, narrowed } = props;
   const place = carried && (carried.to ?? carried.from);
   const gapBefore = (group: CardGroup) => {
     if (!carried || !place || !inGroup(place, column.id, group)) return undefined;
@@ -453,7 +487,7 @@ const ColumnCards = memo(function ColumnCards(props: CardsProps) {
   const gap = <li key="gap" className="card-gap" style={{ height: carried?.height }} />;
   return (
     <KeepPlace root={root} filter={filter} loose={loose} className="board-cards">
-      {column.groups.length === 0 && empty && <p className="empty">{empty}</p>}
+      {column.groups.length === 0 && empty && <NoTickets text={empty} narrowed={narrowed} />}
       {column.groups.map((group) => {
         const next = gapBefore(group);
         return (

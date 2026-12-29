@@ -164,18 +164,22 @@ test "each space has its own choices, and appearance is for all" {
     s.prefs.prTags = ["S1"]
     s.prefs.prOrder = .activity
     s.prefs.boardTeam = "t2"
+    s.prefs.boardPeople = [Person { id: "ana", name: "Ana Torres" }]
+    s.prefs.boardTypes = ["Bug"]
+    s.prefs.boardTags = ["S1"]
     s.prefs.runsView = .all
     s.prefs.theme = "nord"
     handle(mut s, .GoSpace { id: "b" })
     assert s.narrowing() == 0 && s.prefs.prTags.is_empty() && s.prefs.prOrder is .newest
     assert s.prefs.repos.is_empty() && s.prefs.boardTeam.is_empty() && s.prefs.runsView is .deployments && s.prefs.theme == "nord"
+    assert s.board_filter().count() == 0
     s.prefs.repos = ["other"]
     let filed = s.prefs.filed("a")
     assert filed.repos == ["app"] && filed.space == "b"
     assert filed.opened().repos == ["other"] && filed.opened().theme == "nord"
     handle(mut s, .GoSpace { id: "a" })
     assert s.prefs.repos == ["app"] && s.prefs.prTags == ["S1"] && s.prefs.boardTeam == "t2"
-    assert s.narrowing() == 3 && s.prefs.prOrder is .activity
+    assert s.narrowing() == 3 && s.prefs.prOrder is .activity && s.board_filter().count() == 3
 }
 
 test "settings from before there were spaces belong to the first one, and stay readable for that version" {

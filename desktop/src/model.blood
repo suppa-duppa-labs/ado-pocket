@@ -397,7 +397,7 @@ pub struct TicketType { pub name: str, pub icon: str, pub color: str }
 @derive(std.Json)
 pub struct Team { pub id: str, pub name: str }
 @derive(std.Json)
-pub struct Card { pub id: u64, pub rev: u64 = 0, pub title: str, pub r#type: TicketType, pub assignee: Option<Person> = .None, pub order: Option<f64> = .None }
+pub struct Card { pub id: u64, pub rev: u64 = 0, pub title: str, pub r#type: TicketType, pub assignee: Option<Person> = .None, pub tags: Vec<str> = [], pub order: Option<f64> = .None }
 @derive(std.Json)
 pub struct BoardLane { pub id: str, pub name: str }
 @derive(std.Json)

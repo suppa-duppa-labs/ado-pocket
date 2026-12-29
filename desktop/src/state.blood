@@ -36,7 +36,11 @@ pub struct Room {
     pub boardTeam: str = ""
     pub boardLevel: str = ""
     pub boardSprints: Vec<TeamSprint> = []
+    /// Whether the user is among the people whose tickets the board shows; `boardPeople` are the others.
     pub boardMine: bool = false
+    pub boardPeople: Vec<Person> = []
+    pub boardTypes: Vec<str> = []
+    pub boardTags: Vec<str> = []
 }
 
 @derive(Eq, std.Json)
@@ -67,6 +71,9 @@ pub struct Prefs {
     pub boardLevel: str = ""
     pub boardSprints: Vec<TeamSprint> = []
     pub boardMine: bool = false
+    pub boardPeople: Vec<Person> = []
+    pub boardTypes: Vec<str> = []
+    pub boardTags: Vec<str> = []
     pub wrap: bool = false
     pub split: bool = false
     pub ignoreSpace: bool = false
@@ -310,7 +317,7 @@ pub struct Menu {
     pub row: str = ""
 }
 @derive(Copy, Eq, Show)
-pub enum MenuOf { Once, Repos, Filters, Tags }
+pub enum MenuOf { Once, Repos, Filters, Tags, BoardFilters, BoardPeople, BoardTags }
 
 pub enum Sheet {
     Settings
@@ -696,6 +703,9 @@ pub enum MenuKind {
     Filters
     Reviewers
     Tags
+    BoardFilters
+    BoardPeople
+    BoardTags
     Pr
     /// `draft` is the pull request that can be published.
     PrRow { title: str, url: str, draft: Option<u64> = .None }

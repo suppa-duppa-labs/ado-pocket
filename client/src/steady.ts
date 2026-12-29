@@ -58,11 +58,11 @@ export function useActivity(prs: ListedPr[] | undefined, inUse: boolean): Map<nu
   }, [prs, inUse]);
 }
 
-/** Gives the keyboard to the row that takes the place of the focused one when that goes. */
-export function useFocusKept() {
+/** Gives the keyboard to the row that takes the place of the focused one when that goes, unless it went elsewhere. */
+export function useFocusKept(row = '.pr-row') {
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<{ row: HTMLElement; at: number } | null>(null);
-  const rows = () => [...(list.current?.querySelectorAll<HTMLElement>('.pr-row') ?? [])];
+  const rows = () => [...(list.current?.querySelectorAll<HTMLElement>(row) ?? [])];
   useLayoutEffect(() => {
     const was = focused.current;
     if (!was) return;
@@ -71,15 +71,14 @@ export function useFocusKept() {
       return;
     }
     focused.current = null;
-    if (document.activeElement === document.body)
-      rows()
-        .slice(0, was.at + 1)
-        .at(-1)
-        ?.focus();
+    if (document.activeElement !== document.body) return;
+    const now = rows();
+    const moved = now.find((r) => r.getAttribute('href') === was.row.getAttribute('href'));
+    (moved ?? now.slice(0, was.at + 1).at(-1))?.focus();
   });
   const onFocus = (e: FocusEvent<HTMLElement>) => {
-    const row = e.target.closest<HTMLElement>('.pr-row');
-    focused.current = row && { row, at: rows().indexOf(row) };
+    const at = e.target.closest<HTMLElement>(row);
+    focused.current = at && { row: at, at: rows().indexOf(at) };
   };
   return { list, onFocus };
 }

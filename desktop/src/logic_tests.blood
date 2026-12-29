@@ -1451,6 +1451,58 @@ test "the board narrows to someone's own tickets and to what was typed" {
     assert [c.id for c in s.board_cards(group)] == [12]
 }
 
+priv const CARDS: str = "{\"id\":21,\"title\":\"Totals\",\"type\":{\"name\":\"Bug\",\"icon\":\"bug\",\"color\":\"\"},\"assignee\":{\"id\":\"sam\",\"name\":\"Sam Reid\"},\"tags\":[\"Phone\"]},{\"id\":22,\"title\":\"Cards\",\"type\":{\"name\":\"Story\",\"icon\":\"book\",\"color\":\"\"},\"assignee\":{\"id\":\"zoe\",\"name\":\"Zoe Hall\"},\"tags\":[\"phone\",\"S2\"]},{\"id\":23,\"title\":\"Email\",\"type\":{\"name\":\"Bug\",\"icon\":\"bug\",\"color\":\"\"},\"assignee\":null},{\"id\":24,\"title\":\"Search\",\"type\":{\"name\":\"Story\",\"icon\":\"book\",\"color\":\"\"},\"assignee\":{\"id\":\"ana\",\"name\":\"Ana Torres\"},\"tags\":[\"S10\"]}"
+priv fn typed_board(types: str, cards: str) -> str { a_board("t1", cards).replace("\"name\":\"New\"", "\"name\":\"New\",\"types\":[$types]") }
+priv fn on_board(s: State) -> Vec<u64> {
+    let .Some(b) = s.board.value else { return [] }
+    [c.id for c in s.board_cards(b.columns[0].groups[0])]
+}
+priv fn filtering_board() -> State {
+    let s = with_board()
+    comes(mut s, .Board { path: "/api/board" }, 200, typed_board("\"Story\",\"Bug\",\"Issue\"", CARDS))
+    handle(mut s, .OpenMenu { at: AT, menu: .BoardFilters })
+    s
+}
+
+test "the board narrows to any of the chosen people, and Mine is one of them" {
+    let s = filtering_board()
+    assert offered(s) == ["All tickets", "Story", "Bug", "Assigned to…", "Tags…"]
+    pick(mut s, "Assigned to…")
+    assert offered(s) == ["Anyone", "Sam Reid", "Unassigned", "Ana Torres", "Zoe Hall"]
+    pick(mut s, "Zoe Hall")
+    pick(mut s, "Unassigned")
+    assert on_board(s) == [22, 23] && s.board_filter().count() == 1 && !s.is_mine_only()
+    handle(mut s, s.pick_whose(true))
+    assert on_board(s) == [21] && s.is_mine_only()
+    handle(mut s, .OpenMenu { at: AT, menu: .BoardPeople })
+    pick(mut s, "Ana Torres")
+    assert on_board(s) == [21, 24] && !s.is_mine_only()
+    pick(mut s, "Sam Reid")
+    assert on_board(s) == [24]
+    comes(mut s, .Board { path: "/api/board" }, 200, typed_board("\"Bug\"", ""))
+    handle(mut s, .OpenMenu { at: AT, menu: .BoardPeople })
+    assert offered(s) == ["Anyone", "Sam Reid", "Ana Torres"]
+    pick(mut s, "Anyone")
+    assert s.board_filter().count() == 0
+}
+
+test "types and tags narrow the board together, a type of another level waits, and one choice clears all" {
+    let s = filtering_board()
+    pick(mut s, "Bug")
+    assert on_board(s) == [21, 23]
+    pick(mut s, "Tags…")
+    assert offered(s) == ["Any tag", "Phone", "S2", "S10"]
+    pick(mut s, "Phone")
+    assert on_board(s) == [21] && s.board_filter().count() == 2
+    comes(mut s, .Board { path: "/api/board" }, 200, typed_board("\"Epic\"", ""))
+    assert s.board_filter().count() == 1 && s.board_types().is_empty()
+    comes(mut s, .Board { path: "/api/board" }, 200, typed_board("\"Story\",\"Bug\"", CARDS))
+    assert on_board(s) == [21]
+    handle(mut s, .OpenMenu { at: AT, menu: .BoardFilters })
+    pick(mut s, "All tickets")
+    assert on_board(s) == [21, 22, 23, 24] && s.prefs == board_cleared(s.prefs)
+}
+
 priv fn a_lane(ids: Vec<u64>) -> Lane {
     let kind = TicketType { name: "Bug", icon: "bug", color: "" }
     let lane = Lane { id: "c1", name: "New", count: "", slots: [.Ticket { card: Card { id, title: "", r#type: kind.clone() }, lines: Setting {} } for id in ids], reel: Reel.new() }

@@ -60,7 +60,7 @@ pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
         }
         v.row("find", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             search(look, mut v, s, if runs { "runs" } else { "prs" })
-            if !runs { filter_button(look, mut v, s.narrowing()) }
+            if !runs { filter_button(look, mut v, s.narrowing(), .Filters) }
             let p = look.p
             if s.something_new() is .Some(sheet) {
                 v.row("add", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.button), hover_bg: .Some(p.press), pressed_bg: .Some(p.hover), border: .Some(p.field_line), border_w: 1.0, radius: 6.0 }) }) { mut v =>
@@ -79,7 +79,7 @@ pub fn draw_list(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs
     v.on_input { move e => match e.kind { .Move => if s.over_list { .Pass } else { .Send(.OverList { on: true }) }, .Leave => .Send(.OverList { on: false }), _ => .Pass } }
 }
 
-priv fn filter_button(look: Look, mut v: ui.View<Msg>, on: u64) {
+pub fn filter_button(look: Look, mut v: ui.View<Msg>, on: u64, menu: MenuKind) {
     let p = look.p
     let lit = on > 0
     let style = ui.Style { bg: .Some(if lit { p.accent } else { p.button }), hover_bg: .Some(if lit { p.accent_hover } else { p.press }), pressed_bg: .Some(if lit { p.accent_hover } else { p.hover }), border: .Some(if lit { p.accent } else { p.field_line }), border_w: 1.0, radius: 6.0 }
@@ -87,7 +87,7 @@ priv fn filter_button(look: Look, mut v: ui.View<Msg>, on: u64) {
         symbol(mut v, "icon", "filter", 13.0, if lit { p.on_accent } else { p.text })
         if lit { say(mut v, "n", "$on", medium(BODY), p.on_accent) }
     }
-    opens(mut v, if lit { "Filters, $on on" } else { "Filters" }, .Filters)
+    opens(mut v, if lit { "Filters, $on on" } else { "Filters" }, menu)
 }
 
 pub fn State.usual_repo(s: State) -> str {
@@ -195,10 +195,14 @@ priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
 }
 
 priv fn no_prs(look: Look, mut v: ui.View<Msg>, s: State, text: str) {
-    if s.narrowing() == 0 { empty(look, mut v, "none", text); return }
+    if s.narrowing() == 0 { empty(look, mut v, "none", text) } else { none_match(look, mut v, text, .Some(cleared(s.prefs)), clear()) }
+}
+
+/// `ground` hides what is behind the text.
+pub fn none_match(look: Look, mut v: ui.View<Msg>, text: str, cleared: Option<Prefs>, ground: ui.Color) {
     v.col("none", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 40.0) }) { mut v =>
-        say(mut v, "text", text, regular(BODY), look.p.muted)
-        button(look, mut v, "clear", "Clear filters", .Plain, .Change { prefs: cleared(s.prefs) })
+        v.row("text", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ground) }) }) { mut v => say(mut v, "says", text, regular(BODY), look.p.muted) }
+        if cleared is .Some(prefs) { button(look, mut v, "clear", "Clear filters", .Plain, .Change { prefs: prefs.clone() }) }
     }
 }
 

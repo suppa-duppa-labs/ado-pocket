@@ -54,8 +54,15 @@ export function narrowed(
 
 /** Everyone to choose from, the user first. */
 export function reviewersOf(prs: ListedPr[], me: Person, chosen: Person | null): Person[] {
-  const all = new Map<string, Person>(chosen ? [[chosen.id, chosen]] : []);
-  for (const { id, name } of prs.flatMap((pr) => pr.reviewers)) all.set(id, { id, name });
+  return peopleIn(
+    prs.flatMap((pr) => pr.reviewers),
+    me,
+    chosen ? [chosen] : [],
+  );
+}
+
+export function peopleIn(found: Person[], me: Person, chosen: Person[]): Person[] {
+  const all = new Map([...chosen, ...found].map(({ id, name }) => [id, { id, name }]));
   all.delete(me.id);
   return [me, ...[...all.values()].sort((a, b) => a.name.localeCompare(b.name))];
 }
@@ -65,5 +72,5 @@ export const hasTag = (tags: string[], tag: string) => tags.some((t) => fold(t) 
 export const toggledTag = (tags: string[], tag: string) =>
   hasTag(tags, tag) ? tags.filter((t) => fold(t) !== fold(tag)) : [...tags, tag];
 
-export const tagsIn = (prs: ListedPr[], chosen: string[]) =>
-  distinctTags([...chosen, ...prs.flatMap((pr) => pr.tags ?? [])]);
+export const tagsIn = (tagged: { tags?: string[] | null }[], chosen: string[]) =>
+  distinctTags([...chosen, ...tagged.flatMap(({ tags }) => tags ?? [])]);

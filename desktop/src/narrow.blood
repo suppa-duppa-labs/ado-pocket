@@ -73,6 +73,10 @@ pub fn State.tags(s: State) -> Vec<str> {
     if !s.knows_tags() { return [] }
     let all = s.prefs.prTags.clone()
     for pr in s.known_prs() { for t in pr.tags ?? [] { all.push(t.clone()) } }
+    distinct_tags(all)
+}
+
+pub fn distinct_tags(all: Vec<str>) -> Vec<str> {
     let out: Vec<(str, str)> = []
     for t in all {
         let key = fold(t)

@@ -48,7 +48,7 @@ pub fn Prefs.turn_to(mut p: Prefs, id: str) {
 priv fn Prefs.put_away(mut p: Prefs) {
     let id = p.space.clone()
     p.rooms.retain({ r => r.id != id })
-    p.rooms.push(Room { id, repos: p.repos.clone(), prFilters: p.prFilters.clone(), prReviewer: p.prReviewer.clone(), prTags: p.prTags.clone(), prOrder: p.prOrder, collapsed: p.collapsed.clone(), runsView: p.runsView, boardTeam: p.boardTeam.clone(), boardLevel: p.boardLevel.clone(), boardSprints: p.boardSprints.clone(), boardMine: p.boardMine })
+    p.rooms.push(Room { id, repos: p.repos.clone(), prFilters: p.prFilters.clone(), prReviewer: p.prReviewer.clone(), prTags: p.prTags.clone(), prOrder: p.prOrder, collapsed: p.collapsed.clone(), runsView: p.runsView, boardTeam: p.boardTeam.clone(), boardLevel: p.boardLevel.clone(), boardSprints: p.boardSprints.clone(), boardMine: p.boardMine, boardPeople: p.boardPeople.clone(), boardTypes: p.boardTypes.clone(), boardTags: p.boardTags.clone() })
     p.rooms.sort_by({ a, b => a.id.cmp(b.id) })
 }
 
@@ -64,6 +64,9 @@ priv fn Prefs.wear(mut p: Prefs, r: Room) {
     p.boardLevel = r.boardLevel.clone()
     p.boardSprints = r.boardSprints.clone()
     p.boardMine = r.boardMine
+    p.boardPeople = r.boardPeople.clone()
+    p.boardTypes = r.boardTypes.clone()
+    p.boardTags = r.boardTags.clone()
 }
 
 priv fn Prefs.take_out(mut p: Prefs, id: str) {

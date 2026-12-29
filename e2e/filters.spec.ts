@@ -129,3 +129,109 @@ test('shows what has any of the chosen tags, of the title or of Azure DevOps, an
   await page.getByRole('menuitemradio', { name: 'Any tag' }).click();
   await expect(mine(page)).toHaveText('Mine22');
 });
+
+const count = (page: Page, column: string) =>
+  page.getByRole('region', { name: column, exact: true }).locator('h2 .count');
+const whose = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+const choosePeople = async (page: Page, ...names: string[]) => {
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: /^Assigned to|people$/ }).click();
+  for (const name of names) await page.getByRole('menuitemcheckbox', { name }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+};
+
+test('narrows the board to people, with Mine as the quick way to oneself, and remembers it', async ({
+  app,
+}) => {
+  const page = await app.open('/board');
+  await expect(count(page, 'New')).toHaveText('8');
+  await expect(whose(page, 'All')).toHaveAttribute('aria-selected', 'true');
+  await choosePeople(page, 'Lee Park', 'Unassigned');
+  await expect(count(page, 'New')).toHaveText('7');
+  await expect(count(page, 'Testing')).toHaveText('1');
+  await expect(count(page, 'Closed')).toHaveText(/^\d+\+$/);
+  for (const name of ['All', 'Mine'])
+    await expect(whose(page, name)).toHaveAttribute('aria-selected', 'false');
+  await page.reload();
+  await expect(count(page, 'New')).toHaveText('7');
+  await expect(filters(page)).toHaveText('1');
+
+  await whose(page, 'Mine').click();
+  await expect(count(page, 'New')).toHaveText('0');
+  await expect(count(page, 'In progress')).toHaveText('2');
+  await filters(page).click();
+  await expect(page.getByRole('menuitemradio', { name: 'Assigned to: Sam Reid' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await choosePeople(page, 'Priya Shah');
+  await expect(count(page, 'New')).toHaveText('1');
+  await expect(whose(page, 'Mine')).toHaveAttribute('aria-selected', 'false');
+  await whose(page, 'All').click();
+  await expect(count(page, 'New')).toHaveText('8');
+  await expect(filters(page)).toHaveText('');
+});
+
+test('narrows the board by type and tag, across teams and levels, until it is cleared', async ({ app }) => {
+  const page = await app.open('/board');
+  await choose(page, 'Bug', 'menuitemcheckbox');
+  await expect(count(page, 'New')).toHaveText('1');
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Tags…' }).click();
+  await expect(page.getByRole('menuitemcheckbox')).toHaveText([
+    'Accessibility',
+    'Phone',
+    'Release 4',
+    'Vouchers',
+  ]);
+  await page.getByRole('menuitemcheckbox', { name: 'Phone' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.card')).toHaveText(/Voucher field accepts spaces/);
+  await expect(filters(page)).toHaveText('2');
+
+  const board = page.getByRole('button', { name: 'Choose a board' });
+  await board.click();
+  await page.getByRole('menuitemradio', { name: 'Features' }).click();
+  await expect(page.getByText('No tickets match')).toBeVisible();
+  await expect(filters(page)).toHaveText('1');
+  await board.click();
+  await page.getByRole('menuitemradio', { name: 'Stories' }).click();
+  await expect(filters(page)).toHaveText('2');
+  await page.getByLabel('Filter board').fill('nothing like this');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(filters(page)).toHaveText('');
+  await page.getByLabel('Filter board').fill('');
+  await expect(count(page, 'New')).toHaveText('8');
+});
+
+test('a ticket given to someone else leaves the board but stays open, and the next card has the keyboard', async ({
+  app,
+}) => {
+  const page = await app.open('/board');
+  await whose(page, 'Mine').click();
+  const card = page.locator('[data-ticket="4321"] .card');
+  await card.click();
+  await expect(page).toHaveURL(/\/items\/4321$/);
+  await card.focus();
+  await app.changeTicket(4321, { to: 'ana' });
+  await page.getByRole('button', { name: 'Refresh' }).evaluate((el: HTMLElement) => el.click());
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('[data-ticket="4318"] .card')).toBeFocused();
+  await expect(page.locator('.ticket')).toContainText('Keep the basket');
+});
+
+test('a card dragged while the board is narrowed lands between the tickets it shows', async ({ app }) => {
+  const page = await app.open('/board');
+  await choosePeople(page, 'Unassigned', 'Priya Shah');
+  const card = page.locator('[data-ticket="4331"]');
+  const { x, y } = (await card.boundingBox()) ?? { x: 0, y: 0 };
+  const over = (await page.locator('[data-ticket="4326"]').boundingBox()) ?? { x: 0, y: 0, height: 0 };
+  await page.mouse.move(x + 60, y + 30);
+  await page.mouse.down();
+  await page.mouse.move(x + 70, y + 36, { steps: 3 });
+  await page.mouse.move(over.x + 60, over.y + over.height + 40, { steps: 12 });
+  await page.mouse.up();
+  await expect(count(page, 'Ready')).toHaveText('2');
+  await expect(page.getByRole('region', { name: 'Ready' }).locator('.card')).toHaveText([/4326/, /4331/]);
+  await expect(page.getByText('Moved to Ready')).toBeVisible();
+  await expect(count(page, 'New')).toHaveText('6');
+});

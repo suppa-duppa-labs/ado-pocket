@@ -12,6 +12,7 @@ type Spec = {
   area?: string;
   sprint?: string;
   to?: RawIdentity;
+  tags?: string[];
   on?: Record<string, Where>;
   parent?: number;
   description?: Text;
@@ -462,6 +463,7 @@ export function createFakeBoards(o: {
         type: 'Bug',
         title: 'Voucher field accepts spaces',
         state: 'New',
+        tags: ['vouchers', 'Phone'],
       },
       story(4334, 'Sort search results by price', { sprint: sprintPath(26), to: lee }),
       story(4335, 'Write down how long an order may stay unpaid', {
@@ -475,7 +477,11 @@ export function createFakeBoards(o: {
         to: me,
         parent: 4210,
       }),
-      story(4326, 'Explain why a voucher was refused', { sprint: sprintPath(24), on: ready?.doing }),
+      story(4326, 'Explain why a voucher was refused', {
+        sprint: sprintPath(24),
+        on: ready?.doing,
+        tags: ['Vouchers'],
+      }),
       {
         id: 4327,
         sprint: sprintPath(25),
@@ -494,6 +500,7 @@ export function createFakeBoards(o: {
         on: building?.doing,
         to: me,
         parent: 4211,
+        tags: ['phone', 'Release 4'],
         changedHoursAgo: 2,
         description: [
           '<div>Shoppers often fill a basket first and only sign in at the checkout. Today the basket they had is thrown away and the one from their last visit comes back.</div>',
@@ -570,6 +577,7 @@ export function createFakeBoards(o: {
         state: 'Active',
         on: building?.done,
         to: lee,
+        tags: ['Release 4'],
         description:
           '<div>The basket shows the price of the items only, so the total at the end is a surprise.</div>',
         comments: [{ by: ana, hoursAgo: 26, text: '<div>Support gets a call about this every day.</div>' }],
@@ -590,7 +598,7 @@ export function createFakeBoards(o: {
       story(
         4319,
         'Make the address form usable with a screen reader, including the list of suggested addresses, the note about deliveries to islands and every message that appears while the shopper is still typing',
-        { sprint: sprintPath(24), state: 'Active', on: review?.doing, to: priya },
+        { sprint: sprintPath(24), state: 'Active', on: review?.doing, to: priya, tags: ['Accessibility'] },
       ),
       {
         id: 4317,
@@ -699,6 +707,7 @@ export function createFakeBoards(o: {
       'System.WorkItemType': s.type,
       'System.State': s.state,
       'System.AssignedTo': s.to,
+      'System.Tags': s.tags?.length ? s.tags.join('; ') : undefined,
       'System.ChangedDate': ago(s.changedHoursAgo ?? 30),
       'System.Description': body(s.description),
       'Microsoft.VSTS.Common.AcceptanceCriteria': body(s.criteria),

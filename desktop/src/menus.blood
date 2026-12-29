@@ -23,9 +23,11 @@ pub fn stage_opens(r: RunView, id: str) -> bool {
     false
 }
 
-priv fn tags_label(chosen: Vec<str>) -> str {
-    match chosen.len() { 0 => "Tags…", 1 => "Tag: ${chosen[0]}", 2 => "Tags: ${chosen[0]}, ${chosen[1]}", n => "$n tags" }
+/// Names what is chosen, as in `Tag: a`, `Tags: a, b` and `3 tags`.
+priv fn chosen_label(chosen: Vec<str>, one: str, some: str, many: str) -> str {
+    match chosen.len() { 0 => "$some…", 1 => "$one: ${chosen[0]}", 2 => "$some: ${chosen[0]}, ${chosen[1]}", n => "$n $many" }
 }
+priv fn tags_label(chosen: Vec<str>) -> str { chosen_label(chosen, "Tag", "Tags", "tags") }
 
 pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
     let items: Vec<Item> = []
@@ -68,6 +70,30 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             items.push(mark("Any tag", s.chosen_tags().is_empty(), .Change { prefs: Prefs { prTags: [], ..s.prefs.clone() } }))
             items.push(.Line)
             for tag in s.tags() { items.push(mark(tag, has_tag(s.prefs.prTags, tag), .Change { prefs: Prefs { prTags: toggled_tag(s.prefs.prTags, tag), ..s.prefs.clone() } })) }
+        }
+        .BoardFilters => {
+            stays = .BoardFilters
+            let chosen = s.board_filter()
+            items.push(mark("All tickets", chosen.count() == 0, .Change { prefs: board_cleared(s.prefs) }))
+            let types = s.board_types()
+            if !types.is_empty() { items.push(.Line) }
+            for x in types { items.push(mark(x, chosen.types.contains(x), .Change { prefs: Prefs { boardTypes: toggled_name(s.prefs.boardTypes, x), ..s.prefs.clone() } })) }
+            items.push(.Line)
+            items.push(mark(chosen_label([who.name.clone() for who in chosen.people], "Assigned to", "Assigned to", "people"), !chosen.people.is_empty(), .OpenMenu { at, menu: .BoardPeople }))
+            if !s.board_tags().is_empty() { items.push(mark(tags_label(chosen.tags), !chosen.tags.is_empty(), .OpenMenu { at, menu: .BoardTags })) }
+        }
+        .BoardPeople => {
+            stays = .BoardPeople
+            let chosen = s.board_filter()
+            items.push(mark("Anyone", chosen.people.is_empty(), s.pick_whose(false)))
+            items.push(.Line)
+            for who in s.board_people() { items.push(mark(who.name, chosen.has(who.id), .Change { prefs: s.with_person(who) })) }
+        }
+        .BoardTags => {
+            stays = .BoardTags
+            items.push(mark("Any tag", s.prefs.boardTags.is_empty(), .Change { prefs: Prefs { boardTags: [], ..s.prefs.clone() } }))
+            items.push(.Line)
+            for tag in s.board_tags() { items.push(mark(tag, has_tag(s.prefs.boardTags, tag), .Change { prefs: Prefs { boardTags: toggled_tag(s.prefs.boardTags, tag), ..s.prefs.clone() } })) }
         }
         .Pr => pr_menu(s, mut items)
         .PrRow { title, url, draft } => {

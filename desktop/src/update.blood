@@ -626,7 +626,7 @@ priv fn choose(mut s: State, at: u64) {
         let next = msg.clone()
         if menu.stays is .Once { s.menu = .None }
         handle(mut s, move next)
-        if s.menu is .Some(now) { let at = now.at; match now.stays { .Filters => s.menu = .Some(menu_of(s, at, .Filters)), .Tags => s.menu = .Some(menu_of(s, at, .Tags)), _ => {} } }
+        if s.menu is .Some(now) { let at = now.at; match now.stays { .Filters => s.menu = .Some(menu_of(s, at, .Filters)), .Tags => s.menu = .Some(menu_of(s, at, .Tags)), .BoardFilters => s.menu = .Some(menu_of(s, at, .BoardFilters)), .BoardPeople => s.menu = .Some(menu_of(s, at, .BoardPeople)), .BoardTags => s.menu = .Some(menu_of(s, at, .BoardTags)), .Once | .Repos => {} } }
     }
 }
 

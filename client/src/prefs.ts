@@ -36,7 +36,11 @@ export type SpacePrefs = {
   boardLevel: string;
   /** What each team is narrowed to: the id of a sprint, or `current`. */
   boardSprints: Record<string, string>;
+  /** Whether the user is among the people whose tickets the board shows; `boardPeople` are the others. */
   boardMine: boolean;
+  boardPeople: Person[];
+  boardTypes: string[];
+  boardTags: string[];
 };
 
 const KEY = 'prefs';
@@ -69,6 +73,9 @@ const spaceDefaults: SpacePrefs = {
   boardLevel: '',
   boardSprints: {},
   boardMine: false,
+  boardPeople: [],
+  boardTypes: [],
+  boardTags: [],
 };
 
 function read(text: string | null): Record<string, unknown> {

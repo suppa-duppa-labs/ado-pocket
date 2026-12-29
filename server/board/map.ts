@@ -63,6 +63,11 @@ export function ticketRef(item: RawWorkItem, types: Types): TicketRef {
   };
 }
 export const field = (item: RawWorkItem, name: string) => text(item.fields[name]);
+const tagsOf = (item: RawWorkItem) =>
+  field(item, 'System.Tags')
+    .split(';')
+    .map((tag) => tag.trim())
+    .filter(Boolean);
 
 const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
@@ -209,6 +214,7 @@ export const boardFields = (board: RawBoard, order: string | null) => [
   'System.WorkItemType',
   'System.State',
   'System.AssignedTo',
+  'System.Tags',
   'System.ChangedDate',
   'System.AreaPath',
   board.fields.columnField.referenceName,
@@ -288,7 +294,12 @@ export function boardColumns(
       return {
         item,
         place,
-        card: { id, rev: item.rev, title, type, assignee: assignee(item), order: rank(item) },
+        card: {
+          ...{ id, rev: item.rev, title, type },
+          assignee: assignee(item),
+          tags: tagsOf(item),
+          order: rank(item),
+        },
       };
     });
     cards.sort((a, b) => (latestFirst ? byChange(a.item, b.item) : byOrder(a.card, b.card)));

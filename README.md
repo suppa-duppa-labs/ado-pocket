@@ -29,7 +29,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
   Only what Azure DevOps lets you do is offered.
 - Pipelines with their stages, logs and environments, and approve, reject, rerun, cancel or start a run.
 - The tests that failed in a run, with their errors, stack traces and pictures.
-- Your team's board, with its columns side by side, whole or narrowed to one sprint, and tickets with their description, pictures, comments and pull requests.
+- Your team's board, with its columns side by side, whole or narrowed to a sprint, people, types or tags, and tickets with their description, pictures, comments and pull requests.
   Drag a ticket to another column, lane or place, or press and hold it on a phone.
   Write, edit and delete comments on a ticket, with mentions and pictures, and drag its edge to read them beside the description.
 - The pull requests that are live in one environment and still wait for the next.
