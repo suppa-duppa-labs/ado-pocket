@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { adoFetch } from '../server/ado/client';
 import { forgetPermissions } from '../server/ado/permissions';
 import { ensureCommits } from '../server/git';
 import type { ChangedFile, FileDiff, ListedPr, PrDetail, PrSummary, Token } from '../shared/types';
@@ -417,4 +418,19 @@ test('says so when the Azure sign-in has expired, and recovers', async () => {
   ado.state.signedOut = false;
   await detail(101);
   expect(await ok<{ azure: string }>('GET', '/session')).toMatchObject({ azure: 'ok' });
+});
+
+test('an answer to an earlier request does not hide that the sign-in expired', async () => {
+  const late = Promise.withResolvers<Response>();
+  const slow = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => late.promise });
+  const earlier = adoFetch(slow.url.href);
+  ado.state.signedOut = true;
+  await send('POST', '/refresh');
+  late.resolve(Response.json({}));
+  await earlier;
+  expect(await ok<{ azure: string }>('GET', '/session')).toMatchObject({ azure: 'expired' });
+  ado.state.signedOut = false;
+  await ok('POST', '/refresh');
+  expect(await ok<{ azure: string }>('GET', '/session')).toMatchObject({ azure: 'ok' });
+  await slow.stop();
 });

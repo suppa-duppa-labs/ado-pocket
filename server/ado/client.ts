@@ -23,11 +23,13 @@ export class AzureSignInExpired extends AdoError {
 let cached: { value: string; expiresAt: number } | null = null;
 let pending: Promise<string> | null = null;
 let expired = false;
+let expiries = 0;
 const listeners = new Set<(state: 'ok' | 'expired') => void>();
 
 export const onAzureState = (fn: (state: 'ok' | 'expired') => void) => listeners.add(fn);
 
 function setExpired(value: boolean) {
+  if (value) expiries++;
   if (expired === value) return;
   expired = value;
   for (const fn of listeners) fn(value ? 'expired' : 'ok');
@@ -115,6 +117,7 @@ export async function adoFetch(path: string, options: Options = {}): Promise<Res
       body: options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     });
 
+  const expiriesBefore = expiries;
   const signedOut = (r: Response) => r.status === 401 || r.status === 203 || r.status === 302;
   let res = await send(await adoAuthorization());
   if (signedOut(res)) res = await send(await adoAuthorization(true));
@@ -123,7 +126,7 @@ export async function adoFetch(path: string, options: Options = {}): Promise<Res
     setExpired(true);
     throw new AzureSignInExpired();
   }
-  setExpired(false);
+  if (expiries === expiriesBefore) setExpired(false);
   if (!res.ok) {
     throw new AdoError(readableMessage(await res.text(), res.status), res.status, restAfter(res.headers));
   }
