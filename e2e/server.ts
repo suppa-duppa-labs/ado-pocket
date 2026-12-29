@@ -36,13 +36,17 @@ Bun.serve({
       ado.boards.change(Number(id), fields);
     }
     if (url.pathname === '/commit') {
-      const { branch = '', path = '' } = Object.fromEntries(url.searchParams);
-      ado.commit(branch, [{ path, body: 'More\n' }]);
+      const { branch = '', lines = '1' } = Object.fromEntries(url.searchParams);
+      const body = 'More\n'.repeat(Number(lines));
+      ado.commit(
+        branch,
+        url.searchParams.getAll('path').map((path) => ({ path, body })),
+      );
     }
     if (url.pathname === '/thread') {
-      const { pr, says = 'One more thing', hoursAgo = '0' } = Object.fromEntries(url.searchParams);
+      const { pr, says = 'One more thing', hoursAgo = '0', path } = Object.fromEntries(url.searchParams);
       const at = new Date(Date.now() - Number(hoursAgo) * 3_600_000).toISOString();
-      return new Response(`${ado.addThread(Number(pr), ana, says, at).id}`);
+      return new Response(`${ado.addThread(Number(pr), ana, says, at, path).id}`);
     }
     if (url.pathname === '/reply') {
       const { pr, thread, says = '' } = Object.fromEntries(url.searchParams);

@@ -1826,3 +1826,108 @@ test "filters and order are no places, and going back leaves them as they are" {
     back(mut s)
     assert stopped_at(s) == "board 11" && !s.over_list
 }
+
+priv fn changed(paths: [str]) -> str {
+    let files = ""
+    for p in paths { files.push("${if files.is_empty() { "" } else { "," }}${a_file(p)[0..a_file(p).len() - 1]},\"test\":${p.contains("test")}}") }
+    "{\"base\":\"def\",\"head\":\"abc\",\"files\":[$files]}"
+}
+
+priv fn reviewing(paths: [str]) -> State {
+    let s = in_files(5)
+    came(mut s, .Files { pr: 5, compare: Compare {} }, 200, changed(paths))
+    s
+}
+
+priv fn listed_files(s: State) -> Vec<str> {
+    let .Some(p) = s.pr else { return [] }
+    let .Some(set) = p.files.value else { return [] }
+    [match r { .File { at, depth } => "$depth ${split_path(set.files[at].path).1}", .Folder { of } => "${of.depth} ${of.name}/" } for r in p.file_list(s.prefs)]
+}
+
+priv fn hiding(mut s: State, on: bool) { goes(mut s, [.Change { prefs: Prefs { hideTests: on, ..s.prefs.clone() } }]) }
+priv fn in_folders(mut s: State) { goes(mut s, [.Change { prefs: Prefs { fileTree: true, ..s.prefs.clone() } }]) }
+priv fn folder_at(s: State, name: str) -> Folder {
+    if s.pr is .Some(p) { for r in p.file_list(s.prefs) { if r is .Folder { of } { if of.name == name { return of.clone() } } } }
+    Folder { path: "", name: "", depth: 0, files: [] }
+}
+
+test "without test files the keys pass them by, and the one that was open makes way" {
+    let s = reviewing(["a", "b.test", "c", "d.test"])
+    goes(mut s, [.OpenFile { path: "b.test" }])
+    hiding(mut s, true)
+    assert listed_files(s) == ["0 a", "0 c"] && stopped_at(s) == "prs 5 c"
+    goes(mut s, [.Step { down: true }])
+    assert stopped_at(s) == "prs 5 c"
+    goes(mut s, [.Step { down: false }])
+    assert stopped_at(s) == "prs 5 a"
+    hiding(mut s, false)
+    goes(mut s, [.OpenFile { path: "d.test" }])
+    hiding(mut s, true)
+    assert stopped_at(s) == "prs 5 c"
+}
+
+test "a test file that is left out opens from a link and on the way back, and is in the list until it is left" {
+    let s = reviewing(["a", "b.test", "c"])
+    goes(mut s, [.OpenFile { path: "b.test" }])
+    hiding(mut s, true)
+    assert stopped_at(s) == "prs 5 c"
+    back(mut s)
+    assert stopped_at(s) == "prs 5 b.test" && listed_files(s) == ["0 a", "0 b.test", "0 c"]
+    goes(mut s, [.Step { down: true }])
+    assert stopped_at(s) == "prs 5 c" && listed_files(s) == ["0 a", "0 c"]
+    goes(mut s, [.Clicked { path: "/pr/5/changes/b.test" }])
+    assert stopped_at(s) == "prs 5 b.test"
+}
+
+test "a change with nothing but test files shows them" {
+    let s = reviewing(["a.test", "b.test"])
+    hiding(mut s, true)
+    assert listed_files(s) == ["0 a.test", "0 b.test"]
+    came(mut s, .Files { pr: 5, compare: Compare {} }, 200, THREE)
+    assert listed_files(s) == ["0 a", "0 b", "0 c"]
+}
+
+test "a test file stays in the list while a comment on it waits" {
+    let s = reviewing(["a", "b.test"])
+    hiding(mut s, true)
+    assert listed_files(s) == ["0 a"]
+    edit(mut s.pr, { mut p => p.drafts.push(Draft { id: "d", content: "Why?", anchor: .Some(Anchor { path: "b.test" }) }) })
+    assert listed_files(s) == ["0 a", "0 b.test"]
+}
+
+test "folders that hold only one folder share a row, and the keys follow the order of the list" {
+    let s = reviewing(["a/b/c", "a/b/d/e/f", "a/b/z.test", "g", "h/i"])
+    in_folders(mut s)
+    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/e/", "2 f", "1 z.test", "0 g", "0 h/", "1 i"]
+    hiding(mut s, true)
+    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/e/", "2 f", "0 g", "0 h/", "1 i"] && folder_at(s, "a/b").files.len() == 2
+    let seen: Vec<str> = []
+    for _ in 0..5 { goes(mut s, [.Step { down: true }]); seen.push(stopped_at(s)) }
+    assert seen == ["prs 5 a/b/c", "prs 5 a/b/d/e/f", "prs 5 g", "prs 5 h/i", "prs 5 h/i"]
+}
+
+test "folding is no place, and a file that is opened unfolds what it is in" {
+    let s = reviewing(["a/b/c", "a/b/d/e", "g"])
+    in_folders(mut s)
+    let stops = s.trail.back.len()
+    goes(mut s, [.FoldFolder { of: folder_at(s, "d") }, .FoldFolder { of: folder_at(s, "a/b") }])
+    assert listed_files(s) == ["0 a/b/", "0 g"] && s.trail.back.len() == stops
+    goes(mut s, [.Step { down: true }])
+    assert listed_files(s) == ["0 a/b/", "1 c", "1 d/", "0 g"]
+    goes(mut s, [.OpenFile { path: "a/b/d/e" }, .OpenFile { path: "g" }, .FoldFolder { of: folder_at(s, "a/b") }])
+    assert listed_files(s) == ["0 a/b/", "0 g"]
+    back(mut s)
+    assert stopped_at(s) == "prs 5 a/b/d/e" && listed_files(s) == ["0 a/b/", "1 c", "1 d/", "2 e", "0 g"]
+}
+
+test "a folder stays folded when it comes to share its row" {
+    let s = reviewing(["a/b/c", "a/x.test"])
+    in_folders(mut s)
+    goes(mut s, [.FoldFolder { of: folder_at(s, "a") }])
+    hiding(mut s, true)
+    assert listed_files(s) == ["0 a/b/"]
+    goes(mut s, [.FoldFolder { of: folder_at(s, "a/b") }])
+    hiding(mut s, false)
+    assert listed_files(s) == ["0 a/", "1 b/", "2 c", "1 x.test"]
+}

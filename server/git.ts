@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isTestFile } from '../shared/test-files';
 import type { ChangedFile, FileStatus, LineTotal } from '../shared/types';
 import { AdoError, adoAuthorization } from './ado/client';
 import { config } from './config';
@@ -148,6 +149,7 @@ export function parseRaw(raw: string, numstat: string): Omit<ChangedFile, 'viewe
       oldSha: oldSha === NULL_SHA ? null : oldSha,
       newSha: newSha === NULL_SHA ? null : newSha,
       ...(counts.get(path) ?? { additions: 0, deletions: 0, binary: false }),
+      test: isTestFile(path),
     });
   }
   return files.sort((a, b) => a.path.localeCompare(b.path, 'en'));

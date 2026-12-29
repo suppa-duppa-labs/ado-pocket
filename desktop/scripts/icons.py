@@ -12,9 +12,9 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.svgLib.path import parse_path
 
 NAMES = """
-alert alert-fill arrow-down arrow-right beaker bell bell-fill book bug check check-circle check-circle-fill chevron-down chevron-left chevron-right
+alert alert-fill arrow-down arrow-right beaker beaker-slash bell bell-fill book bug check check-circle check-circle-fill chevron-down chevron-left chevron-right
 circle circle-slash clock comment comment-discussion copy dash device-mobile diff-added diff-modified diff-removed diff-renamed
-dot-fill download eye file file-diff filter flame fold-down fold-up gear git-branch git-commit git-merge git-pull-request
+dot-fill download eye file file-diff file-directory filter flame fold-down fold-up gear git-branch git-commit git-merge git-pull-request
 git-pull-request-closed git-pull-request-draft image issue-opened iterations kebab-horizontal key link link-external milestone paperclip pencil people person
 plus project repo repo-push rocket search sidebar-collapse sidebar-expand skip star stop stopwatch sync tag tasklist thumbsup trash
 trophy unfold x x-circle-fill
@@ -22,10 +22,13 @@ trophy unfold x x-circle-fill
 
 HERE = Path(__file__).parent.parent
 ICONS = HERE.parent / "node_modules/@primer/octicons-react/dist/icons"
+OWN = {"beaker-slash": HERE.parent / "client/src/ui/BeakerSlashIcon.tsx"}
 EM = 1600
 
 
 def paths(name: str) -> list[str]:
+    if name in OWN:
+        return re.findall(r"'(M[^']+)'", OWN[name].read_text())
     source = (ICONS / ("".join(p.capitalize() for p in name.split("-")) + "Icon.mjs")).read_text()
     small = source[source.index('"16": {') : source.index('"24": {') if '"24": {' in source else None]
     return re.findall(r'\bd: "([^"]+)"', small)

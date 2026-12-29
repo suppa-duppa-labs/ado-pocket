@@ -580,6 +580,33 @@ test('joins a Mac app by typing the code, and works without a secure address', a
   await expect(page.getByText('Add a passkey')).toHaveCount(0);
 });
 
+test('turns through the files of the list, in folders and without test files', async ({ app }) => {
+  await app.commit('feature/values', ['src/orders.test.ts', 'src/a/b/total.ts', 'zoo.md'], 1200);
+  const page = await app.open('/pr/101/changes');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await here(page).getByRole('button', { name: 'Hide test files' }).tap();
+  await here(page).getByRole('button', { name: 'Folders' }).tap();
+  const folder = here(page).getByRole('button', { name: /^a\/b/ });
+  await folder.tap();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await here(page)
+    .getByRole('link', { name: /^shot\.png/ })
+    .tap();
+  await expect(here(page).getByText('1 of 7')).toBeVisible();
+  await here(page).getByRole('button', { name: 'Next file' }).tap();
+  await expect(here(page).getByText('2 of 7')).toBeVisible();
+  await expect(page).toHaveURL(/src\/a\/b\/total\.ts$/);
+  await here(page).getByRole('button', { name: 'Back' }).tap();
+  await expect(folder).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.goto(`${app.url}/pr/101/changes/src/orders.test.ts`);
+  await expect(here(page).getByText('5 of 8')).toBeVisible();
+  await here(page).getByRole('button', { name: 'Next file' }).tap();
+  await expect(here(page).getByText('6 of 8')).toBeVisible();
+  await expect(page).toHaveURL(/removed\.py$/);
+});
+
 test('searches from the files, opens a result at its line, and goes back step by step', async ({ app }) => {
   const page = await app.open('/pr/101/changes');
   await here(page).getByRole('button', { name: 'Search files and code' }).tap();

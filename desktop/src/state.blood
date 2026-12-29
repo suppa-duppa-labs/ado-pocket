@@ -70,6 +70,8 @@ pub struct Prefs {
     pub wrap: bool = false
     pub split: bool = false
     pub ignoreSpace: bool = false
+    pub hideTests: bool = false
+    pub fileTree: bool = false
     pub newestFirst: bool = true
     pub notify: bool = true
     pub listOpen: bool = true
@@ -227,6 +229,7 @@ pub struct PrView {
     pub compare: Compare = Compare {}
     /// `.None` shows the conversation.
     pub file: Option<str> = .None
+    pub folded: Vec<str> = []
     pub diffs: Map<str, OpenDiff> = std.Map.new<str, OpenDiff>()
     pub pick: Option<Pick> = .None
     pub searching: bool = false
@@ -582,6 +585,7 @@ pub enum Msg {
     Unfold { deployment: str }
     Call { call: Call }
     Viewed { paths: Vec<str>, on: bool }
+    FoldFolder { of: Folder }
     Vote { vote: Option<i64> }
     FoldThread { id: u64, open: bool }
     Pick { pick: Option<Pick> }

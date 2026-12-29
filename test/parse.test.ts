@@ -88,6 +88,7 @@ test('reads renames, additions, deletions and binaries', () => {
       additions: 0,
       deletions: 9,
       binary: false,
+      test: false,
     },
     {
       path: 'new.ts',
@@ -98,6 +99,7 @@ test('reads renames, additions, deletions and binaries', () => {
       additions: 1,
       deletions: 2,
       binary: false,
+      test: false,
     },
     {
       path: 'pic.png',
@@ -108,6 +110,7 @@ test('reads renames, additions, deletions and binaries', () => {
       additions: 0,
       deletions: 0,
       binary: true,
+      test: false,
     },
   ]);
 });

@@ -201,6 +201,7 @@ pub struct ChangedFile {
     pub additions: u64
     pub deletions: u64
     pub binary: bool
+    pub r#test: bool = false
     pub viewed: bool
 }
 @derive(std.Json)

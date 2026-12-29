@@ -57,50 +57,101 @@ priv fn file_rows(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: P
         v.col("files-none", ui.Box { w: .Fill, h: .Fill }) { mut v => if p.files.why.is_empty() { bones(look, mut v, "bones", 8) } else { failure(look, mut v, "why", p.files.why) } }
         return
     }
-    let seen: u64 = 0
-    for f in set.files { if f.viewed { seen += 1 } }
-    let all = !set.files.is_empty() && seen == set.files.len()
-    v.row("files-head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
-        checkbox(look, mut v, "all", "All files viewed", if all { .On } else if seen > 0 { .Mixed } else { .Off }, false, .Viewed { paths: [f.path.clone() for f in set.files], on: !all })
-        let label = compare_label(s, p, d)
-        let compares = d.updates.len() > 1 || !p.compare.commit.is_empty()
-        let lines = Lines { additions: set.files.fold(0u64, { n, f => n + f.additions }), deletions: set.files.fold(0u64, { n, f => n + f.deletions }) }
-        let said = plural(set.files.len(), "file")
-        let room = wide - 118.0 - look.lines_wide(lines, 5.0)
-        let beside = room - look.widths.of(said, regular(BODY))
-        let named = !compares || beside >= std.num.min(look.widths.of(label, regular(BODY)), 110.0)
-        if named { say(mut v, "n", said, regular(BODY), q.text) }
-        line_counts(mut v, lines, look.inks())
-        v.spacer("mid", .Fill, .Fixed(1.0))
-        if compares {
+    let compares = d.updates.len() > 1 || !p.compare.commit.is_empty()
+    if compares {
+        v.row("files-compare", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
             v.row("compare", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(q.hover), pressed_bg: .Some(q.press), radius: 6.0 }) }) { mut v =>
-                say(mut v, "label", look.widths.cut(label, regular(BODY), if named { beside } else { room }), regular(BODY), q.link)
+                say(mut v, "label", look.widths.cut(compare_label(s, p, d), regular(BODY), wide - 72.0), regular(BODY), q.link)
                 symbol(mut v, "down", "chevron-down", 12.0, q.link)
             }
             opens(mut v, "Compare", .Compare)
+            v.spacer("mid", .Fill, .Fixed(1.0))
+            find_button(look, mut v)
         }
-        icon_button(look, mut v, "find", "search", "Search files and code", .SearchCode { text: "" }, 26.0)
+        rule(look, mut v, "files-compare-line")
+    }
+    let shown = p.shown(s.prefs)
+    v.row("files-head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 6.0, 0.0), style: v.style(ui.Style { bg: .Some(q.alt) }) }) { mut v =>
+        viewed_box(look, mut v, "all", "All files viewed", set, shown)
+        let lines = Lines { additions: shown.fold(0u64, { n, i => n + set.files[i].additions }), deletions: shown.fold(0u64, { n, i => n + set.files[i].deletions }) }
+        let said = plural(shown.len(), "file")
+        let tests = set.has_some_tests()
+        let buttons = (if tests { 31.0 } else { 0.0 }) + (if compares { 0.0 } else { 31.0 }) + 31.0
+        say(mut v, "n", said, regular(BODY), q.text)
+        if look.lines_wide(lines, 5.0) <= wide - 47.0 - buttons - look.widths.of(said, regular(BODY)) { line_counts(mut v, lines, look.inks()) }
+        v.spacer("mid", .Fill, .Fixed(1.0))
+        let was = s.prefs
+        if tests { toggle_button(look, mut v, "tests", if was.hideTests { "beaker-slash" } else { "beaker" }, "Hide test files", was.hideTests, .Change { prefs: Prefs { hideTests: !was.hideTests, ..was.clone() } }) }
+        toggle_button(look, mut v, "tree", "file-directory", "Folders", was.fileTree, .Change { prefs: Prefs { fileTree: !was.fileTree, ..was.clone() } })
+        if !compares { find_button(look, mut v) }
     }
     rule(look, mut v, "files-head-line")
-    v.scroll("files${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for i in 0..set.files.len() { file_row(mut look, mut v, p, d, set.files[i], i, wide) } }
+    let rows = p.file_list(s.prefs)
+    v.scroll("files${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for i in 0..rows.len() { match rows[i] {
+        .File { at, depth } => file_row(mut look, mut v, p, d, set.files[at], i, wide, depth, s.prefs.fileTree)
+        .Folder { of } => folder_row(mut look, mut v, p, d, set, of, i, wide)
+    } } }
 }
 
-priv fn file_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f: ChangedFile, i: u64, wide: f32) needs { Mac } {
-    let on = p.file == .Some(f.path.clone())
-    let ink = look.inks(on)
+priv fn find_button(look: Look, mut v: ui.View<Msg>) { icon_button(look, mut v, "find", "search", "Search files and code", .SearchCode { text: "" }, 26.0) }
+
+priv fn viewed_box(look: Look, mut v: ui.View<Msg>, key: str, label: str, set: FileSet, which: [u64]) {
+    let seen: u64 = 0
+    for i in which { if set.files[i].viewed { seen += 1 } }
+    let all = !which.is_empty() && seen == which.len()
+    checkbox(look, mut v, key, label, if all { .On } else if seen > 0 { .Mixed } else { .Off }, false, .Viewed { paths: [set.files[i].path.clone() for i in which], on: !all })
+}
+
+priv fn notes_on(d: PrDetail, f: ChangedFile) -> u64 {
     let notes: u64 = 0
     for t in d.threads { if t.anchor is .Some(a) { if a.path == f.path || a.path == (f.oldPath ?? "") { notes += 1 } } }
+    notes
+}
+
+priv fn note_count(mut v: ui.View<Msg>, notes: u64, ink: Inks) { if notes > 0 { v.row("notes", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v => symbol(mut v, "icon", "comment", 13.0, ink.muted); say(mut v, "n", "$notes", regular(SMALL), ink.muted) } } }
+
+priv fn Look.notes_wide(mut look: Look, notes: u64) -> f32 needs { Mac } { if notes == 0 { 0.0 } else { look.widths.of("$notes", regular(SMALL)) + 24.0 } }
+
+priv fn indent(depth: u64) -> f32 { std.num.min(depth, 5).to_f32() * 12.0 }
+
+priv fn folder_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, set: FileSet, of: Folder, i: u64, wide: f32) needs { Mac } {
+    let ink = look.inks()
+    let folded = p.is_folded(of)
+    let path = of.path[0..of.path.len() - 1].clone()
+    let notes = if folded { of.files.fold(0u64, { n, at => n + notes_on(d, set.files[at]) }) } else { 0 }
+    let seen = of.files.find_index({ at => !set.files[at].viewed }) is .None
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(29.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 11.0, 0.0), style: v.style(row_style(look, false)) }) { mut v =>
+        v.on_click(.FoldFolder { of: of.clone() })
+        viewed_box(look, mut v, "seen", "$path viewed", set, of.files)
+        v.row("path", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: inset(indent(of.depth), 0.0, 0.0, 0.0), style: v.style(ui.Style { opacity: if seen { 0.6 } else { 1.0 } }) }) { mut v =>
+            v.row("twist", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), align: .Center }) { mut v => symbol(mut v, "icon", if folded { "chevron-right" } else { "chevron-down" }, 10.0, ink.muted) }
+            say(mut v, "name", cut_left(mut look, of.name, regular(BODY), wide - 61.0 - indent(of.depth) - look.notes_wide(notes)), regular(BODY), ink.text)
+        }
+        note_count(mut v, notes, ink)
+    }
+    v.describe(if folded { 0u8 } else { ui.EXPANDED }, path)
+}
+
+priv fn file_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f: ChangedFile, i: u64, wide: f32, depth: u64, tree: bool) needs { Mac } {
+    let on = p.file == .Some(f.path.clone())
+    let ink = look.inks(on)
+    let notes = notes_on(d, f)
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(29.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 11.0, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
         v.on_click(.OpenFile { path: f.path.clone() })
         let (dir, name) = split_path(f.path)
         checkbox(look, mut v, "seen", "$name viewed", if f.viewed { .On } else { .Off }, on, .Viewed { paths: [f.path.clone()], on: !f.viewed })
-        let room = wide - 72.0 - (if notes > 0 { 36.0 } else { 0.0 })
+        let lines = Lines { additions: f.additions, deletions: f.deletions }
+        let room = wide - 70.0 - indent(depth) - look.notes_wide(notes)
+        let counts = look.lines_wide(lines, 5.0)
+        let counted = look.widths.of(name, regular(BODY)) + counts <= room
+        if counted { room -= counts }
         let shown = look.widths.cut(name, regular(BODY), room)
-        v.row("path", ui.Box { w: .Fill, h: .Hug, align: .Center, style: v.style(ui.Style { opacity: if f.viewed && !on { 0.6 } else { 1.0 } }) }) { mut v =>
-            if !dir.is_empty() { say(mut v, "dir", cut_left(mut look, dir, regular(BODY), room - look.widths.of(shown, regular(BODY))), regular(BODY), ink.muted) }
+        v.row("path", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: inset(indent(depth), 0.0, 0.0, 0.0), style: v.style(ui.Style { opacity: if f.viewed && !on { 0.6 } else { 1.0 } }) }) { mut v =>
+            if !dir.is_empty() && !tree { say(mut v, "dir", cut_left(mut look, dir, regular(BODY), room - look.widths.of(shown, regular(BODY))), regular(BODY), ink.muted) }
             say(mut v, "name", shown, regular(BODY), ink.text)
         }
-        if notes > 0 { v.row("notes", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v => symbol(mut v, "icon", "comment", 13.0, ink.muted); say(mut v, "n", "$notes", regular(SMALL), ink.muted) } }
+        if counted { line_counts(mut v, lines, ink) }
+        note_count(mut v, notes, ink)
         file_icon(mut v, "status", f.status, ink)
     }
     v.describe(if on { ui.SELECTED } else { 0u8 }, f.path)

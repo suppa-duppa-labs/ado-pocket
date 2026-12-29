@@ -1,4 +1,5 @@
 import {
+  BeakerIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -7,32 +8,42 @@ import {
   DiffModifiedIcon,
   DiffRemovedIcon,
   DiffRenamedIcon,
+  FileDirectoryIcon,
   FileIcon,
   GearIcon,
   SearchIcon,
 } from '@primer/octicons-react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { ChangedFile, FileStatus, LineTotal, PrDetail, Side } from '../../../shared/types';
 import { type FileSet, useFiles, useSetViewed } from '../api';
 import { plural, splitPath } from '../format';
 import { setPrefs, usePrefs } from '../prefs';
-import { type Compare, everything, type Navigation, paths } from '../router';
+import { type Compare, everything, type Navigation, paths, useRoute } from '../router';
 import { useSpace } from '../space';
 import { useKeptPlace } from '../turning';
+import { BeakerSlashIcon } from '../ui/BeakerSlashIcon';
 import { Bones, Checkbox, Failure, LineCounts } from '../ui/bits';
 import { usePhone } from '../ui/hooks';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { NavBar } from '../ui/NavBar';
 import { DiffView } from './DiffView';
+import { type Folder, hasSomeTests, inOrder, treeOf, unfolded, useFolds, useShownFiles } from './files';
 
-export function FilePath({ path, stacked }: { path: string; stacked: boolean }) {
+type FilePathProps = { path: string; stacked: boolean; children?: React.ReactNode };
+
+export function FilePath({ path, stacked, children }: FilePathProps) {
   const [dir, name] = splitPath(path);
   return (
     <span className="file-path">
       {stacked ? (
         <>
           <span className="file-name">{name}</span>
-          {dir && <span className="file-dir">{dir.slice(0, -1)}</span>}
+          {(dir || children) && (
+            <span className="file-under">
+              {children}
+              <span className="file-dir">{dir.slice(0, -1)}</span>
+            </span>
+          )}
         </>
       ) : (
         <>
@@ -95,82 +106,197 @@ export function FileList({ pr, compare, selected, onSearch }: Props) {
   const { navigation } = useSpace();
   const setViewed = useSetViewed(pr.id);
   const list = useRef<HTMLUListElement>(null);
+  const { hideTests, fileTree } = usePrefs();
+  const { shown, stays } = useShownFiles(pr, query.data?.files, selected);
+  const { isFolded, toggle, reveal } = useFolds(pr.id);
+  const route = useRoute();
+  const open = selected ?? (route.pr === pr.id ? route.file : null);
+  const rows = fileTree ? unfolded(treeOf(shown), isFolded) : shown.map((file) => ({ file, depth: 0 }));
+  const isListed = rows.some((r) => 'file' in r && r.file.path === selected);
   useKeptPlace(`files/${pr.id}`, list, query.data !== undefined);
+  useLayoutEffect(() => {
+    if (open) reveal(open);
+  }, [open, reveal]);
   useEffect(() => {
-    if (selected) list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
+    if (isListed) list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [selected, isListed]);
 
   if (query.isError && !query.data) return <Failure error={query.error} onRetry={query.refetch} />;
   if (!query.data) return <Bones rows={8} />;
-  const { files } = query.data;
-  const seen = files.filter((f) => f.viewed).length;
-  const comments = new Map<string, number>();
+  const threadsOn = new Map<string, number>();
   for (const t of pr.threads) {
-    if (t.anchor) comments.set(t.anchor.path, (comments.get(t.anchor.path) ?? 0) + 1);
+    if (t.anchor) threadsOn.set(t.anchor.path, (threadsOn.get(t.anchor.path) ?? 0) + 1);
   }
+  const commentsOn = (files: ChangedFile[]) =>
+    files.reduce(
+      (n, f) => n + (threadsOn.get(f.path) ?? 0) + (f.oldPath ? (threadsOn.get(f.oldPath) ?? 0) : 0),
+      0,
+    );
+  const toggleTests = () => {
+    setPrefs({ hideTests: !hideTests });
+    const at = shown.findIndex((f) => f.path === selected);
+    const file = shown[at];
+    if (hideTests || route.reading || !file || stays(file)) return;
+    const next = shown.slice(at).find(stays) ?? shown.slice(0, at).findLast(stays);
+    if (next) navigation.navigate(paths.file(pr.id, next.path, compare), { replace: true });
+  };
+  const compares = pr.updates.length > 1 || compare.commit !== null;
+  const search = (
+    <button
+      type="button"
+      className="icon-button"
+      aria-label="Search files and code"
+      title="Search files and code"
+      onClick={onSearch}
+    >
+      <SearchIcon />
+    </button>
+  );
   return (
     <div className="files">
-      <div className="files-head">
-        <Checkbox
-          label="All files viewed"
-          checked={files.length > 0 && seen === files.length}
-          mixed={seen > 0 && seen < files.length}
-          onChange={() => setViewed(files, seen !== files.length)}
-        />
-        <span>{plural(files.length, 'file')}</span>
-        <LineCounts additions={sum(files, 'additions')} deletions={sum(files, 'deletions')} />
-        <span className="spacer" />
-        {(pr.updates.length > 1 || compare.commit) && (
+      {compares && (
+        <div className="files-compare">
           <Menu
             title="Compare"
             items={compareItems(pr, compare, navigation)}
             className="text-button"
-            align="end"
+            align="start"
           >
             <span className="ellipsis">{compareLabel(pr, compare)}</span> <ChevronDownIcon />
           </Menu>
+          <span className="spacer" />
+          {search}
+        </div>
+      )}
+      <div className="files-head">
+        <ViewedBox label="All files viewed" files={shown} onViewed={setViewed} />
+        <span>{plural(shown.length, 'file')}</span>
+        <LineCounts additions={sum(shown, 'additions')} deletions={sum(shown, 'deletions')} />
+        <span className="spacer" />
+        {hasSomeTests(query.data.files) && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Hide test files"
+            title="Hide test files"
+            aria-pressed={hideTests}
+            onClick={toggleTests}
+          >
+            {hideTests ? <BeakerSlashIcon /> : <BeakerIcon />}
+          </button>
         )}
         <button
           type="button"
           className="icon-button"
-          aria-label="Search files and code"
-          title="Search files and code"
-          onClick={onSearch}
+          aria-label="Folders"
+          title="Folders"
+          aria-pressed={fileTree}
+          onClick={() => setPrefs({ fileTree: !fileTree })}
         >
-          <SearchIcon />
+          <FileDirectoryIcon />
         </button>
+        {!compares && search}
       </div>
-      <ul ref={list}>
-        {files.map((f) => (
-          <FileRow
-            key={f.path}
-            file={f}
-            comments={(comments.get(f.path) ?? 0) + (f.oldPath ? (comments.get(f.oldPath) ?? 0) : 0)}
-            current={f.path === selected}
-            to={paths.file(pr.id, f.path, compare)}
-            onViewed={(v) => setViewed([f], v)}
-          />
-        ))}
+      <ul ref={list} data-tree={fileTree || undefined}>
+        {rows.map((row) =>
+          'folder' in row ? (
+            <FolderRow
+              key={row.folder.path}
+              folder={row.folder}
+              folded={isFolded(row.folder)}
+              comments={commentsOn(row.folder.files)}
+              onFold={() => toggle(row.folder)}
+              onViewed={setViewed}
+            />
+          ) : (
+            <FileRow
+              key={row.file.path}
+              file={row.file}
+              depth={row.depth}
+              inTree={fileTree}
+              comments={commentsOn([row.file])}
+              current={row.file.path === selected}
+              to={paths.file(pr.id, row.file.path, compare)}
+              onViewed={(v) => setViewed([row.file], v)}
+            />
+          ),
+        )}
       </ul>
     </div>
   );
 }
 
+type ViewedBoxProps = {
+  label: string;
+  files: ChangedFile[];
+  onViewed: (files: ChangedFile[], viewed: boolean) => void;
+};
+
+function ViewedBox({ label, files, onViewed }: ViewedBoxProps) {
+  const seen = files.filter((f) => f.viewed).length;
+  const all = files.length > 0 && seen === files.length;
+  return (
+    <Checkbox label={label} checked={all} mixed={seen > 0 && !all} onChange={() => onViewed(files, !all)} />
+  );
+}
+
+const CommentCount = ({ n }: { n: number }) =>
+  n > 0 && (
+    <span className="pr-comments">
+      <CommentIcon /> {n}
+    </span>
+  );
+
+const atDepth = (depth: number) => ({ '--depth': depth }) as CSSProperties;
+
+type FolderRowProps = Pick<ViewedBoxProps, 'onViewed'> & {
+  folder: Folder;
+  folded: boolean;
+  comments: number;
+  onFold: () => void;
+};
+
+function FolderRow({ folder, folded, comments, onFold, onViewed }: FolderRowProps) {
+  const path = folder.path.slice(0, -1);
+  return (
+    <li
+      className="file-row"
+      style={atDepth(folder.depth)}
+      data-viewed={folder.files.every((f) => f.viewed) || undefined}
+    >
+      <ViewedBox label={`${path} viewed`} files={folder.files} onViewed={onViewed} />
+      <button type="button" className="folder" title={path} aria-expanded={!folded} onClick={onFold}>
+        {folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+        <span className="file-name">{folder.name.slice(0, -1)}</span>
+        {folded && <CommentCount n={comments} />}
+      </button>
+    </li>
+  );
+}
+
 type RowProps = {
   file: ChangedFile;
+  depth: number;
+  inTree: boolean;
   comments: number;
   current: boolean;
   to: string;
   onViewed: (viewed: boolean) => void;
 };
 
-function FileRow({ file, comments, current, to, onViewed }: RowProps) {
+function FileRow({ file, depth, inTree, comments, current, to, onViewed }: RowProps) {
   const { href, navigation } = useSpace();
   const phone = usePhone();
   const [, name] = splitPath(file.path);
   const Icon = icons[file.status];
+  const counts = file.additions + file.deletions > 0 && <LineCounts {...file} />;
   return (
-    <li className="file-row" aria-current={current || undefined} data-viewed={file.viewed || undefined}>
+    <li
+      className="file-row"
+      style={atDepth(depth)}
+      aria-current={current || undefined}
+      data-viewed={file.viewed || undefined}
+    >
       <Checkbox label={`${name} viewed`} checked={file.viewed} onChange={onViewed} />
       <a
         href={href(to)}
@@ -181,12 +307,17 @@ function FileRow({ file, comments, current, to, onViewed }: RowProps) {
           navigation.navigate(to, { replace: !phone && navigation.snapshot().path.includes('/changes/') });
         }}
       >
-        <FilePath path={file.path} stacked={phone} />
-        {comments > 0 && (
-          <span className="pr-comments">
-            <CommentIcon /> {comments}
+        {phone && !inTree ? (
+          <FilePath path={file.path} stacked>
+            {counts}
+          </FilePath>
+        ) : (
+          <span className="file-fit">
+            <FilePath path={inTree ? name : file.path} stacked={false} />
+            {counts}
           </span>
         )}
+        <CommentCount n={comments} />
         <Icon className={`file-${file.status}`} aria-label={file.status} />
       </a>
     </li>
@@ -291,16 +422,28 @@ type PagerProps = {
   onSearch: (text: string) => void;
 };
 
+/** The files to turn through. They stay while the pager is open, or the page on screen would move away. */
+function usePages(pr: PrDetail, set: FileSet, selected: string): ChangedFile[] {
+  const { fileTree } = usePrefs();
+  const { shown } = useShownFiles(pr, set.files, selected);
+  const pages = useRef<Set<string>>(null);
+  pages.current ??= new Set(shown.map((f) => f.path));
+  pages.current.add(selected);
+  const all = useMemo(() => inOrder(set.files, fileTree), [set.files, fileTree]);
+  return all.filter((f) => pages.current?.has(f.path));
+}
+
 export function DiffPager({ pr, set, compare, selected, review, onSearch }: PagerProps) {
   const { navigate } = useSpace().navigation;
   const setViewed = useSetViewed(pr.id);
   const track = useRef<HTMLDivElement>(null);
   const settle = useRef(0);
+  const files = usePages(pr, set, selected);
   const index = Math.max(
     0,
-    set.files.findIndex((f) => f.path === selected),
+    files.findIndex((f) => f.path === selected),
   );
-  const file = set.files[index];
+  const file = files[index];
   const shown = useRef(index);
 
   useLayoutEffect(() => {
@@ -324,7 +467,7 @@ export function DiffPager({ pr, set, compare, selected, review, onSearch }: Page
   }, [index]);
 
   const go = (to: number) => {
-    const next = set.files[to];
+    const next = files[to];
     if (next) navigate(paths.file(pr.id, next.path, compare), { replace: true, animate: false });
   };
   const onScroll = () => {
@@ -340,14 +483,14 @@ export function DiffPager({ pr, set, compare, selected, review, onSearch }: Page
   };
   if (!file) return <p className="empty">This file is no longer part of the pull request</p>;
   const [, name] = splitPath(file.path);
-  const next = set.files.findIndex((f, i) => i > index && !f.viewed);
+  const next = files.findIndex((f, i) => i > index && !f.viewed);
   return (
     <>
       <NavBar
         title={name}
         detail={
           <>
-            {index + 1} of {set.files.length} {!file.binary && <LineCounts {...file} />}
+            {index + 1} of {files.length} {!file.binary && <LineCounts {...file} />}
           </>
         }
       >
@@ -355,7 +498,7 @@ export function DiffPager({ pr, set, compare, selected, review, onSearch }: Page
         <DiffOptions />
       </NavBar>
       <div className="pager" ref={track} onScroll={onScroll}>
-        {set.files.map((f, i) => (
+        {files.map((f, i) => (
           <div className="page" key={f.path} aria-hidden={i !== index}>
             {Math.abs(i - index) <= 1 && <DiffView pr={pr} set={set} file={f} onSearch={onSearch} />}
           </div>
@@ -387,7 +530,7 @@ export function DiffPager({ pr, set, compare, selected, review, onSearch }: Page
           type="button"
           className="icon-button"
           aria-label="Next file"
-          disabled={index === set.files.length - 1}
+          disabled={index === files.length - 1}
           onClick={() => go(index + 1)}
         >
           <ChevronRightIcon size={24} />

@@ -73,6 +73,7 @@ import {
 import { CommitList, DiffPager, DiffPane, FileList } from './pr/Changes';
 import { CodePane, CodeScreen, SearchPanel, SearchScreen } from './pr/Code';
 import { Conversation } from './pr/Conversation';
+import { useShownFiles } from './pr/files';
 import { MergeSheet } from './pr/MergeSheet';
 import { type PrDialog, PrMenu } from './pr/PrMenu';
 import { ReviewForm } from './pr/Review';
@@ -782,6 +783,7 @@ function useTicketWidth() {
 
 function useFileKeys(pr: PrDetail | undefined, route: Route) {
   const set = useFiles(pr, compareOf(route)).data;
+  const { shown } = useShownFiles(pr, set?.files, route.file);
   const { navigate } = useSpace().navigation;
   const setViewed = useSetViewed(pr?.id ?? 0);
   useEffect(() => {
@@ -789,20 +791,20 @@ function useFileKeys(pr: PrDetail | undefined, route: Route) {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || target.closest('input, textarea, select, dialog')) return;
-      const at = set.files.findIndex((f) => f.path === route.file);
+      const at = shown.findIndex((f) => f.path === route.file);
       const go = (i: number) => {
-        const next = set.files[i];
+        const next = shown[i];
         if (next) navigate(paths.file(pr.id, next.path, compareOf(route)), { replace: at >= 0 });
       };
       if (e.key === 'j' || e.key === 'ArrowDown') go(at + 1);
       else if ((e.key === 'k' || e.key === 'ArrowUp') && at > 0) go(at - 1);
-      else if (e.key === 'v' && set.files[at]) setViewed([set.files[at]], !set.files[at].viewed);
+      else if (e.key === 'v' && shown[at]) setViewed([shown[at]], !shown[at].viewed);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pr, set, route, setViewed]);
+  }, [pr, set, shown, route, setViewed]);
 }
 
 type OpenSearch = { pr: number; text: string };
@@ -1226,7 +1228,7 @@ function MainPane({ pr, route, covered, onDialog, onNew, onSearch }: MainProps) 
   const { navigation } = useSpace();
   const compare = compareOf(route);
   const set = useFiles(pr, compare);
-  const first = set.data?.files[0]?.path;
+  const first = useShownFiles(pr, set.data?.files).shown[0]?.path;
   const unasked = useKeptRef<Unasked | null>('unasked', null);
   useEffect(() => {
     if (!covered && route.tab === 'changes' && !route.file && first && !set.isPlaceholderData) {

@@ -21,6 +21,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - ⌘⇧C, or Ctrl+Shift+C on Windows and Linux, copies the link of the open pull request, ticket or run.
 - One field that finds any pull request of the project by number, title, author, branch, repository or address.
 - Diffs with comments, replies, votes and viewed files.
+- The changed files as a list or in their folders, with the lines of each, and without the test files when you want.
 - The rest of the repository while you review: open a whole file, or search files and code.
 - Suggested changes as a small diff, applied to the branch with one button.
 - Full-screen images, one at a time or several next to each other with one zoom for all of them.

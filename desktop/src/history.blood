@@ -137,6 +137,7 @@ priv fn return_to_pr(mut s: State, to: Stop) {
         p.compare = to.compare.clone()
         p.file = to.file.clone()
         if !other && p.files.value is .Some(_) && p.file_at() is .None { p.file = .None }
+        p.reveal()
         p.pick = if writes { to.pick.clone() } else { .None }
         p.marks += 1
     })

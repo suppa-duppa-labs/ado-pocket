@@ -1,0 +1,105 @@
+namespace pocket
+
+/// A row of folders that hold nothing but the next one. `path` ends with a slash, and `files` are places in the set.
+pub struct Folder { pub path: str, pub name: str, pub depth: u64, pub files: Vec<u64> }
+
+pub enum FileRow { File { at: u64, depth: u64 }, Folder { of: Folder } }
+
+/// The start of `path` up to and with the first slash after `from`, or nothing when no folder follows.
+priv fn folder_after(path: str, from: u64) -> str {
+    let rest = path[from..].clone()
+    let cut = rest.find("/") ?? rest.len()
+    if cut < rest.len() { path[0..from + cut + 1].clone() } else { "" }
+}
+
+priv fn branch(files: [ChangedFile], which: [u64], within: str, depth: u64, mut rows: Vec<FileRow>) {
+    let done: Vec<str> = []
+    for at in which {
+        let path = folder_after(files[at].path, within.len())
+        if path.is_empty() { rows.push(.File { at, depth }); continue }
+        if done.contains(path) { continue }
+        done.push(path.clone())
+        let inside = [i for i in which if files[i].path.starts_with(path)]
+        while true {
+            let next = folder_after(files[at].path, path.len())
+            if next.is_empty() || inside.find_index({ i => !files[i].path.starts_with(next) }) is .Some(_) { break }
+            path = next
+        }
+        rows.push(.Folder { of: Folder { path: path.clone(), name: path[within.len()..path.len() - 1].clone(), depth, files: inside.clone() } })
+        branch(files, inside, path, depth + 1, mut rows)
+    }
+}
+
+/// The files in their folders, each where the first of its files is in the list.
+pub fn tree_of(files: [ChangedFile], which: [u64]) -> Vec<FileRow> {
+    let rows: Vec<FileRow> = []
+    branch(files, which, "", 0, mut rows)
+    rows
+}
+
+/// Whether there are test files to leave out, and something to review without them.
+pub fn FileSet.has_some_tests(set: FileSet) -> bool { set.files.find_index({ f => f.r#test }) is .Some(_) && set.files.find_index({ f => !f.r#test }) is .Some(_) }
+
+priv fn PrView.waits_in(p: PrView, path: str) -> bool {
+    if p.detail.value is .Some(d) { for t in d.threads { if t.status is .active | .pending { if t.anchor is .Some(a) { if a.path == path { return true } } } } }
+    for d in p.drafts { if d.anchor is .Some(a) { if a.path == path { return true } } }
+    false
+}
+
+/// Whether a file is there without the test files, as one is where somebody waits for an answer.
+priv fn PrView.stays(p: PrView, f: ChangedFile) -> bool {
+    if !f.r#test || p.waits_in(f.path) { return true }
+    match f.oldPath { .Some(old) => p.waits_in(old), .None => false }
+}
+
+/// The rows of the list with every folder open. A test file that is left out is still there while it is open.
+priv fn PrView.all_rows(p: PrView, hides: bool, tree: bool) -> Vec<FileRow> {
+    let .Some(set) = p.files.value else { return [] }
+    let leaves = hides && set.has_some_tests()
+    let which = [i for i in 0..set.files.len() if !leaves || p.file == .Some(set.files[i].path.clone()) || p.stays(set.files[i])]
+    if tree { tree_of(set.files, which) } else { [FileRow.File { at: i, depth: 0 } for i in which] }
+}
+
+priv fn files_in(rows: [FileRow]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for r in rows { if r is .File { at, .. } { all.push(at) } }
+    all
+}
+
+/// The files under review as places in the set, in the order of the list.
+pub fn PrView.shown(p: PrView, prefs: Prefs) -> Vec<u64> { files_in(p.all_rows(prefs.hideTests, prefs.fileTree)) }
+
+/// Whether `folder` is one of those that share the row.
+priv fn Folder.has(f: Folder, folder: str) -> bool { f.path.starts_with(folder) && folder.len() > f.path.len() - f.name.len() - 1 }
+
+pub fn PrView.is_folded(p: PrView, of: Folder) -> bool { p.folded.find_index({ x => of.has(x) }) is .Some(_) }
+
+pub fn PrView.file_list(p: PrView, prefs: Prefs) -> Vec<FileRow> {
+    let set: Vec<ChangedFile> = match p.files.value { .Some(x) => x.files.clone(), .None => [] }
+    let rows: Vec<FileRow> = []
+    let within = ""
+    for r in p.all_rows(prefs.hideTests, prefs.fileTree) {
+        let path = match r { .File { at, .. } => set[at].path.clone(), .Folder { of } => of.path.clone() }
+        if !within.is_empty() && path.starts_with(within) { continue }
+        within = match r { .Folder { of } => if p.is_folded(of) { path } else { "" }, .File { .. } => "" }
+        rows.push(r.clone())
+    }
+    rows
+}
+
+pub fn PrView.fold(mut p: PrView, of: Folder) { if p.is_folded(of) { p.folded.retain({ x => !of.has(x) }) } else { p.folded.push(of.path.clone()) } }
+
+pub fn PrView.reveal(mut p: PrView) { if p.file is .Some(path) { p.folded.retain({ x => !path.starts_with(x) }) } }
+
+/// The file to show in place of an open one that is left out with the test files.
+pub fn PrView.beside(p: PrView, prefs: Prefs) -> Option<str> {
+    let .Some(at) = p.file_at() else { return .None }
+    let .Some(set) = p.files.value else { return .None }
+    if !set.has_some_tests() || p.stays(set.files[at]) { return .None }
+    let all = files_in(p.all_rows(false, prefs.fileTree))
+    let here = all.find_index({ i => i == at }) ?? 0
+    for i in here..all.len() { if p.stays(set.files[all[i]]) { return .Some(set.files[all[i]].path.clone()) } }
+    let i = here
+    while i > 0 { i -= 1; if p.stays(set.files[all[i]]) { return .Some(set.files[all[i]].path.clone()) } }
+    .None
+}

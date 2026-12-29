@@ -15,6 +15,7 @@ export default defineConfig({
       testMatch: [
         'mac.spec.ts',
         'filters.spec.ts',
+        'files.spec.ts',
         'conversation.spec.ts',
         'comments.spec.ts',
         'spaces.spec.ts',

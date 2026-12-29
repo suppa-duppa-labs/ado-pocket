@@ -739,13 +739,13 @@ export function createFakeAdo(root: string, port = 0) {
     pipelines,
     boards,
     comment,
-    addThread(prId: number, author: RawIdentity, content: string, at = now()) {
+    addThread(prId: number, author: RawIdentity, content: string, at = now(), path: string | null = null) {
       const thread: RawThread = {
         id: id(),
         publishedDate: at,
         status: 'active',
         comments: [comment(author, content, 0, at)],
-        threadContext: null,
+        threadContext: path === null ? null : { filePath: `/${path}` },
       };
       state.threads.get(prId)?.push(thread);
       return thread;

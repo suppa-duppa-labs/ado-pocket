@@ -8,14 +8,14 @@ type App = {
   setupLink: () => Promise<string>;
   writes: () => Promise<Write[]>;
   deny: (...permissions: number[]) => Promise<unknown>;
-  commit: (branch: string, path: string) => Promise<unknown>;
+  commit: (branch: string, paths: string | string[], lines?: number) => Promise<unknown>;
   editPr: (pr: number, how: { draft?: string; status?: string; refusal?: string }) => Promise<unknown>;
   boardAccess: (access: 'refused' | 'off' | 'reader') => Promise<unknown>;
   loseAnswers: (lost: boolean) => Promise<unknown>;
   addMany: () => Promise<unknown>;
   addTicket: (id: number, title: string) => Promise<unknown>;
   changeTicket: (id: number, fields: Record<string, string>) => Promise<unknown>;
-  addThread: (pr: number, says?: string, hoursAgo?: number) => Promise<number>;
+  addThread: (pr: number, says?: string, hoursAgo?: number, path?: string) => Promise<number>;
   addReply: (pr: number, thread: number, says: string) => Promise<unknown>;
   addComment: (ticket: number, says: string) => Promise<unknown>;
   open: (path: string) => Promise<Page>;
@@ -113,7 +113,11 @@ export const test = base.extend<{
       setupLink: async () => (await ask('/setup-link')).text(),
       writes: async () => (await ask('/writes')).json() as Promise<Write[]>,
       deny: (...permissions) => ask(`/deny?${permissions.map((p) => `permission=${p}`).join('&')}`),
-      commit: (branch, path) => ask(`/commit?${new URLSearchParams({ branch, path })}`),
+      commit: (branch, paths, lines = 1) => {
+        const asked = new URLSearchParams({ branch, lines: `${lines}` });
+        for (const path of [paths].flat()) asked.append('path', path);
+        return ask(`/commit?${asked}`);
+      },
       editPr: (pr, how) => ask(`/edit?${new URLSearchParams({ pr: `${pr}`, ...how })}`),
       boardAccess: (access) => ask(`/boards?access=${access}`),
       loseAnswers: (lost) => ask(`/lose?answers=${lost}`),
@@ -124,8 +128,9 @@ export const test = base.extend<{
       },
       addTicket: (id, title) => ask(`/ticket?${new URLSearchParams({ id: `${id}`, title })}`),
       changeTicket: (id, fields) => ask(`/change?${new URLSearchParams({ id: `${id}`, ...fields })}`),
-      addThread: async (pr, says = 'One more thing', hoursAgo = 0) => {
+      addThread: async (pr, says = 'One more thing', hoursAgo = 0, path) => {
         const asked = new URLSearchParams({ pr: `${pr}`, says, hoursAgo: `${hoursAgo}` });
+        if (path) asked.set('path', path);
         return Number(await (await ask(`/thread?${asked}`)).text());
       },
       addReply: (pr, thread, says) =>

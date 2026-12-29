@@ -125,6 +125,7 @@ export type ChangedFile = {
   additions: number;
   deletions: number;
   binary: boolean;
+  test: boolean;
   viewed: boolean;
 };
 

@@ -229,11 +229,16 @@ fn first_vote(p: PrView, me: str) -> Option<i64> {
 
 priv fn files_came(mut s: State, pr: u64, compare: Compare, status: i32, body: [u8]) {
     let ok = false
+    let prefs = s.prefs.clone()
     with_pr(mut s, pr, { mut p =>
         if p.compare != compare { return }
         ok = settle(mut p.files, status, body)
         if !ok { return }
-        if p.file is .Some(_) && p.file_at() is .None { p.file = match p.files.value { .Some(set) => if set.files.is_empty() { .None } else { .Some(set.files[0].path.clone()) }, .None => .None } }
+        if p.file is .Some(_) && p.file_at() is .None {
+            let shown = p.shown(prefs)
+            p.file = match p.files.value { .Some(set) => if shown.is_empty() { .None } else { .Some(set.files[shown[0]].path.clone()) }, .None => .None }
+        }
+        p.reveal()
         p.marks += 1
     })
     if !ok || !s.shows_pr(pr) { return }
