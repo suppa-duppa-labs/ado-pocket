@@ -14,6 +14,7 @@ const FORM: Record<string, (value: unknown) => boolean> = {
   title: (v) => isPlain(v, LONGEST.title) && !/[.!]$/.test(v),
   text: (v) => isPlain(v, LONGEST.text) && /[.!?]$/.test(v) && sentencesIn(v) <= LONGEST.sentences,
   picture: (v) => v === undefined || v === 'still' || v === 'moving',
+  touch: (v) => v === undefined || v === false,
   released: (v) => v === undefined || (typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v)),
 };
 

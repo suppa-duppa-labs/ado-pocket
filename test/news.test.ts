@@ -30,7 +30,7 @@ async function picture(id: string, date = entry.date) {
 }
 
 test('a complete entry has no faults', async () => {
-  await write('faster-search');
+  await write('faster-search', { touch: false });
   await picture('icons');
   expect(await faultsIn(dir)).toEqual([]);
 });
@@ -40,6 +40,7 @@ test('names every fault of an entry', async () => {
     apps: ['phone'],
     title: 'Faster search.',
     text: undefined,
+    touch: true,
     version: '1.0.0',
   });
   await write('Slow');
@@ -50,6 +51,7 @@ test('names every fault of an entry', async () => {
     'faster-search.json: apps is wrong',
     'faster-search.json: text is missing',
     'faster-search.json: title is wrong',
+    'faster-search.json: touch is wrong',
     'faster-search.json: version is not known',
   ]);
 });

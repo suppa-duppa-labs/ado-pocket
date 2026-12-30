@@ -3,5 +3,7 @@
   "apps": ["web", "mac"],
   "title": "Your own keyboard shortcuts",
   "text": "Change any of them in the settings, under Keyboard shortcuts.",
-  "picture": "moving"
+  "picture": "moving",
+  "touch": false,
+  "released": "0.26.0"
 }

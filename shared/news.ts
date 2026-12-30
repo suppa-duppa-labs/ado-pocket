@@ -9,6 +9,8 @@ export type News = {
   title: string;
   text: string;
   picture?: 'still' | 'moving';
+  /** Set for what the web app does not have on a touch device. */
+  touch?: false;
   /** The version that already had the change when the entry was written. */
   released?: string;
 };

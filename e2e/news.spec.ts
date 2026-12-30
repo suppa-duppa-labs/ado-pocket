@@ -6,7 +6,14 @@ import { expect, test } from './app';
 test.use({ told: false });
 
 const LONG_ENOUGH = 2500;
-const all = (await readNews()).filter((n) => n.apps.includes('web'));
+const everything = (await readNews()).filter((n) => n.apps.includes('web'));
+const newsOn = async (page: Page) => {
+  const touch = await page.evaluate(() => matchMedia('(hover: none)').matches);
+  return everything.filter((n) => !touch || n.touch !== false);
+};
+const toldOn = (page: Page) =>
+  page.evaluate((): string[] => JSON.parse(localStorage.getItem('news') ?? '[]').sort());
+const idsOf = (news: { id: string }[]) => news.map((n) => n.id).sort();
 const popup = (page: Page) => page.getByRole('dialog', { name: "What's new" });
 const titles = (page: Page) => popup(page).getByRole('heading', { level: 3 });
 const listed = (page: Page) => page.getByRole('link', { name: /Correct value five/ });
@@ -25,9 +32,11 @@ async function expectNothing(page: Page) {
 }
 
 test('tells once what came since the version before, the newest first', async ({ app, page }) => {
+  const all = await newsOn(page);
   await comeFrom(page, []);
   await app.open('/');
   await expect(titles(page)).toHaveText(all.map((n) => n.title));
+  expect(await toldOn(page)).toEqual(idsOf(all));
   await page.keyboard.press('Escape');
   await expect(popup(page)).toHaveCount(0);
   await page.reload();
@@ -36,6 +45,7 @@ test('tells once what came since the version before, the newest first', async ({
 });
 
 test('leaves out what was told before, and closes with a click outside', async ({ app, page }) => {
+  const all = await newsOn(page);
   await comeFrom(
     page,
     all.slice(1).map((n) => n.id),
@@ -50,11 +60,11 @@ test('says nothing on a new device, also when an entry is added later', async ({
   await app.open('/');
   await expect(listed(page)).toBeVisible();
   await expectNothing(page);
-  const told = await page.evaluate(() => JSON.parse(localStorage.getItem('news') ?? '[]'));
-  expect(told.sort()).toEqual(all.map((n) => n.id).sort());
+  expect(await toldOn(page)).toEqual(idsOf(everything));
 });
 
 test('does not tell the history to someone from before there was news', async ({ app, page }) => {
+  const all = await newsOn(page);
   await comeFrom(page, null);
   await app.open('/');
   await expect(listed(page)).toBeVisible();
@@ -96,6 +106,7 @@ test('waits until the page that a link opened is left', async ({ app, page }) =>
 });
 
 test('opens again from the settings, and loads its pictures only then', async ({ app, page }) => {
+  const all = await newsOn(page);
   const asked: string[] = [];
   page.on('request', (r) => {
     if (r.url().includes('/news/')) asked.push(new URL(r.url()).pathname);
@@ -121,6 +132,7 @@ test('shows dark pictures in the dark, which stand still for who wants less moti
   app,
   page,
 }) => {
+  const all = await newsOn(page);
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await comeFrom(page, []);
   await app.open('/');
@@ -132,4 +144,10 @@ test('shows dark pictures in the dark, which stand still for who wants less moti
       .getByRole('presentation')
       .evaluateAll((all) => all.map((el) => new URL((el as HTMLImageElement).currentSrc || 'x:').pathname));
   await expect.poll(shown).toEqual(all.filter((n) => n.picture).map((n) => `/news/${pictureOf(n.id, true)}`));
+});
+
+test('starts with an unreadable record of what was told', async ({ app, page }) => {
+  await page.addInitScript(() => localStorage.setItem('news', '{"broken'));
+  await app.open('/');
+  await expect(listed(page)).toBeVisible();
 });

@@ -302,6 +302,7 @@ A change that people notice brings its own entry, in the same pull request:
 1. `bun scripts/news.ts add ID` starts `news/ID.json`, for example with the ID `faster-search`.
    It also drops the pictures of old entries, so that only the newest twelve pictured ones keep theirs.
 2. Fill it in: `title` in a few words, `text` in a sentence or two for people who use the app, and in `apps` whether it is about `web`, `mac` or both.
+   Add `"touch": false` when the web app does not have it on a touch device.
 3. For a change that is better seen than read, add `"picture": "still"` or `"picture": "moving"`, and `news/ID.ts` with what to show: a page of the made-up project and what happens on it.
    `bun run build` and `bun scripts/news-pictures.ts ID` then make the pictures, light and dark.
    That needs `ffmpeg` with SVT-AV1.

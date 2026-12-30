@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type News, PICTURE, pictureOf } from '../../../shared/news';
-import { tellAll, untold } from '../news';
+import { tell, untold } from '../news';
 import { isDark, usePrefs } from '../prefs';
 import { useNavigation } from '../router';
-import { usePresses } from '../ui/hooks';
+import { usePresses, useTouch } from '../ui/hooks';
 import { Sheet } from '../ui/Sheet';
 
 export function WhatsNew({ news, onClose }: { news: News[]; onClose: () => void }) {
   usePrefs();
   const dark = isDark();
-  useEffect(tellAll, []);
+  useEffect(() => tell(news), [news]);
   return (
     <Sheet title="What's new" onClose={onClose}>
       {news.map(({ id, title, text, picture }) => (
@@ -53,6 +53,7 @@ const isBusy = () =>
 /** Tells what is new once nothing else is going on, and not over a page that a link or a notification opened. */
 export function NewsPrompt() {
   const { route, arrived } = useNavigation();
+  const touch = useTouch();
   const [shown, setShown] = useState<News[]>([]);
   const pressed = useRef(false);
   usePresses(
@@ -62,17 +63,17 @@ export function NewsPrompt() {
   );
   const led = arrived && (route.pr ?? route.run ?? route.item) !== null;
   useEffect(() => {
-    if (led || untold().length === 0) return;
+    if (led || untold(touch).length === 0) return;
     let touchedAt = performance.now();
-    const touch = () => {
+    const note = () => {
       touchedAt = performance.now();
     };
     const listening = new AbortController();
     for (const input of INPUTS)
-      window.addEventListener(input, touch, { capture: true, passive: true, signal: listening.signal });
+      window.addEventListener(input, note, { capture: true, passive: true, signal: listening.signal });
     const timer = window.setInterval(() => {
       if (pressed.current || performance.now() - touchedAt < QUIET_MS || isBusy()) return;
-      setShown(untold());
+      setShown(untold(touch));
       stop();
     }, 250);
     const stop = () => {
@@ -80,7 +81,7 @@ export function NewsPrompt() {
       window.clearInterval(timer);
     };
     return stop;
-  }, [led]);
+  }, [led, touch]);
   if (shown.length === 0) return null;
   return <WhatsNew news={shown} onClose={() => setShown([])} />;
 }
