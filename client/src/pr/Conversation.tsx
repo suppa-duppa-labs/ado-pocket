@@ -16,7 +16,8 @@ import { usePrefs } from '../prefs';
 import { DraftCard, NewCommentBox, ThreadCard } from '../Threads';
 import { useKeptPlace, useKeptRef } from '../turning';
 import { Avatar, PrIcon } from '../ui/bits';
-import { Details } from './Details';
+import { KeepShown } from '../ui/KeepShown';
+import { Additions, Checks } from './Details';
 import { useStill } from './still';
 
 const eventIcons = {
@@ -38,12 +39,19 @@ const stateLabel = (pr: PrDetail) =>
       ? 'Completed'
       : 'Abandoned';
 
-export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null }) {
+type Props = {
+  pr: PrDetail;
+  focus: number | null;
+  /** Whether it is in the layout with the changes next to it, where the description does not come first. */
+  isWide?: boolean;
+};
+
+export function Conversation({ pr, focus, isWide = false }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const conflicts = useRef<HTMLDivElement>(null);
   const drafts = useDrafts(pr.id).data ?? [];
   const { newestFirst, size } = usePrefs();
-  const reading = useStill(root, newestFirst, size);
+  const reading = useStill(root, newestFirst, `${size} ${isWide}`);
   const places = useKeptRef(`pr/${pr.id}/places`, new Map<number, string>());
   const entries = useMemo(() => {
     // A thread moves up for a reply only while nobody reads, or it would leave from under their eyes.
@@ -62,7 +70,7 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
     return newestFirst ? all.reverse() : all;
   }, [pr.threads, pr.timeline, newestFirst, reading, places]);
 
-  const mover = useKeptPlace(`pr/${pr.id}`, root);
+  const mover = useKeptPlace(`pr/${pr.id}`, root, true, true);
   const reached = useKeptRef<number | null>(`pr/${pr.id}/reached`, null);
 
   const loaded = pr.threads.some((t) => t.id === focus);
@@ -113,53 +121,87 @@ export function Conversation({ pr, focus }: { pr: PrDetail; focus: number | null
     />
   );
 
-  return (
-    <div className="conversation" ref={root}>
-      <div className="conversation-main">
-        <h1>{pr.title}</h1>
-        <div className="byline">
-          <span className="state">
-            <PrIcon pr={pr} /> {stateLabel(pr)}
-          </span>
-          <Avatar person={pr.author} />
-          <span>{pr.author.name}</span>
-          <time dateTime={pr.createdAt} title={fullDate(pr.createdAt)}>
-            {ago(pr.createdAt)}
-          </time>
-          <span className="branches">
-            <code>{pr.source}</code>
-            <ArrowRightIcon aria-label="into" />
-            <code>{pr.target}</code>
-          </span>
+  const head = (
+    <div key="head" className="conversation-main">
+      <h1>{pr.title}</h1>
+      <div className="byline">
+        <span className="state">
+          <PrIcon pr={pr} /> {stateLabel(pr)}
+        </span>
+        <Avatar person={pr.author} />
+        <span>{pr.author.name}</span>
+        <time dateTime={pr.createdAt} title={fullDate(pr.createdAt)}>
+          {ago(pr.createdAt)}
+        </time>
+        <span className="branches">
+          <code>{pr.source}</code>
+          <ArrowRightIcon aria-label="into" />
+          <code>{pr.target}</code>
+        </span>
+      </div>
+      {pr.conflicts && (
+        <div className="notice" ref={conflicts}>
+          <AlertIcon className="tone-warn" />
+          <div>
+            <strong>Conflicts in {plural(pr.conflictFiles.length, 'file')}</strong>
+            <ul>
+              {pr.conflictFiles.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          </div>
         </div>
-        {pr.conflicts && (
-          <div className="notice" ref={conflicts}>
-            <AlertIcon className="tone-warn" />
-            <div>
-              <strong>Conflicts in {plural(pr.conflictFiles.length, 'file')}</strong>
-              <ul>
-                {pr.conflictFiles.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-        {pr.mergeError && !pr.conflicts && (
-          <div className="notice">
-            <AlertIcon className="tone-warn" />
-            <div>{pr.mergeError}</div>
-          </div>
-        )}
-        {pr.description && <Markdown text={pr.description} mentions={pr.mentions} pr={pr} />}
-      </div>
-      <Details
-        pr={pr}
-        onConflicts={() => mover.current(() => conflicts.current?.scrollIntoView({ block: 'nearest' }))}
-      />
-      <div className="timeline" data-newest={newestFirst || undefined}>
-        {newestFirst ? [box, ...unposted.reverse(), ...posted] : [...posted, ...unposted, box]}
-      </div>
+      )}
+      {pr.mergeError && !pr.conflicts && (
+        <div className="notice">
+          <AlertIcon className="tone-warn" />
+          <div>{pr.mergeError}</div>
+        </div>
+      )}
+    </div>
+  );
+  const description = (
+    <div key="description" className="description" data-part="description">
+      {pr.description && <Markdown text={pr.description} mentions={pr.mentions} pr={pr} />}
+    </div>
+  );
+  const checks = (
+    <Checks
+      pr={pr}
+      onConflicts={() => mover.current(() => conflicts.current?.scrollIntoView({ block: 'nearest' }))}
+    />
+  );
+  const timeline = (
+    <div key="timeline" className="timeline" data-newest={newestFirst || undefined}>
+      {newestFirst ? [box, ...unposted.reverse(), ...posted] : [...posted, ...unposted, box]}
+    </div>
+  );
+
+  return (
+    <div className="conversation" data-wide={isWide || undefined} ref={root}>
+      <KeepShown root={root.current} order={isWide ? 'details' : 'description'}>
+        {isWide
+          ? [
+              head,
+              <div key="checks" className="checks">
+                {checks}
+              </div>,
+              <aside key="additions" className="details" data-aside>
+                <Additions pr={pr} tagsFirst />
+              </aside>,
+              description,
+              timeline,
+            ]
+          : [
+              head,
+              description,
+              <aside key="details" className="details">
+                {checks}
+                <Additions pr={pr} tagsFirst={false} />
+              </aside>,
+              timeline,
+            ]}
+      </KeepShown>
     </div>
   );
 }

@@ -70,7 +70,7 @@ export function TicketView({ ticket }: { ticket: Ticket }) {
   const root = useRef<HTMLDivElement>(null);
   const { newestFirst, size } = usePrefs();
   const publish = usePublish();
-  useStill(root, newestFirst && ticket.comments.length > 0, size, TALK);
+  useStill(root, newestFirst && ticket.comments.length > 0, `${size}`, TALK);
   useKeptPlace(`ticket/${ticket.id}`, root);
   return (
     <div className="conversation ticket" ref={root}>

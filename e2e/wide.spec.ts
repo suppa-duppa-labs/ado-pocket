@@ -47,6 +47,30 @@ async function place(page: Page, side: 'Left' | 'Right') {
   await expect(sheet).toHaveCount(0);
 }
 
+const widthOf = async (page: Page) => Math.round((await drawnAt(talk(page))).width);
+async function dragTalk(page: Page, by: number) {
+  const { x, y, width } = await drawnAt(talk(page));
+  const edge = (await columns(page))[1] === 'talk' ? x + width - 1 : x;
+  await page.mouse.move(edge, y + 300);
+  await page.mouse.down();
+  await page.mouse.move(edge + by, y + 300, { steps: 4 });
+  await page.mouse.up();
+}
+
+const section = (page: Page, name: string) => talk(page).locator('.detail', { hasText: name });
+const described = (page: Page) => talk(page).locator('.description');
+const ADDITIONS = ['Reviewers', 'Tags', 'Work items'];
+const LONG = Array.from({ length: 30 }, (_, i) => `Part ${i + 1}. ${long}`).join('\n\n');
+
+/** Where the reviewers, tags and work items are, seen from the description. */
+async function placeOfAdditions(page: Page) {
+  const text = await described(page).boundingBox();
+  const all = await talk(page).locator('.details').boundingBox();
+  if (!text || !all) return 'nowhere';
+  if (all.x >= text.x + text.width) return 'beside';
+  return all.y + all.height <= text.y ? 'above' : 'below';
+}
+
 async function remarks(app: { addThread: (pr: number, says: string, hoursAgo: number) => Promise<number> }) {
   const ids: number[] = [];
   for (let i = 0; i < 12; i++) ids.push(await app.addThread(101, `Remark ${i + 1}\n\n${long}`, 40 - i));
@@ -125,7 +149,7 @@ test('the conversation is on the left until the setting puts it on the right, al
   await app.open('/pr/101');
   await expect(work(page)).toBeVisible();
   expect(await columns(page)).toEqual(['lists', 'talk', 'files', 'work']);
-  expect((await drawnAt(talk(page))).width).toBe(500);
+  await expect.poll(() => widthOf(page)).toBe(500);
   await place(page, 'Right');
   expect(await columns(page)).toEqual(['lists', 'files', 'work', 'talk']);
   await page.reload();
@@ -224,21 +248,13 @@ test('the conversation is as wide as it was dragged on either side, and leaves t
   app,
 }) => {
   const page = await app.open('/pr/101');
-  const width = async () => Math.round((await drawnAt(talk(page))).width);
-  const drag = async (by: number) => {
-    const { x, y } = await drawnAt(talk(page));
-    const edge = (await columns(page))[1] === 'talk' ? x + (await width()) - 1 : x;
-    await page.mouse.move(edge, y + 300);
-    await page.mouse.down();
-    await page.mouse.move(edge + by, y + 300, { steps: 4 });
-    await page.mouse.up();
-  };
-  expect(await width()).toBe(440);
-  await drag(160);
+  const width = () => widthOf(page);
+  await expect.poll(width).toBe(640);
+  await dragTalk(page, -40);
   expect(await width()).toBe(600);
   await place(page, 'Right');
   expect(await width()).toBe(600);
-  await drag(100);
+  await dragTalk(page, 100);
   expect(await width()).toBe(500);
   await page.reload();
   await expect.poll(width).toBe(500);
@@ -281,3 +297,207 @@ test('a run and a commit are next to the conversation, which marks its pull requ
   await expect(work(page).locator('.diff-pane')).toBeVisible();
   await expect(talk(page)).toBeVisible();
 });
+
+for (const side of SIDES) {
+  test(`the reviewers, tags and work items are in sight at every width with the conversation on the ${side}`, async ({
+    app,
+    page,
+  }) => {
+    await app.editPr(101, { description: LONG });
+    await placed(page, side);
+    await app.open('/pr/101');
+    for (const [width, where] of [
+      [2500, 'beside'],
+      [2000, 'beside'],
+      [1850, 'beside'],
+      [1849, 'above'],
+      [1650, 'above'],
+      [1850, 'beside'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => placeOfAdditions(page)).toBe(where);
+      await expect(work(page)).toBeVisible();
+      for (const name of [...ADDITIONS, 'Checks', 'Pipelines'])
+        await expect(section(page, name)).toBeInViewport({ ratio: 1 });
+      expect(await talk(page).locator('.details h3').allTextContents()).toEqual(ADDITIONS);
+      const checks = await section(page, 'Checks').boundingBox();
+      expect(checks?.y).toBeLessThan((await described(page).boundingBox())?.y ?? 0);
+      const over = await talk(page)
+        .locator('.scroll, .details')
+        .evaluateAll((all) =>
+          all
+            .filter((el) => getComputedStyle(el).overflowY === 'auto')
+            .map((el) => el.scrollWidth - el.clientWidth),
+        );
+      expect(Math.max(...over)).toBe(0);
+    }
+  });
+}
+
+test('where the conversation and the changes take turns, all sections stand together after the description', async ({
+  app,
+}) => {
+  await app.editPr(101, { description: LONG });
+  const page = await app.open('/pr/101');
+  for (const [width, where] of [
+    [1649, 'beside'],
+    [1200, 'below'],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(work(page)).toBeHidden();
+    await expect.poll(() => placeOfAdditions(page)).toBe(where);
+    expect(await talk(page).locator('.details h3').allTextContents()).toEqual([
+      'Checks',
+      'Pipelines',
+      'Reviewers',
+      'Work items',
+      'Tags',
+    ]);
+  }
+});
+
+test('a column that was never dragged gets the usual width, whatever an earlier version saved', async ({
+  app,
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('prefs')) localStorage.setItem('prefs', '{"talkWidth":440}');
+  });
+  await app.open('/pr/101');
+  await expect.poll(() => widthOf(page)).toBe(640);
+  await dragTalk(page, -200);
+  await expect.poll(() => widthOf(page)).toBe(440);
+  await page.reload();
+  await expect(work(page)).toBeVisible();
+  await expect.poll(() => widthOf(page)).toBe(440);
+});
+
+test('an empty section takes one line above the description', async ({ app }) => {
+  const page = await app.open('/pr/102');
+  await page.setViewportSize({ ...WIDE, width: 1650 });
+  await expect.poll(() => placeOfAdditions(page)).toBe('above');
+  for (const name of ['Tags', 'Work items'])
+    expect((await section(page, name).boundingBox())?.height).toBeLessThanOrEqual(28);
+});
+
+test('the side column stays in sight, and scrolls by itself where it is taller than the window', async ({
+  app,
+}) => {
+  await app.editPr(101, { description: LONG });
+  const page = await app.open('/pr/101');
+  await expect.poll(() => placeOfAdditions(page)).toBe('beside');
+  const scroller = talk(page).locator('> .scroll');
+  const details = talk(page).locator('.details');
+  const down = (el: Locator) => el.evaluate((node) => node.scrollTop);
+  await details.hover();
+  await page.mouse.wheel(0, 800);
+  await expect.poll(() => down(scroller)).toBe(800);
+  for (const name of ADDITIONS) await expect(section(page, name)).toBeInViewport({ ratio: 1 });
+
+  await page.setViewportSize({ ...WIDE, height: 260 });
+  await expect(section(page, 'Work items')).not.toBeInViewport({ ratio: 1 });
+  const before = await down(scroller);
+  await details.hover();
+  await page.mouse.wheel(0, 2000);
+  await expect(section(page, 'Work items').getByRole('listitem').last()).toBeInViewport({ ratio: 1 });
+  expect(await down(scroller)).toBe(before);
+  await page.waitForTimeout(500);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => down(scroller)).toBe(before + 300);
+});
+
+for (const side of SIDES) {
+  test(`dragging the conversation on the ${side} past the limit and back keeps what is read, selected and written`, async ({
+    app,
+    page,
+  }) => {
+    await app.editPr(101, { description: LONG });
+    await placed(page, side);
+    await app.open('/pr/101');
+    const wider = side === 'left' ? 1 : -1;
+    const box = talk(page).getByRole('textbox', { name: 'Comment', exact: true });
+    await box.fill('Half a thought');
+    await box.blur();
+    const read = described(page).locator('p').nth(12);
+    await read.selectText();
+    await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(200);
+    const selected = () => page.evaluate(() => getSelection()?.toString().trim());
+    const text = await selected();
+    const at = await topOf(read);
+    for (const [by, where] of [
+      [-200, 'above'],
+      [200, 'beside'],
+      [-100, 'above'],
+      [100, 'beside'],
+    ] as const) {
+      const { x, width } = await drawnAt(talk(page));
+      const edge = side === 'left' ? x + width - 1 : x;
+      await page.mouse.move(edge, 500);
+      // Without a press on the page, which lets go of selected text by itself.
+      await page.locator('.talk > .resizer').dispatchEvent('pointerdown', { clientX: edge, button: 0 });
+      await page.mouse.move(edge + by * wider, 500, { steps: 5 });
+      await page.mouse.up();
+      await expect.poll(() => placeOfAdditions(page)).toBe(where);
+      await page.waitForTimeout(600);
+      expect(Math.abs((await topOf(read)) - at)).toBeLessThanOrEqual(2);
+      expect(await selected()).toBe(text);
+      await expect(box).toHaveValue('Half a thought');
+    }
+  });
+}
+
+for (const [where, width] of [
+  ['beside', 2000],
+  ['above', 1650],
+] as const) {
+  test(`reviewers, tags and work items ${where} the description are added, removed and taken back`, async ({
+    app,
+  }) => {
+    const page = await app.open('/pr/102');
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => placeOfAdditions(page)).toBe(where);
+    const fits = async (el: Locator) => {
+      const [outer, inner] = [await talk(page).boundingBox(), await el.boundingBox()];
+      expect((inner?.x ?? 0) + (inner?.width ?? 0)).toBeLessThanOrEqual(
+        (outer?.x ?? 0) + (outer?.width ?? 0),
+      );
+    };
+
+    await page.getByRole('button', { name: 'Add to tags' }).click();
+    const name = 'a-tag-that-is-much-longer-than-the-column-it-stands-in-has-room-for';
+    await page.getByRole('combobox').fill(name);
+    await page.keyboard.press('Enter');
+    const drop = page.getByRole('button', { name: `Remove ${name}` });
+    await expect(drop).toBeVisible();
+    await fits(drop);
+    await drop.click();
+    await expect(drop).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(drop).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(drop).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Add to work items' }).click();
+    await page.getByRole('combobox').fill('4321');
+    await page.getByRole('dialog').getByText('#4321').click();
+    const unlink = page.getByRole('button', { name: 'Unlink 4321' });
+    await expect(unlink).toBeVisible();
+    await fits(unlink);
+    await unlink.click();
+    await expect(unlink).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(unlink).toBeVisible();
+
+    const ana = section(page, 'Reviewers').getByRole('button', { name: 'Ana Torres' });
+    await ana.click();
+    await page.getByRole('menuitem', { name: 'Make required' }).click();
+    await expect(section(page, 'Reviewers').getByText('Required')).toBeVisible();
+    await fits(ana);
+    await ana.click();
+    await page.getByRole('menuitem', { name: 'Remove' }).click();
+    await expect(ana).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(section(page, 'Reviewers').getByText('Required')).toBeVisible();
+  });
+}

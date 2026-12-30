@@ -913,6 +913,9 @@ a.button {
 :is(.work, .talk) > .scroll {
   container: talk / inline-size;
 }
+.talk > .scroll {
+  container-type: size;
+}
 .column.over {
   position: absolute;
   inset: 0 auto 0 0;
@@ -2740,7 +2743,8 @@ button.failed-tests-more:hover {
 .conversation {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 250px;
-  grid-template-areas: "main details" "timeline details";
+  grid-template-areas: "main details" "description details" "timeline details";
+  grid-template-rows: auto auto 1fr;
   align-content: start;
   gap: 0 32px;
   max-width: var(--page);
@@ -2748,6 +2752,10 @@ button.failed-tests-more:hover {
 }
 .conversation-main {
   grid-area: main;
+  min-width: 0;
+}
+.description {
+  grid-area: description;
   min-width: 0;
 }
 .conversation h1,
@@ -2854,7 +2862,17 @@ button.failed-tests-more:hover {
   text-decoration: underline;
 }
 .detail li > .ellipsis,
-.detail li > .clamp {
+.detail li > .clamp,
+.reviewer {
+  flex: 1;
+}
+.reviewer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.reviewer > .ellipsis {
   flex: 1;
 }
 .labels {
@@ -2863,8 +2881,12 @@ button.failed-tests-more:hover {
   gap: 6px;
 }
 .labels .tag {
+  max-width: 100%;
   line-height: 20px;
   border-radius: 11px;
+}
+.labels .tag button {
+  flex: none;
 }
 .timeline {
   grid-area: timeline;
@@ -3046,20 +3068,142 @@ button.failed-tests-more:hover {
 }
 
 @container talk (max-width: 720px) {
-  .conversation {
+  .conversation:not([data-wide]) {
     display: flex;
     flex-direction: column;
   }
-  .conversation h1 {
+  .conversation:not([data-wide]) h1 {
     padding-right: 64px;
   }
-  .details {
+  :not([data-wide]) > .details {
     margin-top: 20px;
     padding-top: 14px;
     border-top: 1px solid var(--line);
   }
-  .timeline {
+  :not([data-wide]) > .timeline {
     margin-top: 6px;
+  }
+}
+
+/* The conversation beside the changes */
+
+.conversation[data-wide] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main" "checks" "details" "description" "timeline";
+  grid-template-rows: auto;
+  gap: 0 24px;
+}
+.checks {
+  grid-area: checks;
+}
+[data-wide] > .description {
+  margin-top: 16px;
+}
+[data-wide] > .description:empty {
+  margin: 0;
+}
+[data-wide] > .details {
+  padding-top: 0;
+}
+[data-wide] .detail {
+  display: grid;
+  padding: 2px 0;
+  border: 0;
+}
+[data-wide] .detail > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+[data-wide] .detail h3 {
+  align-self: start;
+}
+[data-wide] .detail :is(ul, .labels) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin: 0 28px 0 82px;
+}
+[data-wide] .detail .labels {
+  gap: 4px 6px;
+  padding-block: 1px;
+}
+[data-wide] .detail li {
+  gap: 6px;
+  min-height: 24px;
+  max-width: 100%;
+}
+[data-wide] .detail .items li {
+  flex: 1 0 100%;
+}
+[data-wide] .detail .clamp {
+  -webkit-line-clamp: 1;
+  word-break: break-all;
+}
+[data-wide] .reviewer {
+  gap: 6px;
+}
+[data-wide] .reviewer > .tag {
+  padding: 0;
+  border: 0;
+}
+@container talk (min-width: 34.9rem) {
+  .conversation[data-wide] {
+    grid-template-columns: minmax(0, 1fr) clamp(172px, 28cqw, 250px);
+    grid-template-areas: "main details" "checks details" "description details" "timeline details";
+    grid-template-rows: auto auto auto 1fr;
+  }
+  [data-wide] > .details {
+    position: sticky;
+    top: 12px;
+    align-self: start;
+    max-height: calc(100cqh - 12px);
+    margin: 36px calc(-1 * (var(--inset) + var(--right))) 0 -4px;
+    padding: 0 calc(var(--inset) + var(--right)) 12px 4px;
+    overflow-y: auto;
+  }
+  [data-wide] > .details .detail {
+    display: block;
+    padding: 0 0 14px;
+  }
+  [data-wide] > .details .detail + .detail {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  [data-wide] > .details :is(ul, .labels) {
+    margin: 0;
+  }
+  [data-wide] > .details li {
+    flex: 1 0 100%;
+    gap: 8px;
+    align-items: start;
+    padding-block: 3px;
+    line-height: 20px;
+  }
+  [data-wide] > .details li > :is(svg, .avatar, .icon-button) {
+    flex: none;
+  }
+  [data-wide] > .details li > svg {
+    margin-block: 2px;
+  }
+  [data-wide] > .details li > .icon-button {
+    margin-block: -2px;
+  }
+  [data-wide] > .details .clamp {
+    -webkit-line-clamp: 3;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-wide] > .details .reviewer {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+  }
+  [data-wide] > .details .reviewer > .ellipsis {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

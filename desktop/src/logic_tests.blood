@@ -2195,17 +2195,43 @@ test "a reply stays in the one of both places it was opened in" {
 test "the conversation gets its own column only where the changes keep enough room" {
     let s = signed_in()
     assert s.talk_room(1440.0) == 0.0
-    assert s.talk_room(2100.0) == 440.0
+    assert s.talk_room(2100.0) == 640.0
     s.prefs.listOpen = false
     assert s.talk_room(1440.0) == 429.0
-    s.prefs.talkWidth = 760
-    assert s.talk_room(3000.0) == 760.0
+    s.prefs.talkAsked = 960
+    assert s.talk_room(3000.0) == 960.0
+}
+
+test "a width dragged in an earlier version stays, and the one it saved for everyone does not" {
+    let s = signed_in()
+    for (saved, wide) in [("440", 640.0f32), ("500", 500.0), ("440,\"talkAsked\":440", 440.0)] {
+        s.prefs = read_prefs("{\"talkWidth\":$saved}")
+        assert s.talk_room(3000.0) == wide
+    }
+}
+
+test "reviewers, tags and work items stand beside the description from a window of 1850 on, on both sides" {
+    let s = signed_in()
+    for side in [Side.left, .right] {
+        s.prefs.talkSide = side
+        for (across, beside) in [(1652.0f32, false), (1849.0, false), (1850.0, true), (2000.0, true), (2500.0, true)] {
+            let (main, _, column) = talk_columns(s.talk_room(across) - 1.0, true)
+            assert (column > 0.0) == beside && main >= 310.0
+        }
+    }
+    assert talk_columns(899.0, false).2 == 0.0 && talk_columns(900.0, false).2 == 260.0
+}
+
+test "what does not fit next to the others goes to the next line, and what never fits gets a line of its own" {
+    assert lines_of([40.0, 40.0, 40.0], 100.0, 10.0) == [[0u64, 1], [2]]
+    assert lines_of([200.0, 40.0], 100.0, 10.0) == [[0u64], [1]]
+    assert lines_of([], 100.0, 10.0).is_empty()
 }
 
 test "the conversation is on the left until it is put on the right, also with the settings of an earlier version" {
-    let text = std.json.encode<Prefs>(Prefs { talkWidth: 500 })
+    let text = std.json.encode<Prefs>(Prefs { talkAsked: 500 })
     let old = read_prefs(text.replace(",\"talkSide\":\"left\"", ""))
-    assert text.contains("talkSide") && old == Prefs { talkWidth: 500 } && old.talkSide is .left
+    assert text.contains("talkSide") && old == Prefs { talkAsked: 500 } && old.talkSide is .left
     assert read_prefs(std.json.encode<Prefs>(Prefs { talkSide: .right, ..old })).talkSide is .right
 }
 
@@ -2218,15 +2244,15 @@ test "putting the conversation on the other side leaves everything open, and giv
     assert s.apart && s.talk_room(2100.0) == room && s.trail.back.len() == stops
 }
 
-priv fn dragged(s: State, x: f32) -> u32 { s.drag_talk(x, 2100.0).talkWidth }
+priv fn dragged(s: State, x: f32) -> u32 { s.drag_talk(x, 2100.0).talkAsked }
 
 test "the edge of the conversation is dragged towards the files or the changes" {
     let s = signed_in()
-    assert dragged(s, 720.0) == 440 && dragged(s, 820.0) == 540 && dragged(s, 300.0) == 360 && dragged(s, 1900.0) == 760
+    assert dragged(s, 720.0) == 440 && dragged(s, 820.0) == 540 && dragged(s, 300.0) == 360 && dragged(s, 1900.0) == 960
     s.prefs.listOpen = false
     assert dragged(s, 539.0) == 540
     s.prefs.talkSide = .right
-    assert dragged(s, 1660.0) == 440 && dragged(s, 1560.0) == 540 && dragged(s, 2000.0) == 360 && dragged(s, 300.0) == 760
+    assert dragged(s, 1660.0) == 440 && dragged(s, 1560.0) == 540 && dragged(s, 2000.0) == 360 && dragged(s, 300.0) == 960
 }
 
 test "the files follow the pointer also while the conversation before them gives way" {

@@ -67,16 +67,15 @@ function MergeRow({ state, onConflicts }: { state: MergeState; onConflicts: () =
   );
 }
 
-export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => void }) {
+type ChecksProps = { pr: PrDetail; onConflicts: () => void };
+
+export function Checks({ pr, onConflicts }: ChecksProps) {
   const act = usePrAction(pr.id);
-  const [adding, setAdding] = useKept<Adding>(`adding/${pr.id}`, null);
   const runs = usePrRuns(pr.id).data ?? [];
-  const open = pr.status === 'active';
-  const close = () => setAdding(null);
   const merge = <MergeRow state={pr.mergeState} onConflicts={onConflicts} />;
   return (
-    <aside className="details">
-      {open && (
+    <>
+      {pr.status === 'active' && (
         <Section title="Checks">
           <ul>
             {pr.conflicts && merge}
@@ -125,13 +124,70 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
           </ul>
         </Section>
       )}
+    </>
+  );
+}
+
+/** What can be added to a pull request, with the tags before the work items where `tagsFirst`. */
+export function Additions({ pr, tagsFirst }: { pr: PrDetail; tagsFirst: boolean }) {
+  const act = usePrAction(pr.id);
+  const [adding, setAdding] = useKept<Adding>(`adding/${pr.id}`, null);
+  const open = pr.status === 'active';
+  const close = () => setAdding(null);
+  const items = (
+    <Section key="items" title="Work items" onAdd={pr.canEdit ? () => setAdding('item') : undefined}>
+      <ul className="items">
+        {pr.workItems.map((w) => (
+          <li key={w.id}>
+            <TextLink className="clamp" href={w.url}>
+              #{w.id} {w.title}
+            </TextLink>
+            {pr.canEdit && (
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label={`Unlink ${w.id}`}
+                onClick={() => act('DELETE', `/work-items/${w.id}`)}
+              >
+                <XIcon />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+  const tags = (
+    <Section key="tags" title="Tags" onAdd={pr.canEdit ? () => setAdding('label') : undefined}>
+      <div className="labels">
+        {pr.labels.map((l) => (
+          <span key={l} className="tag">
+            <span className="ellipsis">{l}</span>
+            {pr.canEdit && (
+              <button
+                type="button"
+                aria-label={`Remove ${l}`}
+                onClick={() => act('DELETE', `/labels/${encodeURIComponent(l)}`)}
+              >
+                <XIcon size={12} />
+              </button>
+            )}
+          </span>
+        ))}
+      </div>
+    </Section>
+  );
+  return (
+    <>
       <Section title="Reviewers" onAdd={open && pr.canEdit ? () => setAdding('person') : undefined}>
         <ul>
           {pr.reviewers.map((r) => (
             <li key={r.id}>
               <Avatar person={r} />
-              <span className="ellipsis">{r.name}</span>
-              {r.required && <span className="tag">Required</span>}
+              <span className="reviewer">
+                <span className="ellipsis">{r.name}</span>
+                {r.required && <span className="tag">Required</span>}
+              </span>
               <VoteIcon vote={r.vote} />
               {open && pr.canEdit && (
                 <Menu
@@ -153,45 +209,7 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
           ))}
         </ul>
       </Section>
-      <Section title="Work items" onAdd={pr.canEdit ? () => setAdding('item') : undefined}>
-        <ul>
-          {pr.workItems.map((w) => (
-            <li key={w.id}>
-              <TextLink className="clamp" href={w.url}>
-                #{w.id} {w.title}
-              </TextLink>
-              {pr.canEdit && (
-                <button
-                  type="button"
-                  className="icon-button small"
-                  aria-label={`Unlink ${w.id}`}
-                  onClick={() => act('DELETE', `/work-items/${w.id}`)}
-                >
-                  <XIcon />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Section>
-      <Section title="Tags" onAdd={pr.canEdit ? () => setAdding('label') : undefined}>
-        <div className="labels">
-          {pr.labels.map((l) => (
-            <span key={l} className="tag">
-              {l}
-              {pr.canEdit && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${l}`}
-                  onClick={() => act('DELETE', `/labels/${encodeURIComponent(l)}`)}
-                >
-                  <XIcon size={12} />
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-      </Section>
+      {tagsFirst ? [tags, items] : [items, tags]}
       {adding === 'person' && (
         <PeopleSheet
           exclude={[pr.author, ...pr.reviewers]}
@@ -201,6 +219,6 @@ export function Details({ pr, onConflicts }: { pr: PrDetail; onConflicts: () => 
       )}
       {adding === 'item' && <WorkItemSheet pr={pr} onClose={close} />}
       {adding === 'label' && <TagSheet pr={pr} onClose={close} />}
-    </aside>
+    </>
   );
 }
