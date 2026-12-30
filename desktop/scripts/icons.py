@@ -15,20 +15,26 @@ NAMES = """
 alert alert-fill arrow-down arrow-right beaker beaker-slash bell bell-fill book bug check check-circle check-circle-fill chevron-down chevron-left chevron-right
 circle circle-slash clock comment comment-discussion copy dash device-mobile diff-added diff-modified diff-removed diff-renamed
 dot-fill download eye file file-added file-diff file-directory file-directory-fill file-moved file-removed filter flame fold-down fold-up gear git-branch git-commit git-merge git-pull-request
-git-pull-request-closed git-pull-request-draft image issue-opened iterations kebab-horizontal key link link-external milestone paperclip pencil people person
-plus project repo repo-push rocket search sidebar-collapse sidebar-expand skip star stop stopwatch sync tag tasklist thumbsup trash
+image issue-draft issue-opened iterations kebab-horizontal key link link-external milestone paperclip pencil people person
+plus pr-abandoned pr-completed pr-open project repo repo-push rocket search sidebar-collapse sidebar-expand skip star stop stopwatch sync tag tasklist thumbsup trash
 trophy unfold x x-circle-fill
 """.split()
 
 HERE = Path(__file__).parent.parent
 ICONS = HERE.parent / "node_modules/@primer/octicons-react/dist/icons"
-OWN = {"beaker-slash": HERE.parent / "client/src/ui/BeakerSlashIcon.tsx"}
+OWN = {
+    "beaker-slash": ("BeakerSlashIcon.tsx", "PATH"),
+    "pr-abandoned": ("PrIcon.tsx", "ABANDONED"),
+    "pr-completed": ("PrIcon.tsx", "COMPLETED"),
+    "pr-open": ("PrIcon.tsx", "OPEN"),
+}
 EM = 1600
 
 
 def paths(name: str) -> list[str]:
     if name in OWN:
-        return re.findall(r"'(M[^']+)'", OWN[name].read_text())
+        file, constant = OWN[name]
+        return re.findall(rf"const {constant} =\s*'([^']+)'", (HERE.parent / "client/src/ui" / file).read_text())
     source = (ICONS / ("".join(p.capitalize() for p in name.split("-")) + "Icon.mjs")).read_text()
     small = source[source.index('"16": {') : source.index('"24": {') if '"24": {' in source else None]
     return re.findall(r'\bd: "([^"]+)"', small)

@@ -6,17 +6,13 @@ import {
   CircleSlashIcon,
   ClockIcon,
   DotFillIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
   type Icon,
   SkipIcon,
   StopIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
 import { type ReactNode, useRef, useState } from 'react';
-import type { CheckState, LineTotal, Person, PrSummary, RunState, Vote } from '../../../shared/types';
+import type { CheckState, LineTotal, Person, RunState, Vote } from '../../../shared/types';
 import { checkLabel, lines, runLabel, voteLabel } from '../format';
 import { rem } from '../size';
 import { useSpace } from '../space';
@@ -58,16 +54,6 @@ export const LineCounts = ({ additions, deletions }: LineTotal) => (
     {deletions > 0 && <span className="tone-bad">−{lines(deletions)}</span>}
   </span>
 );
-
-export function PrIcon({ pr, size = 16 }: { pr: Pick<PrSummary, 'status' | 'isDraft'>; size?: number }) {
-  if (pr.status === 'completed')
-    return <GitMergeIcon size={size} className="tone-merged" aria-label="Completed" />;
-  if (pr.status === 'abandoned') {
-    return <GitPullRequestClosedIcon size={size} className="tone-bad" aria-label="Abandoned" />;
-  }
-  if (pr.isDraft) return <GitPullRequestDraftIcon size={size} className="tone-muted" aria-label="Draft" />;
-  return <GitPullRequestIcon size={size} className="tone-good" aria-label="Open" />;
-}
 
 export function VoteIcon({ vote }: { vote: Vote }) {
   if (vote >= 5) return <CheckCircleFillIcon className="tone-good" aria-label={voteLabel[vote]} />;

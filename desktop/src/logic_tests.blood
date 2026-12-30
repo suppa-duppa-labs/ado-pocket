@@ -2807,3 +2807,11 @@ test "tags to add are the ones the pull request does not have, and a new one is 
     handle(mut s, .Submit)
     assert sent_body(s, "/api/prs/5/labels") == .Some("{\"name\":\"rel\"}")
 }
+
+test "every state of a pull request has a shape of its own" {
+    let shapes = [glyph(pr_symbol(.active, false)), glyph(pr_symbol(.active, true)), glyph(pr_symbol(.completed, false)), glyph(pr_symbol(.abandoned, false))]
+    for i in 0..shapes.len() {
+        assert !shapes[i].is_empty()
+        for j in 0..i { assert shapes[i] != shapes[j] }
+    }
+}

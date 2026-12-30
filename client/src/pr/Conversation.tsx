@@ -15,8 +15,9 @@ import { Markdown } from '../Markdown';
 import { usePrefs } from '../prefs';
 import { DraftCard, NewCommentBox, ThreadCard } from '../Threads';
 import { useKeptPlace, useKeptRef } from '../turning';
-import { Avatar, PrIcon } from '../ui/bits';
+import { Avatar } from '../ui/bits';
 import { KeepShown } from '../ui/KeepShown';
+import { PrIcon } from '../ui/PrIcon';
 import { Additions, Checks } from './Details';
 import { useStill } from './still';
 

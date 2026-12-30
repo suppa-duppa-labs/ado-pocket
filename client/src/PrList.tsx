@@ -14,8 +14,9 @@ import { paths } from './router';
 import { useSpace } from './space';
 import { useActivity, useFocusKept, useInUse } from './steady';
 import { useKept } from './turning';
-import { Avatar, Bones, Failure, LineCounts, PrIcon, Segmented, VoteIcon } from './ui/bits';
+import { Avatar, Bones, Failure, LineCounts, Segmented, VoteIcon } from './ui/bits';
 import { useMinuteTick, usePhone, useSettled } from './ui/hooks';
+import { PrIcon } from './ui/PrIcon';
 import { toast } from './ui/Toast';
 
 const groups: { id: Group; title: string }[] = [

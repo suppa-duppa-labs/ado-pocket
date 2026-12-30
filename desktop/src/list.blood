@@ -240,12 +240,13 @@ priv fn load_more(look: Look, mut v: ui.View<Msg>, busy: bool) {
     v.row("more", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(EDGE, 10.0) }) { mut v => button(look, mut v, "go", if busy { "Loading" } else { "Load more" }, .Plain, .More, .Fill, busy) }
 }
 
+pub fn pr_symbol(status: PrStatus, draft: bool) -> str {
+    match status { .completed => "pr-completed", .abandoned => "pr-abandoned", .active => if draft { "issue-draft" } else { "pr-open" } }
+}
+
 pub fn pr_icon(mut v: ui.View<Msg>, key: str, status: PrStatus, draft: bool, size: f32, ink: Inks) {
-    match status {
-        .completed => symbol(mut v, key, "git-merge", size, ink.merged),
-        .abandoned => symbol(mut v, key, "git-pull-request-closed", size, ink.bad),
-        .active => symbol(mut v, key, if draft { "git-pull-request-draft" } else { "git-pull-request" }, size, if draft { ink.muted } else { ink.good }),
-    }
+    let tone = match status { .completed => ink.merged, .abandoned => ink.bad, .active => if draft { ink.muted } else { ink.good } }
+    symbol(mut v, key, pr_symbol(status, draft), size, tone)
 }
 
 pub fn vote_icon(mut v: ui.View<Msg>, key: str, vote: i64, ink: Inks) {
@@ -298,7 +299,7 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
         v.on_click(.OpenPr { id: pr.id })
         if on { look.spots.insert(s.chosen_row(), v.scope_id()) }
         v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
-            if mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 14.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
+            if mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 16.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
         }
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             two_lines(mut look, mut v, pr.title, if pr.unread { semibold(BODY) } else { regular(BODY) }, ink.text, wide - LEAD)
