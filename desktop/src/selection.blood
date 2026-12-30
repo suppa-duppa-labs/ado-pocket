@@ -282,7 +282,7 @@ priv fn pull_of(at: f32, from: f32, to: f32) -> f32 {
 
 /// Keeps the selection with what is on screen after each turn: ends it, scrolls on for a drag past the edge, and shows
 /// where text can be selected.
-pub fn tend_selection(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost } {
+pub fn tend_selection(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost, std.sys.Clock } {
     if s.selection is .None && look.beam is .None && !look.beams { return }
     let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
     let .Some(w) = move r.take_slot(at) else { return }

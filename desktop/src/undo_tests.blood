@@ -231,3 +231,19 @@ test "every space has steps of its own, and signing out ends them" {
     s.leave("You were signed out")
     for x in s.shelf { assert x.view.doings.future.is_empty() && x.view.doings.past.is_empty() }
 }
+
+test "a press is judged by the time it came, however long nothing happened before it" {
+    provide { std.sys.Clock.Fixed } {
+        let s = showing(5, APPROVED)
+        does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+        s.clock.now = -60_000
+        handle(mut s, .Undo)
+        looks(mut s, tagged("\"api\""))
+        lands(mut s)
+        s.clock.now += 40
+        s.net.out = []
+        let c = ui.Cmds.new<Msg>()
+        hear(mut s, .Redo, mut c)
+        assert asked(s, "/api/prs/5?step")
+    }
+}
