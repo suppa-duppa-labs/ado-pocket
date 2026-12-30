@@ -170,6 +170,15 @@ const atTop = (page: Page, rows: string) =>
     return shown.find((el) => el.getBoundingClientRect().bottom > edge + 1)?.textContent;
   });
 
+test('a phone on its side has no edges to drag', async ({ app, page }) => {
+  await hold(page, island);
+  for (const path of ['/pr/101', '/items/4322']) {
+    await app.open(path);
+    await expect(page.locator('.main')).toBeVisible();
+    await expect(page.locator('.resizer:visible')).toHaveCount(0);
+  }
+});
+
 test('turning the phone keeps what was typed and chosen in the lists', async ({ app, page }) => {
   await hold(page, upright);
   await app.open('/');

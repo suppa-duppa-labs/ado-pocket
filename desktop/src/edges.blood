@@ -1,0 +1,60 @@
+namespace pocket
+
+/// How much of an edge is before its line: a scroll bar begins there.
+priv const BEFORE: f32 = 2.0
+/// The width of an edge in points of the screen, at every size.
+priv const GRAB: f32 = 10.0
+priv const GRIP_WIDE: f32 = 4.0
+priv const GRIP_TALL: f32 = 36.0
+
+/// The edge of a column, to drag, with its line at `x`. `moved` gets where the line is dragged to.
+pub fn draw_edge(mut look: Look, mut v: ui.View<Msg>, s: State, key: str, x: f32, moved: |f32| -> Msg, twice: Option<Msg> = .None, from: f32 = 0.0) {
+    let p = look.p
+    let wide = GRAB / look.zoom
+    let start = x - BEFORE
+    let held = s.edge == key
+    v.row(key, ui.Box { w: .Fixed(start + wide), h: .Fill, pad: inset(start, 0.0, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.stack("grab", ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
+            look.edges.insert(key.clone(), v.scope_id())
+            v.row("along", ui.Box { w: .Fill, h: .Fill, pad: inset(BEFORE, 0.0, 0.0, 0.0) }) { mut v =>
+                v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if held { p.accent } else { clear() }), hover_bg: .Some(p.accent), inherit_hover: true }) })
+            }
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: inset(BEFORE, 0.0, 0.0, 0.0) }) { mut v =>
+                v.row("around", ui.Box { w: .Fixed(GRIP_WIDE + 1.0), h: .Fixed(GRIP_TALL), pad: inset(0.0, 0.0, 1.0, 0.0), style: v.style(ui.Style { bg: .Some(p.bg), radius: 2.0 }) }) { mut v =>
+                    v.rect("grip", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(if held { p.accent } else { p.faint }), hover_bg: .Some(p.accent), inherit_hover: true, radius: 2.0 }) })
+                }
+            }
+        }
+        v.on_drag { e => match e.kind { .Move => if e.x != e.start_x { .Some(moved(e.rect.x + BEFORE + e.x - e.start_x)) } else { .None }, .Start => .Some(.Pressing { on: true, from, edge: key.clone() }), _ => .Some(.Pressing { on: false }) } }
+        if twice is .Some(msg) { v.on_input { move e => match e.kind { .Down { button: .Left, clicks: 2 } => .Send(msg.clone()), _ => .Pass } } }
+        v.decorative()
+    }
+}
+
+/// Whether what is lit under the pointer is an edge, and whether the pointer is still over it: a double click moves it away.
+priv fn edge_under(scene: ui.Scene<Msg>, look: Look) -> (bool, bool) {
+    let hover = scene.eph.hover
+    if !look.edges.values_view().any({ id => id == hover }) { return (false, false) }
+    let .Some(i) = node_of(scene, hover) else { return (true, false) }
+    let on = scene.slab.laid.target[i]
+    (true, scene.eph.pointer_x >= on.x && scene.eph.pointer_x < on.x + on.w)
+}
+
+pub fn pointer_of(scene: ui.Scene<Msg>, s: State, look: Look) -> ui.PointerCursor {
+    if !s.edge.is_empty() || edge_under(scene, look).1 { .ResizeEW } else if look.beams { .Text } else { .Default }
+}
+
+/// Shows what the pointer can do where it is after each turn: drag an edge, or select text.
+pub fn show_pointer(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, look: Look) needs { ui.WindowHost } {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let .Some(w) = move r.take_slot(at) else { return }
+    // An edge that goes away while it is dragged, such as with the page it is on, never tells that this ended.
+    let lost = !s.edge.is_empty() && !w.session.scene.is_dragging()
+    if lost { s.edge = "" }
+    let _ = w.sh.set_cursor(pointer_of(w.session.scene, s, look))
+    let (lit, over) = edge_under(w.session.scene, look)
+    let (x, y) = (w.session.scene.eph.pointer_x, w.session.scene.eph.pointer_y)
+    r.restore_slot(at, move w)
+    if lost { r.invalidate(ui.app.MAIN) }
+    if lit && !over && s.edge.is_empty() && x >= 0.0 { let _ = ui.WindowHost.post_event(r.window_handle(ui.app.MAIN), ui.engine.EV_MOVE.to_u64(), 0, (x * 16.0).to_i64(), (y * 16.0).to_i64()) }
+}

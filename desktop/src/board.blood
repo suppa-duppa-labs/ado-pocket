@@ -396,7 +396,7 @@ pub fn draw_board(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
                 v.col("ticket", ui.Box { w: .Fixed(pane), h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg), clip_children: true }) }) { mut v => draw_ticket(mut look, mut v, s, pane) }
             }
         }
-        if open && !alone { handle_at(mut v, "resize", wide - pane - 4.0, { x => .TicketWidth { to: std.f32.round(std.num.clamp(wide - 1.0 - x, LEAST_TICKET, WIDEST_TICKET)).to_u32() } }, .Some(.WidestTicket { from: pane, room: wide })) }
+        if open && !alone { draw_edge(mut look, mut v, s, "resize", wide - pane - 1.0, { x => .TicketWidth { to: std.f32.round(std.num.clamp(wide - 1.0 - x, LEAST_TICKET, WIDEST_TICKET)).to_u32() } }, .Some(.WidestTicket { from: pane, room: wide })) }
     }
 }
 

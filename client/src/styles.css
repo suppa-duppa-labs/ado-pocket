@@ -832,12 +832,43 @@ a.button {
   min-width: 0;
   border-right: 1px solid var(--line);
 }
+/* The line of an edge is 2px into it. What scrolls has its bar before the line, so most of the edge is behind it. */
 .resizer {
+  --fixed-grab: 10px;
   position: absolute;
-  inset: 0 -4px 0 auto;
-  width: 8px;
+  inset: 0 auto 0 calc(100% - 2px);
+  width: var(--fixed-grab);
   z-index: 5;
   cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.resizer::before,
+.resizer::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  transition: background-color 0.12s var(--ease);
+}
+.resizer::before {
+  inset-block: 0;
+  width: 2px;
+}
+.resizer::after {
+  top: calc(50% - 18px);
+  width: 4px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--faint);
+  box-shadow: 1px 0 var(--bg);
+}
+.resizer:is(:hover, [data-held])::before,
+.resizer:is(:hover, [data-held])::after {
+  background: var(--accent);
+}
+[data-resizing] * {
+  cursor: col-resize !important;
 }
 .lists {
   display: flex;
@@ -888,8 +919,9 @@ a.button {
   inset: 0 0 0 var(--files);
   visibility: hidden;
 }
-.parts[data-beside="right"] > .talk > .resizer {
-  inset: 0 auto 0 -4px;
+.parts[data-beside="right"] > .talk > .resizer,
+.ticket-pane > .resizer {
+  left: calc(-1px - 2px);
 }
 :is(.work, .talk) > .scroll {
   container: talk / inline-size;
@@ -1658,9 +1690,6 @@ button.failed-tests-more:hover {
   flex: 0 0 clamp(430px, var(--asked, min(44%, 760px)), max(430px, min(100% - 300px, 1270px)));
   border-left: 1px solid var(--line);
   container: panel / inline-size;
-}
-.ticket-pane > .resizer {
-  inset: 0 auto 0 -4px;
 }
 .ticket-pane > .scroll {
   container: talk / size;
@@ -4828,6 +4857,9 @@ select:focus-visible {
   }
   .toolbar {
     padding: 0 calc(var(--edge) + var(--right) - 6px) 0 calc(var(--edge) + var(--left) - 6px);
+  }
+  .resizer {
+    display: none;
   }
   .column {
     max-width: 45vw;

@@ -25,6 +25,7 @@ export default defineConfig({
         'links.spec.ts',
         'wide.spec.ts',
         'undo.spec.ts',
+        'edges.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },

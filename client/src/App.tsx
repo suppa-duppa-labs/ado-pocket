@@ -15,7 +15,6 @@ import { IsRestoringProvider, QueryClientProvider } from '@tanstack/react-query'
 import {
   Activity,
   type CSSProperties,
-  type PointerEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -104,6 +103,7 @@ import { keepPlace, pagesOf, settleSpaces, spaceClient } from './spaces';
 import { isFirstNew } from './storage';
 import { takeKept, useKept, useKeptPlace, useKeptRef } from './turning';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
+import { Edge } from './ui/Edge';
 import { useBeside, useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
 import { KeepShown } from './ui/KeepShown';
 import { Menu, RowMenu } from './ui/Menu';
@@ -745,29 +745,21 @@ function useResize(name: keyof typeof COLUMNS, side: TalkSide = 'left') {
   const prefs = usePrefs();
   const [width, setWidth] = useState(Math.max(least, prefs[name]));
   const latest = useRef(width);
-  const start = (e: PointerEvent<HTMLElement>) => {
-    e.preventDefault();
-    const from = e.clientX;
+  const hold = (column: HTMLElement) => {
     const share = scaled(1);
-    const shown = (e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0) / share;
+    const shown = column.getBoundingClientRect().width / share;
     const initial = Math.min(latest.current, shown);
-    const move = (ev: globalThis.PointerEvent) => {
-      latest.current = Math.min(most, Math.max(least, initial + (grows * (ev.clientX - from)) / share));
-      setWidth(latest.current);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener(
-      'pointerup',
-      () => {
-        window.removeEventListener('pointermove', move);
-        setPrefs({ [name]: latest.current });
+    return {
+      moved: (by: number) => {
+        latest.current = Math.min(most, Math.max(least, initial + (grows * by) / share));
+        setWidth(latest.current);
       },
-      { once: true },
-    );
+      ended: () => setPrefs({ [name]: latest.current }),
+    };
   };
   return {
     width: `calc(${rem(width)} + var(--left))`,
-    handle: <div className="resizer" onPointerDown={start} aria-hidden="true" />,
+    handle: <Edge onHold={hold} />,
   };
 }
 
@@ -789,29 +781,23 @@ function useTicketWidth() {
     latest.current = to;
     setWidth(to);
   };
-  const start = (e: PointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || !pane.current) return;
-    e.preventDefault();
-    const from = e.clientX;
+  const hold = () => {
+    if (!pane.current) return null;
     const initial = widthNow();
     const share = scaled(1);
     keep.current = keepShown(pane.current);
-    const move = (ev: globalThis.PointerEvent) => {
-      if (ev.clientX === from && latest.current === ticketWidth) return;
-      change(Math.min(WIDEST_TICKET, initial + (from - ev.clientX) / share));
+    return {
+      moved: (by: number) => {
+        if (by === 0 && latest.current === ticketWidth) return;
+        change(Math.min(WIDEST_TICKET, initial - by / share));
+      },
+      ended: () => {
+        keep.current = () => {};
+        if (latest.current === ticketWidth) return;
+        latest.current = widthNow();
+        setPrefs({ ticketWidth: latest.current });
+      },
     };
-    const done = new AbortController();
-    const stop = () => {
-      done.abort();
-      keep.current = () => {};
-      if (latest.current === ticketWidth) return;
-      latest.current = widthNow();
-      setPrefs({ ticketWidth: latest.current });
-    };
-    const { signal } = done;
-    window.addEventListener('pointermove', move, { signal });
-    window.addEventListener('pointerup', stop, { signal });
-    window.addEventListener('pointercancel', stop, { signal });
   };
   const toggle = () => {
     if (!pane.current) return;
@@ -826,7 +812,7 @@ function useTicketWidth() {
   return {
     pane,
     style: width === null ? undefined : ({ '--asked': rem(width) } as CSSProperties),
-    handle: <div className="resizer" onPointerDown={start} onDoubleClick={toggle} aria-hidden="true" />,
+    handle: <Edge onHold={hold} onDoubleClick={toggle} />,
   };
 }
 
@@ -1108,7 +1094,7 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
             style={{ width: opened === null && !roomy ? '100%' : list.width }}
           >
             <Lists {...shell} section={lists.current} covered={false} />
-            {list.handle}
+            {(opened !== null || roomy) && list.handle}
           </div>
         )}
         {opened !== null && !onBoard && !pr && !run && <Loading query={query} />}

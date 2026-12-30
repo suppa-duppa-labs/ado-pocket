@@ -52,6 +52,7 @@ pub struct Look {
     /// Where the pointer last was over text, and whether it still shows that.
     pub beam: Option<(f32, f32)> = .None
     pub beams: bool = false
+    pub edges: Map<str, ui.Id> = std.Map.new<str, ui.Id>()
     pub pointer_x: f32 = 0.0
     pub pointer_y: f32 = 0.0
     pub pulled: u64 = 0

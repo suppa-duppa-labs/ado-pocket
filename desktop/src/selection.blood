@@ -326,7 +326,6 @@ pub fn tend_selection(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut 
     let over = match look.beam { .Some(p) => p.0 == w.session.scene.eph.pointer_x && p.1 == w.session.scene.eph.pointer_y, .None => false }
     look.beams = over || holds
     if !over { look.beam = .None }
-    let _ = w.sh.set_cursor(if look.beams { .Text } else { .Default })
     r.restore_slot(at, move w)
     look.stale = false
     if ended { s.selection = .None; look.lent = false; r.invalidate(ui.app.MAIN) }
