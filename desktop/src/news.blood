@@ -1,0 +1,102 @@
+namespace pocket
+
+/// A change that people are told about once.
+@derive(Eq, std.Json)
+pub struct News {
+    pub id: str
+    pub apps: Vec<str> = []
+    pub title: str = ""
+    pub text: str = ""
+    /// `still` or `moving`.
+    pub picture: Option<str> = .None
+    /// The version that already had the change when the entry was written.
+    pub released: Option<str> = .None
+}
+
+/// A picture that moves: the frame on screen, and when the next one is due.
+pub struct Film { pub name: str, pub data: Vec<u8>, pub at: u64 = 0, pub frames: u64 = 1, pub until: i64 = 0 }
+
+pub const NEWS_PICTURE: str = "news:"
+priv const QUIET_FOR: i64 = 1_500
+priv const PICTURE_SHAPE: f32 = 0.5625
+
+/// The entries for this app, which are next to the pages it carries for a phone.
+pub fn read_news(web: str) -> Vec<News> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$web/news/news.json") ?? "[]"
+    let all: Vec<News> = try { std.json.decode<Vec<News>>(text)? } catch { std.json.Bad { .. } => [] }
+    [n.clone() for n in all if n.apps.contains("mac")]
+}
+
+/// Takes in the entries. Someone new has missed nothing, and someone from before there were any only what came after.
+pub fn State.meet_news(mut s: State, move all: Vec<News>, is_new: bool) {
+    if s.prefs.told is .None { s.prefs.told = .Some([n.id.clone() for n in all if is_new || n.released is .Some(_)]) }
+    s.news = move all
+}
+
+pub fn State.untold(s: State) -> Vec<News> {
+    let told = s.prefs.told.clone() ?? []
+    [n.clone() for n in s.news if !told.contains(n.id)]
+}
+
+pub fn State.tell_all(mut s: State) {
+    let told = s.prefs.told.clone() ?? []
+    for n in s.news { if !told.contains(n.id) { told.push(n.id.clone()) } }
+    s.prefs.told = .Some(told)
+}
+
+/// Whether a message is of something that someone does, and not of something that comes by itself.
+pub fn is_touch(m: Msg) -> bool {
+    !(m is .Nothing | .Started | .Tick | .Later | .Answer { .. } | .Push { .. } | .Live { .. } | .Code { .. } | .Engine { .. } | .SystemLook { .. } | .Updated { .. } | .Permission { .. } | .Errand { .. } | .FocusAt { .. } | .Search | .Settled { .. } | .Overdue { .. } | .Rested { .. } | .PhoneLook | .Haul | .FindNow { .. } | .Do { .. } | .ReadBrowsers | .OfferNews)
+}
+
+/// Remembers that a link or a notification led to what is on screen.
+pub fn State.lead(mut s: State) { s.led = .Some(s.stop()) }
+
+priv fn State.is_led(s: State) -> bool {
+    let .Some(to) = s.led else { return false }
+    let now = s.stop()
+    now.id != 0 && to.space == now.space && to.section == now.section && to.id == now.id
+}
+
+priv fn State.has_begun_here(s: State) -> bool {
+    let id = "${s.stop().id}"
+    for u in s.unsent() { if (area_parts(u.area).get(1) ?? "") == id { return true } }
+    false
+}
+
+priv fn State.is_at_rest(s: State) -> bool {
+    if !(s.phase is .In) || !s.focused || s.active.value is .None || s.clock.now - s.touched < QUIET_FOR { return false }
+    if s.is_mid_way() || s.has_begun_here() || s.filtering || s.finding || s.has_selection() { return false }
+    if s.menu is .Some(_) || s.carry is .Some(_) || !s.edge.is_empty() { return false }
+    if s.guiding is .Some(_) || s.link is .Some(_) || s.seeks is .Some(_) || s.is_led() { return false }
+    for t in s.toasts { if t.acts() { return false } }
+    !(s.upgrade is .Installing { .. } | .Installed { .. })
+}
+
+/// Tells what came since the version before, once nothing else is going on.
+pub fn offer_news(mut s: State) {
+    let news = s.untold()
+    if !news.is_empty() && s.is_at_rest() { handle(mut s, .Open { sheet: .WhatsNew { news } }) }
+}
+
+pub fn State.shows_news(s: State) -> bool { !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .WhatsNew { .. } }
+
+pub fn news_sheet(mut look: Look, mut v: ui.View<Msg>, s: State, news: [News], room: f32) {
+    for i in 0..news.len() {
+        let n = news[i].clone()
+        v.col("news-${n.id}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: inset(0.0, if i == 0 { 0.0 } else { 14.0 }, 0.0, 0.0) }) { mut v =>
+            wrap(mut v, "title", n.title, semibold(BODY), look.p.text)
+            wrap(mut v, "text", n.text, regular(BODY), look.p.text)
+            let Some(kind) = n.picture else { return }
+            let moves = kind == "moving" && !s.still
+            let name = "$NEWS_PICTURE${n.id}.${if s.dark() { "dark" } else { "light" }}${if moves { ".moving" } else { "" }}.avif"
+            look.spots.insert(name.clone(), v.scope_id().child("frame"))
+            v.col("frame", ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, 8.0, 0.0, 0.0) }) { mut v =>
+                let (wide, high) = (room - 2.0, std.f32.round((room - 2.0) * PICTURE_SHAPE))
+                v.col("edge", ui.Box { w: .Fixed(room), h: .Fixed(high + 2.0), pad: ui.Insets.all(1.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 8.0, clip_children: true }) }) { mut v =>
+                    if look.shot(name) is .Some(x) { v.image_styled("picture", ui.Size { w: wide, h: high }, x.at(wide, look.zoom), v.style(ui.Style {})) }
+                }
+            }
+        }
+    }
+}

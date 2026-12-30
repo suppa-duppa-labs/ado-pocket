@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-30T17:21Z",
+  "apps": ["web", "mac"],
+  "title": "Clearer pull request icons",
+  "text": "Open, draft, completed and abandoned pull requests are now easy to tell apart by their shape.",
+  "picture": "still",
+  "released": "0.25.0"
+}

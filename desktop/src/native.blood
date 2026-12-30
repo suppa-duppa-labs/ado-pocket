@@ -13,6 +13,7 @@ pub extern service Mac {
     fn dark() -> i32 = "pocket_dark"
     fn still() -> i32 = "pocket_still"
     fn image(bytes: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "pocket_image"
+    fn frame(bytes: [u8], at: u32, mut w: u32, mut h: u32, mut ms: u32) -> i32 = "pocket_frame"
     fn pixels(mut out: [u8]) = "pocket_pixels"
     fn drag_areas(left: f32, left_width: f32, right: f32, right_width: f32, height: f32) = "pocket_drag_areas"
     fn file(name: [u8], mut out: [u8]) -> i32 = "pocket_file"
@@ -130,6 +131,19 @@ pub fn decode_image(bytes: [u8], most: u32) -> Option<Pixels> needs { Mac } {
     let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
     Mac.pixels(mut rgba)
     .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64(), density: density.to_f32() })
+}
+
+/// Turns to the frame that is due, the first one again after the last.
+pub fn Film.turn(mut f: Film, now: i64) -> Option<Pixels> needs { Mac } {
+    let (w, h, ms): (u32, u32, u32) = (0, 0, 0)
+    let frames = Mac.frame(f.data, f.at.to_u32(), mut w, mut h, mut ms)
+    if frames == 0 { return .None }
+    let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+    Mac.pixels(mut rgba)
+    f.frames = frames.to_u64()
+    f.at = (f.at + 1) % f.frames
+    f.until = now + ms.to_i64()
+    .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64() })
 }
 
 pub fn qr_code(text: str, most: u32) -> Option<Pixels> needs { Mac } {

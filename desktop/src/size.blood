@@ -263,6 +263,27 @@ priv fn in_view(scene: ui.Scene<Msg>, look: Look, page: str, part: u64) -> bool 
     top >= 0.0 && top + row.h <= frame.h
 }
 
+/// Which of these spots can be seen in what scrolls in the sheet on top.
+pub fn seen_in_sheet(mut r: ui.app.Runner<ui.app.Main, Msg>, look: Look, names: [str]) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return out }
+    let taken = r.take_slot(at)
+    let .Some(w) = move taken else { return out }
+    for name in names { if is_in_sight(w.session.scene, look, name) { out.push(name.clone()) } }
+    r.restore_slot(at, move w)
+    out
+}
+
+priv fn is_in_sight(scene: ui.Scene<Msg>, look: Look, name: str) -> bool {
+    let .Some(body) = look.spots.lookup_str(SHEET_BODY) else { return false }
+    let .Some(page) = node_of(scene, body) else { return false }
+    let .Some(spot) = look.spots.lookup_str(name) else { return false }
+    let .Some(part) = node_of(scene, spot) else { return false }
+    let (frame, row) = (scene.slab.laid.target[page], scene.slab.laid.target[part])
+    let top = row.y - frame.y - scene.eph.scroll_of(body)
+    top < frame.h && top + row.h > 0.0
+}
+
 pub fn node_of(scene: ui.Scene<Msg>, id: ui.Id) -> Option<u64> { scene.slab.v.decl.id.find_index({ x => x == id }) }
 
 priv fn pin_of(scene: ui.Scene<Msg>, look: Look, name: str, zoom: f32) -> Option<Pin> {

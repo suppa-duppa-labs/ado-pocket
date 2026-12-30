@@ -4,6 +4,7 @@ import { themes as colorThemes, type Palette, themeOf } from '../../../shared/th
 import type { Entrance } from '../../../shared/types';
 import { addPasskey } from '../auth';
 import { call, useEntrance } from '../entrance';
+import { news } from '../news';
 import { needsInstall, useNotifications } from '../notifications';
 import { isDark, setPrefs, type TalkSide, type Theme, usePrefs } from '../prefs';
 import { SpaceTile } from '../SpaceSwitch';
@@ -16,6 +17,7 @@ import { toast } from '../ui/Toast';
 import { AddSpace } from './AddSpace';
 import { ShortcutsSheet } from './Shortcuts';
 import { SpaceSheet } from './SpaceSheet';
+import { WhatsNew } from './WhatsNew';
 
 const appearances: { value: Theme; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -125,6 +127,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       </div>
       {!touch && <ShortcutsRow />}
       <div className="rows">
+        {news.length > 0 && <NewsRow />}
         {entrance?.signIn === 'passkey' && (
           <button type="button" className="row link" onClick={passkey}>
             Add a passkey
@@ -135,6 +138,21 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </button>
       </div>
     </Sheet>
+  );
+}
+
+function NewsRow() {
+  const [opened, setOpened] = useState(false);
+  return (
+    <>
+      <button type="button" className="row" onClick={() => setOpened(true)}>
+        <span>What's new</span>
+        <span className="row-end tone-muted">
+          <ChevronRightIcon />
+        </span>
+      </button>
+      {opened && <WhatsNew news={news} onClose={() => setOpened(false)} />}
+    </>
   );
 }
 
