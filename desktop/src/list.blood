@@ -133,7 +133,11 @@ priv fn pr_matches(pr: PrSummary, words: [str]) -> bool {
 /// The loaded pull requests that fit what was typed, and what the server found besides them.
 pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
     let loaded: Vec<PrSummary> = match s.page().value { .Some(page) => page.prs.clone(), .None => [] }
-    if !s.is_searching() { return [pr.clone() for pr in loaded if s.in_repos(pr.repo.id) && s.fits(pr)] }
+    if !s.is_searching() {
+        let all = [pr.clone() for pr in loaded if s.in_repos(pr.repo.id) && s.fits(pr)]
+        if !(s.status is .active) { all.sort_by({ a, b => by_date(a, b) }) }
+        return all
+    }
     if !(s.status is .active) { if s.active.value is .Some(page) { for pr in page.prs { loaded.retain({ x => x.id != pr.id }); loaded.push(pr.clone()) } } }
     let q = s.text("prs").trim()
     let words = fold(q).split_whitespace()
@@ -151,21 +155,22 @@ pub fn State.shown_prs(s: State) -> Vec<PrSummary> {
     let number = number_in(q)
     out.sort_by({ a, b =>
         let (x, y): (u64, u64) = (if a.id == number { 0 } else { 1 }, if b.id == number { 0 } else { 1 })
-        x.cmp(y).then(b.id.cmp(a.id))
+        x.cmp(y).then(by_date(a, b))
     })
     out
 }
 
+/// A group of the open pull requests.
 pub fn State.group(s: State, shown: [PrSummary], g: Group) -> Vec<PrSummary> {
     let me = s.me().id
-    let out = [pr.clone() for pr in shown if pr.group == g && pr.status == s.status]
+    let out = [pr.clone() for pr in shown if pr.group == g && pr.status is .active]
     if s.by_activity() {
         let named = if s.is_searching() { number_in(s.text("prs").trim()) } else { 0 }
         out.sort_by({ a, b =>
             let (x, y): (u64, u64) = (if a.id == named { 0 } else { 1 }, if b.id == named { 0 } else { 1 })
             x.cmp(y).then(s.active_at(b).cmp(s.active_at(a))).then(b.id.cmp(a.id))
         })
-    } else if g is .review && s.status is .active {
+    } else if g is .review {
         out.sort_by({ a, b =>
             let (x, y): (u64, u64) = (if my_vote(a.reviewers, me) != 0 { 1 } else { 0 }, if my_vote(b.reviewers, me) != 0 { 1 } else { 0 })
             x.cmp(y).then(b.id.cmp(a.id))
@@ -183,13 +188,15 @@ priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
     }
     let all = s.shown_prs()
     let shown = match s.pr { .Some(p) => p.id, .None => 0 }
-    for g in [(Group.review, "To review"), (Group.mine, "Mine"), (Group.other, "Other")] {
+    let groups: Vec<(Group, str)> = if s.status is .active { [(.review, "To review"), (.mine, "Mine"), (.other, "Other")] } else { [] }
+    for g in groups {
         let mine = s.group(all, g.0)
         if mine.is_empty() { continue }
         let closed = s.prefs.collapsed.contains(g.1) && !searching
         heading(look, mut v, g.1, g.1, mine.len(), .Some(closed))
         if !closed { for pr in mine { pr_row(mut look, mut v, s, pr, pr.id == shown, wide) } }
     }
+    if !(s.status is .active) { for pr in all { if pr.status == s.status { pr_row(mut look, mut v, s, pr, pr.id == shown, wide) } } }
     for g in [(PrStatus.active, "Open"), (PrStatus.completed, "Completed"), (PrStatus.abandoned, "Abandoned")] {
         let rest = [pr.clone() for pr in all if pr.status == g.0 && pr.status != s.status]
         if rest.is_empty() { continue }
@@ -198,7 +205,7 @@ priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
     }
     if searching { search_end(look, mut v, s, all.is_empty()); return }
     if all.is_empty() && page.value is .Some(_) { no_prs(look, mut v, s, if s.prefs.repos.is_empty() && s.narrowing() == 0 { "No pull requests" } else { "No pull requests match" }) }
-    if page.value is .Some(prs) { if prs.more { load_more(look, mut v, s.net.asking("/api/prs?status=${status_id(s.status)}&skip=${prs.prs.len()}")) } }
+    if page.value is .Some(prs) { if prs.more && !prs.prs.is_empty() { load_more(look, mut v, s.net.asking(s.older_path(prs.prs[prs.prs.len() - 1]))) } }
 }
 
 priv fn no_prs(look: Look, mut v: ui.View<Msg>, s: State, text: str) {
@@ -280,8 +287,9 @@ priv fn repo_room(mut look: Look, pr: PrSummary, age: str, votes: u64, room: f32
 priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on: bool, wide: f32) needs { Mac } {
     let ink = look.inks(on)
     let vote = my_vote(pr.reviewers, s.me().id)
-    let votes: u64 = if pr.group is .review && vote != 0 { 1 } else { 0 }
-    if pr.group is .mine { for r in pr.reviewers { if r.vote != 0 { votes += 1 } } }
+    let mine = pr.group is .mine && pr.status is .active
+    let votes: u64 = if !mine && vote != 0 { 1 } else { 0 }
+    if mine { for r in pr.reviewers { if r.vote != 0 { votes += 1 } } }
     let age = s.clock.age(s.row_time(pr))
     let room = repo_room(mut look, pr, age, votes, wide - LEAD)
     let fits = look.widths.of(pr.repo.short, regular(SMALL)) <= room
@@ -290,7 +298,7 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
         v.on_click(.OpenPr { id: pr.id })
         if on { look.spots.insert(s.chosen_row(), v.scope_id()) }
         v.row("lead", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
-            if pr.group is .mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 14.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
+            if mine { pr_icon(mut v, "icon", pr.status, pr.isDraft, 14.0, ink) } else { avatar(mut look, mut v, "who", pr.author, 24.0) }
         }
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             two_lines(mut look, mut v, pr.title, if pr.unread { semibold(BODY) } else { regular(BODY) }, ink.text, wide - LEAD)
@@ -303,8 +311,8 @@ priv fn pr_row(mut look: Look, mut v: ui.View<Msg>, s: State, pr: PrSummary, on:
                 if pr.conflicts { symbol(mut v, "conflicts", "alert", 13.0, ink.warn) }
                 if pr.failedChecks > 0 { symbol(mut v, "failed", "x-circle-fill", 13.0, ink.bad) }
                 if pr.activeThreads > 0 { v.row("comments", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 3.0 }) { mut v => symbol(mut v, "icon", "comment", 12.5, ink.muted); say(mut v, "n", "${pr.activeThreads}", regular(SMALL), ink.muted) } }
-                if pr.group is .review && vote != 0 { vote_icon(mut v, "vote", vote, ink) }
-                if pr.group is .mine { for r in pr.reviewers { if r.vote != 0 { vote_icon(mut v, "vote-${r.id}", r.vote, ink) } } }
+                if !mine && vote != 0 { vote_icon(mut v, "vote", vote, ink) }
+                if mine { for r in pr.reviewers { if r.vote != 0 { vote_icon(mut v, "vote-${r.id}", r.vote, ink) } } }
             }
         }
     }

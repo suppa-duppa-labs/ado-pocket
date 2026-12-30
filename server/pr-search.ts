@@ -158,19 +158,23 @@ export function createPrSearch(store: Store, pauseMs = PAUSE_MS) {
         });
       return working;
     },
-    async find(text: string, repoIds: string[], before = Number.MAX_SAFE_INTEGER) {
+    async find(
+      text: string,
+      repoIds: string[],
+      { author, before }: { author?: string; before?: number } = {},
+    ) {
       if (isAddress(text)) {
         const id = prInAddress(text.trim(), config.adoBase);
         const pr = id === null ? null : (store.pr(id) ?? (await lookUp(id)));
         return { prs: pr ? [pr] : [], more: false, complete: true };
       }
       const complete = isComplete();
-      const rows = store.findPrs(wordsOf(text), repoIds, before, FOUND + 1);
+      const rows = store.findPrs(wordsOf(text), repoIds, { author, before }, FOUND + 1);
       const prs = rows.slice(0, FOUND);
       const number = numberIn(text);
-      if (number !== null && before === Number.MAX_SAFE_INTEGER) {
+      if (number !== null && before === undefined) {
         const named = store.pr(number) ?? (complete ? null : await lookUp(number).catch(() => null));
-        if (named && repoIds.includes(named.repository.id)) {
+        if (named && repoIds.includes(named.repository.id) && (!author || named.createdBy.id === author)) {
           const others = prs.filter((pr) => pr.pullRequestId !== number);
           return { prs: [named, ...others], more: rows.length > FOUND, complete };
         }

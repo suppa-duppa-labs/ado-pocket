@@ -491,6 +491,8 @@ export function createFakeAdo(root: string, port = 0) {
     const found = [...state.prs.values()].filter((p) => {
       if (p.repository.project && p.repository.project.id !== PROJECT) return false;
       if (status !== 'all' && p.status !== status) return false;
+      const author = query['searchCriteria.creatorId'];
+      if (author && p.createdBy.id !== author) return false;
       if (!from && !to) return true;
       const at = Date.parse((closed ? p.closedDate : p.creationDate) ?? '');
       return at >= Date.parse(from ?? '1970-01-01') && at <= Date.parse(to ?? '9999-01-01');

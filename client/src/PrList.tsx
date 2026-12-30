@@ -2,11 +2,11 @@ import { AlertIcon, ChevronDownIcon, CommentIcon, SyncIcon, XCircleFillIcon } fr
 import { useMemo, useState } from 'react';
 import { inRepos, numberIn } from '../../shared/search';
 import type { Group, ListedPr, Person, PrStatus, PrSummary } from '../../shared/types';
-import { type PrPage, useFoundPrs, usePrs, usePublish } from './api';
+import { useFoundPrs, useListedPrs, usePrs, usePublish } from './api';
 import { findIn } from './finding';
 import { ago, plural } from './format';
 import { ListFrame, ListRow } from './ListFrame';
-import { narrowed, reviewersOf, tagsIn, usefulFor, usefulTags } from './narrow';
+import { authorsOf, narrowed, reviewersOf, tagsIn, usefulFor, usefulTags } from './narrow';
 import { cleared, PrFilterMenu } from './PrFilter';
 import { prRowMenu } from './pr/PrMenu';
 import { useSpacePrefs } from './prefs';
@@ -47,15 +47,15 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   useMinuteTick();
   const [status, setStatus] = useKept<PrStatus>('prs/status', 'active');
   const [text, setText] = useKept('prs/text', '');
-  const { call, queryClient, prefs } = useSpace();
-  const { repos, collapsed, prFilters, prReviewer, prTags, prOrder } = useSpacePrefs();
-  const query = usePrs(status);
+  const { prefs } = useSpace();
+  const { repos, collapsed, prFilters, prAuthor, prReviewer, prTags, prOrder } = useSpacePrefs();
+  const { query, everyone, loadMore } = useListedPrs(status, prAuthor?.id ?? null);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const typed = text.trim();
   const searching = typed !== '';
   const asked = useSettled(typed, TYPING_MS);
-  const found = useFoundPrs(asked, repos);
+  const found = useFoundPrs(asked, repos, prAuthor?.id ?? null);
   const open = usePrs('active');
   const pages = found.data?.pages;
   const answered = asked === typed && !found.isPlaceholderData && pages !== undefined;
@@ -75,16 +75,23 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   }, [query.data, open.data, pages, answered, repos, searching, typed]);
   const shown = useMemo(() => {
     const filters = usefulFor(status, prFilters);
-    const how = { filters, reviewer: prReviewer, tags: usefulTags(status, prTags) };
+    const how = { filters, author: prAuthor, reviewer: prReviewer, tags: usefulTags(status, prTags) };
     return narrowed(all, how, { me, open: selected });
-  }, [all, status, prFilters, prReviewer, prTags, me, selected]);
+  }, [all, status, prFilters, prAuthor, prReviewer, prTags, me, selected]);
   const isNarrowed =
-    prReviewer !== null || usefulTags(status, prTags).length > 0 || usefulFor(status, prFilters).length > 0;
-  const { reviewers, tags } = useMemo(() => {
-    const loaded = [...(open.data?.prs ?? []), ...(query.data?.prs ?? [])];
+    prAuthor !== null ||
+    prReviewer !== null ||
+    usefulTags(status, prTags).length > 0 ||
+    usefulFor(status, prFilters).length > 0;
+  const { authors, reviewers, tags } = useMemo(() => {
+    const loaded = [...(open.data?.prs ?? []), ...(everyone.data?.prs ?? []), ...(query.data?.prs ?? [])];
     const known = [...loaded.filter((pr) => inRepos(repos, pr.repo.id)), ...all];
-    return { reviewers: reviewersOf(known, me, prReviewer), tags: usefulTags(status, tagsIn(known, prTags)) };
-  }, [open.data, query.data, all, repos, me, prReviewer, prTags, status]);
+    return {
+      authors: authorsOf(known, me, prAuthor),
+      reviewers: reviewersOf(known, me, prReviewer),
+      tags: usefulTags(status, tagsIn(known, prTags)),
+    };
+  }, [open.data, everyone.data, query.data, all, repos, me, prAuthor, prReviewer, prTags, status]);
 
   const byActivity = status === 'active' && prOrder === 'activity';
   const { inUse, leave, handlers } = useInUse(covered || hidden);
@@ -93,7 +100,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
 
   const sections = useMemo(
     () =>
-      groups.map((g) => ({
+      (status === 'active' ? groups : []).map((g) => ({
         ...g,
         prs: shown
           .filter((pr) => pr.status === status && pr.group === g.id)
@@ -103,13 +110,14 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
               const at = (pr: ListedPr) => Date.parse(activity.get(pr.id) ?? pr.createdAt);
               return Number(b.id === named) - Number(a.id === named) || at(b) - at(a) || b.id - a.id;
             }
-            return g.id === 'review' && status === 'active'
+            return g.id === 'review'
               ? Number(myVote(a, me) !== 0) - Number(myVote(b, me) !== 0) || b.id - a.id
               : 0;
           }),
       })),
     [shown, me, status, byActivity, activity, typed],
   );
+  const closed = status === 'active' ? [] : shown.filter((pr) => pr.status === status);
   const elsewhere = statuses
     .filter((s) => s.value !== status)
     .map((s) => ({ ...s, prs: shown.filter((pr) => pr.status === s.value) }));
@@ -120,11 +128,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   const more = async () => {
     setLoadingMore(true);
     try {
-      const page = await call<PrPage>('GET', `/prs?status=${status}&skip=${query.data?.prs.length ?? 0}`);
-      queryClient.setQueryData<PrPage>(
-        ['prs', status],
-        (now) => now && { ...page, prs: [...now.prs, ...page.prs] },
-      );
+      await loadMore();
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -146,7 +150,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
       name="Pull requests"
       hidden={hidden}
       views={<Segmented label="Status" value={status} options={statuses} onChange={setStatus} />}
-      filter={<PrFilterMenu status={status} reviewers={reviewers} tags={tags} />}
+      filter={<PrFilterMenu status={status} authors={authors} reviewers={reviewers} tags={tags} />}
       text={text}
       onText={setText}
       addLabel="New pull request"
@@ -154,9 +158,11 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
       onSettings={onSettings}
       onRefreshed={leave}
     >
-      {query.isPending && <Bones rows={12} />}
+      {(query.isPending || (query.isPlaceholderData && !searching && shown.length === 0)) && (
+        <Bones rows={12} />
+      )}
       {query.isError && !query.data && <Failure error={query.error} onRetry={query.refetch} />}
-      {shown.length === 0 && (searching ? finished : query.data) && (
+      {shown.length === 0 && (searching ? finished : query.data && !query.isPlaceholderData) && (
         <div className="empty">
           <p>{searching || repos.length > 0 || isNarrowed ? 'No pull requests match' : 'No pull requests'}</p>
           {isNarrowed && (
@@ -190,6 +196,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
             </section>
           );
         })}
+        {closed.length > 0 && <ul>{closed.map(row)}</ul>}
         {elsewhere.map(
           ({ value, label, prs }) =>
             prs.length > 0 && (
@@ -231,7 +238,8 @@ function PrRow({ pr, at, me, selected }: RowProps) {
   const phone = usePhone();
   const publish = usePublish();
   const vote = myVote(pr, me);
-  const votes = pr.group === 'mine' ? pr.reviewers.filter((r) => r.vote !== 0) : [];
+  const isMineOpen = pr.group === 'mine' && pr.status === 'active';
+  const votes = isMineOpen ? pr.reviewers.filter((r) => r.vote !== 0) : [];
   return (
     <ListRow
       to={paths.pr(pr.id)}
@@ -240,7 +248,7 @@ function PrRow({ pr, at, me, selected }: RowProps) {
       menu={prRowMenu(pr.title, pr.url, pr.canPublish ? () => publish(pr.id) : undefined)}
     >
       <span className="pr-lead">
-        {pr.group === 'mine' ? (
+        {isMineOpen ? (
           <PrIcon pr={pr} size={phone ? 20 : 16} />
         ) : (
           <Avatar person={pr.author} size={phone ? 32 : 24} />
@@ -265,7 +273,7 @@ function PrRow({ pr, at, me, selected }: RowProps) {
                 <CommentIcon /> {pr.activeThreads}
               </span>
             )}
-            {pr.group === 'review' && vote !== 0 && <VoteIcon vote={vote} />}
+            {!isMineOpen && vote !== 0 && <VoteIcon vote={vote} />}
             {votes.map((r) => (
               <VoteIcon key={r.id} vote={r.vote} />
             ))}

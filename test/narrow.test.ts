@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  authorsOf,
   narrowed,
   type PrFilter,
   reviewersOf,
@@ -42,7 +43,7 @@ const prs = [
   pr(4, { reviewers: [by(team)], group: 'review', unread: true }),
 ];
 const left = (filters: PrFilter[], reviewer: Person | null = null, open: number | null = null) =>
-  narrowed(prs, { filters, reviewer, tags: [] }, { me, open }).map((p) => p.id);
+  narrowed(prs, { filters, author: null, reviewer, tags: [] }, { me, open }).map((p) => p.id);
 
 test('every filter that is on has to fit', () => {
   expect(left([])).toEqual([1, 2, 3, 4]);
@@ -73,6 +74,24 @@ test('a team reviews as itself, and for the user it belongs to', () => {
   expect(reviewersOf([], me, lee)).toEqual([me, lee]);
 });
 
+test('an author goes together with the other filters, and is chosen from those who wrote something', () => {
+  const written = [
+    pr(1, { author: ana, isDraft: true }),
+    pr(2, { author: ana, reviewers: [by(lee)] }),
+    pr(3, { author: lee }),
+    pr(4, { author: me, reviewers: [by(lee)] }),
+  ];
+  const of = (author: Person | null, filters: PrFilter[] = [], reviewer: Person | null = null) =>
+    narrowed(written, { filters, author, reviewer, tags: [] }, { me, open: null }).map((p) => p.id);
+  expect(of(null)).toEqual([1, 2, 3, 4]);
+  expect(of(ana)).toEqual([1, 2]);
+  expect(of(ana, ['ready'])).toEqual([2]);
+  expect(of(me, [], lee)).toEqual([4]);
+  expect(of(lee, [], lee)).toEqual([]);
+  expect(authorsOf(written.slice(0, 2), me, null)).toEqual([me, ana]);
+  expect(authorsOf([], me, lee)).toEqual([me, lee]);
+});
+
 test('drafts are either hidden or alone, and closed pull requests keep only what tells them apart', () => {
   expect(toggled(['ready', 'unread'], 'drafts')).toEqual(['unread', 'drafts']);
   expect(toggled(['ready', 'unread'], 'ready')).toEqual(['unread']);
@@ -88,7 +107,7 @@ test('a tag is one however it is written, and any of the chosen ones will do', (
     pr(4, { tags: null }),
   ];
   const having = (tags: string[], filters: PrFilter[] = []) =>
-    narrowed(tagged, { filters, reviewer: null, tags }, { me, open: null }).map((p) => p.id);
+    narrowed(tagged, { filters, author: null, reviewer: null, tags }, { me, open: null }).map((p) => p.id);
   expect(tagsIn(tagged, [])).toEqual(['BUG', 'S2', 'S10']);
   expect(tagsIn(tagged, ['bug', 'gone'])).toEqual(['BUG', 'gone', 'S2', 'S10']);
   expect(having(['Bug'])).toEqual([1, 2]);

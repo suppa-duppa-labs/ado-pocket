@@ -430,7 +430,8 @@ pub fn State.unsent(s: State) -> Vec<Unsent> {
 fn change_prefs(mut s: State, move prefs: Prefs) {
     let before = std.mem.replace(mut s.prefs, move prefs)
     if !s.prefs.listOpen { s.over_list = false }
-    if before.repos != s.prefs.repos { s.search_anew() }
+    if before.repos != s.prefs.repos || before.prAuthor != s.prefs.prAuthor { s.search_anew() }
+    if before.prAuthor != s.prefs.prAuthor && !(s.status is .active) { s.load_prs(s.status) }
     if before.runsView != s.prefs.runsView || before.repos != s.prefs.repos { s.load_runs(s.prefs.runsView) }
     if before.ignoreSpace != s.prefs.ignoreSpace { load_shown(mut s) }
     if s.prefs.hideTests && !before.hideTests && !s.reading() { if s.pr is .Some(p) { if p.beside(s.prefs) is .Some(path) { open_file(mut s, path, .Top) } } }
@@ -451,8 +452,7 @@ priv fn refilter(mut s: State) {
 priv fn more(mut s: State) {
     if s.section is .prs {
         if s.is_searching() { if s.found.value is .Some(f) { if !f.prs.is_empty() { s.load_found(f.prs[f.prs.len() - 1].id) } }; return }
-        let page = s.page()
-        if page.value is .Some(p) { s.load_prs(s.status, p.prs.len()) }
+        s.load_older()
         return
     }
     let runs = if s.prefs.runsView is .all { s.all_runs.clone() } else { s.deployments.clone() }

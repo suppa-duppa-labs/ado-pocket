@@ -104,7 +104,7 @@ priv fn draft_in_both() -> State {
     let s = in_two()
     for id in ["b", "a"] {
         handle(mut s, .GoSpace { id: id.clone() })
-        comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_draft(8)}]}")
+        comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_draft(8)}]}")
         handle(mut s, .OpenPr { id: 8 })
         comes(mut s, .Pr { id: 8 }, 200, a_draft_open("From $id"))
     }
@@ -161,6 +161,7 @@ test "each space has its own choices, and appearance is for all" {
     s.prefs.repos = ["app"]
     s.prefs.prFilters = [.ready]
     s.prefs.prReviewer = .Some(Person { id: "ana", name: "Ana Torres" })
+    s.prefs.prAuthor = .Some(Person { id: "lee", name: "Lee Park" })
     s.prefs.prTags = ["S1"]
     s.prefs.prOrder = .activity
     s.prefs.boardTeam = "t2"
@@ -179,7 +180,7 @@ test "each space has its own choices, and appearance is for all" {
     assert filed.opened().repos == ["other"] && filed.opened().theme == "nord"
     handle(mut s, .GoSpace { id: "a" })
     assert s.prefs.repos == ["app"] && s.prefs.prTags == ["S1"] && s.prefs.boardTeam == "t2"
-    assert s.narrowing() == 3 && s.prefs.prOrder is .activity && s.board_filter().count() == 3
+    assert s.narrowing() == 4 && s.prefs.prOrder is .activity && s.board_filter().count() == 3
 }
 
 test "settings from before there were spaces belong to the first one, and stay readable for that version" {

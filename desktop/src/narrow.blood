@@ -12,9 +12,9 @@ priv fn is_useful(f: PrFilter, status: PrStatus) -> bool { match status { .activ
 pub fn State.filters(s: State) -> Vec<PrFilter> { s.filters_of(s.status) }
 priv fn State.filters_of(s: State, status: PrStatus) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, status)] }
 /// How many filters narrow the list on screen.
-pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags().is_empty() { 0 } else { 1 }) }
+pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prAuthor is .Some(_) { 1 } else { 0 }) + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags().is_empty() { 0 } else { 1 }) }
 
-pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prReviewer: .None, prTags: [], ..prefs.clone() } }
+pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prAuthor: .None, prReviewer: .None, prTags: [], ..prefs.clone() } }
 
 pub fn toggled(filters: Vec<PrFilter>, f: PrFilter) -> Vec<PrFilter> {
     let other: PrFilter = match f { .ready => .drafts, .drafts => .ready, _ => f }
@@ -113,6 +113,7 @@ priv fn State.fits_of(s: State, pr: PrSummary, status: PrStatus) -> bool {
     for f in s.filters_of(status) { if !s.passes(pr, f) { return false } }
     let tags = s.chosen_tags_of(status)
     if !tags.is_empty() && (pr.tags ?? []).find_index({ t => has_tag(tags, t) }) is .None { return false }
+    if s.prefs.prAuthor is .Some(author) { if pr.author.id != author.id { return false } }
     let .Some(who) = s.prefs.prReviewer else { return true }
     if who.id == s.me().id && pr.group is .review { return true }
     for r in pr.reviewers { if r.id == who.id { return true } }
@@ -121,7 +122,7 @@ priv fn State.fits_of(s: State, pr: PrSummary, status: PrStatus) -> bool {
 
 /// All that is loaded of the chosen repositories.
 priv fn State.known_prs(s: State) -> Vec<PrSummary> {
-    let pages: Vec<Vec<PrSummary>> = [match s.active.value { .Some(page) => page.prs.clone(), .None => [] }, match s.page().value { .Some(page) => page.prs.clone(), .None => [] }, match s.found.value { .Some(f) => f.prs.clone(), .None => [] }]
+    let pages: Vec<Vec<PrSummary>> = [match s.active.value { .Some(page) => page.prs.clone(), .None => [] }, match s.everyones(s.status).value { .Some(page) => page.prs.clone(), .None => [] }, match s.page().value { .Some(page) => page.prs.clone(), .None => [] }, match s.found.value { .Some(f) => f.prs.clone(), .None => [] }]
     let out: Vec<PrSummary> = []
     for prs in pages { for pr in prs { if s.in_repos(pr.repo.id) { out.push(pr.clone()) } } }
     out
@@ -129,10 +130,22 @@ priv fn State.known_prs(s: State) -> Vec<PrSummary> {
 
 /// Everyone to choose from as a reviewer, the user first.
 pub fn State.reviewers(s: State) -> Vec<Person> {
+    let found: Vec<Person> = if s.prefs.prReviewer is .Some(who) { [who.clone()] } else { [] }
+    for pr in s.known_prs() { for r in pr.reviewers { found.push(Person { id: r.id.clone(), name: r.name.clone() }) } }
+    s.me_first(found)
+}
+
+/// Everyone to choose from as an author, the user first.
+pub fn State.authors(s: State) -> Vec<Person> {
+    let found: Vec<Person> = if s.prefs.prAuthor is .Some(who) { [who.clone()] } else { [] }
+    for pr in s.known_prs() { found.push(pr.author.clone()) }
+    s.me_first(found)
+}
+
+priv fn State.me_first(s: State, found: [Person]) -> Vec<Person> {
     let me = s.me()
     let out: Vec<Person> = []
-    if s.prefs.prReviewer is .Some(who) { if who.id != me.id { out.push(who.clone()) } }
-    for pr in s.known_prs() { for r in pr.reviewers { if r.id != me.id && out.find_index({ x => x.id == r.id }) is .None { out.push(Person { id: r.id.clone(), name: r.name.clone() }) } } }
+    for p in found { if p.id != me.id && out.find_index({ x => x.id == p.id }) is .None { out.push(p.clone()) } }
     out.sort_by({ a, b => fold(a.name).cmp(fold(b.name)) })
     let all = [me]
     for p in out { all.push(p.clone()) }
@@ -159,4 +172,9 @@ pub fn State.knows_activity(s: State) -> bool {
 pub fn State.by_activity(s: State) -> bool { s.prefs.prOrder is .activity && s.knows_activity() }
 pub fn State.active_at(s: State, pr: PrSummary) -> str { s.activity.lookup(pr.id) ?? pr.createdAt }
 /// The time a row shows, which is the one the list is ordered by.
-pub fn State.row_time(s: State, pr: PrSummary) -> str { if pr.status is .active && s.by_activity() { s.active_at(pr) } else { (pr.closedAt ?? pr.createdAt).clone() } }
+pub fn State.row_time(s: State, pr: PrSummary) -> str { if pr.status is .active && s.by_activity() { s.active_at(pr) } else { pr.dated() } }
+
+/// When a pull request was closed, or made if it is open.
+pub fn PrSummary.dated(pr: PrSummary) -> str { (pr.closedAt ?? pr.createdAt).clone() }
+/// Newest first, which is how the server goes through closed ones and those it finds.
+pub fn by_date(a: PrSummary, b: PrSummary) -> Ordering { b.dated().cmp(a.dated()).then(b.id.cmp(a.id)) }

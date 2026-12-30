@@ -52,6 +52,80 @@ test('shows what someone reviews, found by name among many', async ({ app }) => 
   await expect(rows(page)).toHaveCount(50);
 });
 
+test('lists the completed ones of everybody together, the last one completed first', async ({ app }) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const list = page.getByRole('region', { name: 'Pull requests' });
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await expect(rows(page)).toHaveCount(50);
+  await expect(list.getByRole('heading')).toHaveCount(0);
+  await expect(rows(page).getByText(/^#/)).toContainText(['#25', '#90', '#89', '#88', '#86', '#84', '#69']);
+  await expect(rows(page).locator('.pr-lead .avatar')).toHaveCount(50);
+  const titles = rows(page).locator('.pr-title');
+  const before = await titles.allTextContents();
+  await rows(page).nth(3).click();
+  await expect(page).toHaveURL(/\/pr\/88$/);
+  await list.getByRole('button', { name: 'Load more' }).click();
+  await expect(rows(page)).toHaveCount(55);
+  expect((await titles.allTextContents()).slice(0, 50)).toEqual(before);
+  await expect(rows(page).last()).toContainText('#20');
+  await expect(rows(page).nth(3)).toHaveAttribute('aria-current', 'true');
+
+  await page.getByLabel('Filter pull requests').fill('order');
+  await expect(rows(page).first()).toContainText('#25');
+  await expect(list.getByRole('heading')).toHaveText([/^Open/]);
+});
+
+test('shows what someone wrote, beyond what is loaded and with other filters, and takes it back', async ({
+  app,
+}) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const chooseAuthor = async (name: string) => {
+    await filters(page).click();
+    await page.getByRole('menuitemradio', { name: /^Author/ }).click();
+    await page.getByRole('menuitemradio', { name }).click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Author…' }).click();
+  await expect(page.getByRole('menuitemradio')).toHaveText([
+    /^Anyone$/,
+    /Sam Reid$/,
+    /Ana Torres$/,
+    /Lee Park$/,
+  ]);
+  await expect(page.locator('.choice-menu .avatar')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await expect(rows(page)).toHaveCount(50);
+  await expect(row(page, '#21')).toHaveCount(0);
+  await chooseAuthor('Lee Park');
+  await expect(rows(page)).toHaveCount(11);
+  await expect(rows(page).first()).toContainText('#84');
+  await expect(rows(page).last()).toContainText('#21');
+  await expect(filters(page)).toHaveText('1');
+  await page.getByLabel('Filter pull requests').fill('screen');
+  await expect(rows(page)).toHaveCount(10);
+  await page.getByLabel('Filter pull requests').fill('');
+
+  await page.reload();
+  await expect(rows(page)).toHaveCount(2);
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await expect(rows(page)).toHaveCount(11);
+  await page.getByRole('tab', { name: 'Open' }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await chooseAuthor('Sam Reid');
+  await choose(page, 'Hide drafts', 'menuitemcheckbox');
+  await expect(mine(page)).toHaveText('Mine12');
+  await expect(filters(page)).toHaveText('2');
+  await choose(page, 'All pull requests', 'menuitemradio');
+  await expect(filters(page)).toHaveText('');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(filters(page)).toHaveText('2');
+});
+
 test('a published draft leaves the list of drafts but stays open, and the next row has the keyboard', async ({
   app,
 }) => {

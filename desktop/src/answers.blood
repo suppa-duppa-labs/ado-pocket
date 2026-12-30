@@ -36,7 +36,7 @@ pub fn answer(mut s: State, ask: Ask, status: i32, body: [u8]) {
         } else { s.why = problem(status, body); s.resume_ticket() }
         .Repos => if read<Vec<Repo>>(status, body) is .Some(x) { s.repos = x.clone() }
         .Pipelines => if read<Vec<Pipeline>>(status, body) is .Some(x) { s.pipelines = x.clone() }
-        .Prs { status: which, skip } => prs_came(mut s, which, skip, status, body)
+        .Prs { status: which, author, after } => prs_came(mut s, which, author, after, status, body)
         .Find { query, more } => found_came(mut s, query, more, status, body)
         .Pr { id } => pr_came(mut s, id, status, body)
         .PrRuns { id } => with_pr(mut s, id, { mut p => let _ = settle(mut p.runs, status, body) })
@@ -149,21 +149,29 @@ priv fn State.show_draft(mut s: State, id: u64, draft: bool) {
     with_pr(mut s, id, { mut p => edit(mut p.detail.value, { mut d => d.isDraft = draft }); p.marks += 1 })
 }
 
-priv fn prs_came(mut s: State, which: PrStatus, skip: u64, status: i32, body: [u8]) {
+priv fn State.put_prs(mut s: State, which: PrStatus, author: str, slot: Loaded<PrPage>) {
+    if !author.is_empty() { s.written = slot.clone(); return }
+    match which { .active => { s.active = slot.clone(); s.note_activity() }, .completed => s.completed = slot.clone(), .abandoned => s.abandoned = slot.clone() }
+}
+
+priv fn prs_came(mut s: State, which: PrStatus, author: str, after: u64, status: i32, body: [u8]) {
+    if !author.is_empty() && s.written_by != written_key(which, author) { return }
+    let slot = if author.is_empty() { s.everyones(which) } else { s.written.clone() }
     let come = unloaded<PrPage>()
     if !settle(mut come, status, body) {
-        match which { .active => s.active.why = come.why, .completed => s.completed.why = come.why, .abandoned => s.abandoned.why = come.why }
+        slot.why = come.why
+        s.put_prs(which, author, slot)
         return
     }
     let .Some(page) = come.value else { return }
-    let slot = match which { .active => s.active.clone(), .completed => s.completed.clone(), .abandoned => s.abandoned.clone() }
     let next = page.clone()
-    if skip > 0 { if slot.value is .Some(had) {
+    if after > 0 {
+        let .Some(had) = slot.value else { return }
+        if had.prs.is_empty() || had.prs[had.prs.len() - 1].id != after { return }
         next.prs = had.prs.clone()
         for pr in page.prs { if next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()) } }
-    } }
-    slot = Loaded<PrPage> { value: .Some(move next), rev: slot.rev + 1 }
-    match which { .active => { s.active = move slot; s.note_activity() }, .completed => s.completed = move slot, .abandoned => s.abandoned = move slot }
+    }
+    s.put_prs(which, author, Loaded<PrPage> { value: .Some(move next), rev: slot.rev + 1 })
 }
 
 priv fn found_came(mut s: State, query: str, more: bool, status: i32, body: [u8]) {
@@ -175,9 +183,9 @@ priv fn found_came(mut s: State, query: str, more: bool, status: i32, body: [u8]
     if s.is_answered() { if s.found.value is .Some(had) {
         if more { next.prs = had.prs.clone(); for pr in page.prs { if next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()) } } }
         else if page.more {
-            let last = page.prs[page.prs.len() - 1].id
+            let last = page.prs[page.prs.len() - 1].clone()
             let older = false
-            for pr in had.prs { if pr.id < last && next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()); older = true } }
+            for pr in had.prs { if by_date(last, pr) is .Less && next.prs.find_index({ x => x.id == pr.id }) is .None { next.prs.push(pr.clone()); older = true } }
             if older { next.more = had.more }
         }
     } }

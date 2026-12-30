@@ -111,19 +111,26 @@ export function repositories(): Promise<Map<string, Repo>> {
   return job;
 }
 
-export async function listPrs(status: PrStatus, top = 200, skip = 0): Promise<RawPr[]> {
+export async function listPrs(status: PrStatus): Promise<RawPr[]> {
   const { value } = await ado<List<RawPr>>(`${git}/pullrequests`, {
-    query: { 'searchCriteria.status': status, $top: top, $skip: skip },
+    query: { 'searchCriteria.status': status, $top: 200 },
   });
   return value;
 }
 
-export type PrWindow = { by: 'created' | 'closed'; from?: string; to: string };
+export type PrWindow = {
+  by: 'created' | 'closed';
+  from?: string;
+  to?: string;
+  status?: PrStatus;
+  author?: string;
+};
 
-export async function prsWithin({ by, from, to }: PrWindow, top: number, skip: number) {
+export async function prsWithin({ by, from, to, status, author }: PrWindow, top: number, skip: number) {
   const res = await adoFetch(`${git}/pullrequests`, {
     query: {
-      'searchCriteria.status': 'all',
+      'searchCriteria.status': status ?? 'all',
+      'searchCriteria.creatorId': author,
       'searchCriteria.queryTimeRangeType': by,
       'searchCriteria.minTime': from,
       'searchCriteria.maxTime': to,
@@ -133,6 +140,47 @@ export async function prsWithin({ by, from, to }: PrWindow, top: number, skip: n
   });
   const { value } = (await res.json()) as List<RawPr>;
   return { prs: value, restMs: restAfter(res.headers) };
+}
+
+export type ClosedPrs = {
+  status: Exclude<PrStatus, 'active'>;
+  author?: string;
+  /** The last pull request of the page before. */
+  after?: { closedAt: number; id: number };
+};
+const CLOSED_AT_ONCE = 200;
+const MARGIN_MS = 1000;
+
+const closedAt = (pr: RawPr) => Date.parse(pr.closedDate ?? pr.creationDate);
+
+/**
+ * The pull requests closed last, newest first. Azure DevOps does not say how it sorts them, so what it lists first
+ * only tells how far back to look; everything closed since then is read before the page is cut.
+ */
+export async function closedPrs({ status, author, after }: ClosedPrs, top: number) {
+  const isOlder = (pr: RawPr) =>
+    !after ||
+    closedAt(pr) < after.closedAt ||
+    (closedAt(pr) === after.closedAt && pr.pullRequestId < after.id);
+  const iso = (at: number) => new Date(at).toISOString();
+  const to = after && iso(after.closedAt + MARGIN_MS);
+  const found = new Map<number, RawPr>();
+  const read = async (skip: number, from?: string) => {
+    const { prs } = await prsWithin({ by: 'closed', from, to, status, author }, CLOSED_AT_ONCE, skip);
+    for (const pr of prs) if (isOlder(pr)) found.set(pr.pullRequestId, pr);
+    return prs.length;
+  };
+  const newestFirst = () =>
+    [...found.values()].sort((a, b) => closedAt(b) - closedAt(a) || b.pullRequestId - a.pullRequestId);
+
+  const goesOn = (await read(0)) === CLOSED_AT_ONCE;
+  if (goesOn) {
+    const last = newestFirst().slice(0, top).at(-1);
+    const from = last && iso(closedAt(last) - MARGIN_MS);
+    for (let skip = 0, count = CLOSED_AT_ONCE; count === CLOSED_AT_ONCE; skip += count)
+      count = await read(skip, from);
+  }
+  return { prs: newestFirst().slice(0, top), more: goesOn || found.size > top };
 }
 
 export const rawPr = (pr: PrRef) => ado<RawPr>(prPath(pr));

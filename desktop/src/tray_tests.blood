@@ -116,6 +116,19 @@ test "the menu, its number and its dot follow the filters of the list, whatever 
     }
 }
 
+test "the menu follows the author of the list, whatever status that shows" {
+    let s = one_of_each()
+    let sam = [i.author.clone() for i in s.shown_prs() if i.id == 104]
+    for status in [PrStatus.active, PrStatus.completed, PrStatus.abandoned] {
+        s.status = status
+        goes(mut s, [.Change { prefs: Prefs { prAuthor: .Some(sam[0].clone()), ..s.prefs.clone() } }])
+        assert tray_ids(s) == ["104", "105"] && top(s) == "\tnew"
+        goes(mut s, [.Change { prefs: Prefs { prFilters: [.ready], ..s.prefs.clone() } }])
+        assert tray_ids(s) == ["104"]
+        goes(mut s, [.Change { prefs: cleared(s.prefs) }])
+    }
+}
+
 test "the order of the list and what is searched for leave the menu alone, and filters leave the count of the tab alone" {
     let s = one_of_each()
     let all = s.tray_text()

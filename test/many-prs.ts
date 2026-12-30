@@ -130,10 +130,10 @@ export function addManyPrs(ado: ReturnType<typeof createFakeAdo>) {
     add(id, title, by, { creationDate: hoursAgo(150 - id), reviewers: [{ ...me, vote }, asked(id)] });
   }
   for (let id = 20; id < 70; id++) {
-    add(id, `Order screen, part ${id - 19}`, ana, {
+    add(id, `Order screen, part ${id - 19}`, [me, lee, ana, ana, ana][id % 5] ?? ana, {
       status: 'completed',
       creationDate: hoursAgo(1100 - id),
-      closedDate: hoursAgo(1000 - id),
+      closedDate: hoursAgo(id === 25 ? 3 : 1000 - id),
       reviewers: [asked(id === 20 ? 1 : 0, 10)],
     });
   }

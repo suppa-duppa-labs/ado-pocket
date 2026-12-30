@@ -13,7 +13,6 @@ import type {
   MergeStrategy,
   NewComment,
   Place,
-  PrStatus,
   Repo,
   RunKind,
   SpaceState,
@@ -140,7 +139,7 @@ export function createApp(deps: Deps) {
   });
 
   app.get('/api/prs', async (c) => {
-    const status = (c.req.query('status') ?? 'active') as PrStatus;
+    const { status = 'active', author, before, beforeId } = c.req.query();
     if (status === 'active') {
       return c.json({
         prs: await watcher.list(),
@@ -149,27 +148,29 @@ export function createApp(deps: Deps) {
         project,
       });
     }
-    const skip = Number(c.req.query('skip') ?? 0);
-    const [me, repos, prs] = await Promise.all([
+    if (status !== 'completed' && status !== 'abandoned') throw bad('That is not a status');
+    const after = before ? { closedAt: Date.parse(before), id: Number(beforeId) } : undefined;
+    if (after && Number.isNaN(after.closedAt + after.id)) throw bad('That is not a place in the list');
+    const [me, repos, { prs, more }] = await Promise.all([
       api.whoAmI(),
       api.repositories(),
-      api.listPrs(status, PAGE_SIZE, skip),
+      api.closedPrs({ status, author: author && guid(author, 'person'), after }, PAGE_SIZE),
     ]);
     await Promise.race([totals.count(prs), Bun.sleep(TOTALS_WITHIN_MS)]);
     return c.json({
       prs: prs.map((pr) => listed(pr, me, repos)),
       refreshedAt: Date.now(),
-      more: prs.length === PAGE_SIZE,
+      more,
       project,
     });
   });
   app.get('/api/prs/search', async (c) => {
-    const { q = '', repos: chosen, before } = c.req.query();
+    const { q = '', repos: chosen, author, before } = c.req.query();
     const [me, repos] = await Promise.all([api.whoAmI(), api.repositories()]);
     const { prs, more, complete } = await search.find(
       q,
       chosen ? chosen.split(',').filter((id) => repos.has(id)) : [...repos.keys()],
-      before ? Number(before) : undefined,
+      { author, before: before ? Number(before) : undefined },
     );
     const drafts = await api.publishable(prs);
     const found: FoundPrs = {

@@ -28,6 +28,7 @@ pub struct Room {
     pub id: str = ""
     pub repos: Vec<str> = []
     pub prFilters: Vec<PrFilter> = []
+    pub prAuthor: Option<Person> = .None
     pub prReviewer: Option<Person> = .None
     pub prTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
@@ -62,6 +63,7 @@ pub struct Prefs {
     pub size: u32 = 100
     pub repos: Vec<str> = []
     pub prFilters: Vec<PrFilter> = []
+    pub prAuthor: Option<Person> = .None
     pub prReviewer: Option<Person> = .None
     pub prTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
@@ -124,7 +126,8 @@ pub enum Ask {
     Invite
     Session
     Repos
-    Prs { status: PrStatus, skip: u64 }
+    /// `after` is the last pull request of those loaded so far, when older ones are to follow it.
+    Prs { status: PrStatus, author: str = "", after: u64 = 0 }
     Find { query: str, more: bool }
     Pr { id: u64 }
     PrRuns { id: u64 }
@@ -325,7 +328,7 @@ pub struct Adding {
 }
 
 pub enum Item {
-    Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false, icon: str = "", space: Option<Space> = .None, end: str = "" }
+    Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false, icon: str = "", space: Option<Space> = .None, who: Option<Person> = .None, end: str = "" }
     Line
 }
 pub struct Menu {
@@ -444,6 +447,9 @@ pub struct State {
     pub over_list: bool = false
     pub completed: Loaded<PrPage> = unloaded<PrPage>()
     pub abandoned: Loaded<PrPage> = unloaded<PrPage>()
+    /// The closed pull requests of one author, and the status and author they are of.
+    pub written: Loaded<PrPage> = unloaded<PrPage>()
+    pub written_by: str = ""
     pub found: Loaded<FoundPrs> = unloaded<FoundPrs>()
     /// The search `found` answers; another than the one typed while its answer is on the way.
     pub found_by: str = ""
@@ -746,6 +752,7 @@ pub enum MenuKind {
     Spaces
     Repos
     Filters
+    Authors
     Reviewers
     Tags
     BoardFilters
@@ -815,7 +822,20 @@ pub fn State.typing(s: State) -> str {
 pub fn State.writes(s: State, area: str) -> bool { s.writing.contains(area) }
 pub fn State.in_repos(s: State, id: str) -> bool { s.prefs.repos.is_empty() || s.prefs.repos.contains(id) }
 
-pub fn State.page(s: State) -> Loaded<PrPage> { match s.status { .active => s.active.clone(), .completed => s.completed.clone(), .abandoned => s.abandoned.clone() } }
+/// What the list shows: with an author chosen those the server knows of, and until it answers the loaded ones.
+pub fn State.page(s: State) -> Loaded<PrPage> {
+    let all = s.everyones(s.status)
+    let author = s.asked_author(s.status)
+    if author.is_empty() { return all }
+    if s.written_by == written_key(s.status, author) && (s.written.value is .Some(_) || !s.written.why.is_empty()) { return s.written.clone() }
+    let .Some(page) = all.value else { return unloaded<PrPage>() }
+    let prs = [pr.clone() for pr in page.prs if pr.author.id == author]
+    if prs.is_empty() { unloaded<PrPage>() } else { Loaded<PrPage> { value: .Some(PrPage { prs }) } }
+}
+pub fn written_key(status: PrStatus, author: str) -> str { "${status_id(status)} $author" }
+/// Whose pull requests the server is asked for. All open ones are loaded, so those need no asking.
+pub fn State.asked_author(s: State, status: PrStatus) -> str { match s.prefs.prAuthor { .Some(who) => if status is .active { "" } else { who.id.clone() }, .None => "" } }
+pub fn State.everyones(s: State, status: PrStatus) -> Loaded<PrPage> { match status { .active => s.active.clone(), .completed => s.completed.clone(), .abandoned => s.abandoned.clone() } }
 
 pub fn my_vote(reviewers: [Reviewer], me: str) -> i64 {
     for r in reviewers { if r.id == me { return r.vote } }

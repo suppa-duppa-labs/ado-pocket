@@ -238,9 +238,10 @@ priv fn upright(look: Look, mut v: ui.View<Msg>, key: str) { v.rect(key, ui.Box 
 priv const MENU_ROW: f32 = 28.0
 
 /// What a menu row needs for all that stands beside its name.
-priv fn room_beside(mut look: Look, space: Option<Space>, end: str) -> f32 needs { Mac } {
+priv fn room_beside(mut look: Look, space: Option<Space>, who: Option<Person>, end: str) -> f32 needs { Mac } {
     let w: f32 = if end.is_empty() { 0.0 } else { look.widths.of(end, regular(BODY)) + 16.0 }
     if space is .Some(x) { w += TILE + 8.0 + (if x.azure == "ok" { 0.0 } else { 23.0 }) + (if x.waiting == 0 { 0.0 } else { look.widths.of("${x.waiting}", semibold(SMALL)) + 19.0 }) }
+    if who is .Some(_) { w += TILE + 8.0 }
     w
 }
 
@@ -248,7 +249,7 @@ priv fn draw_menu(mut look: Look, mut v: ui.View<Msg>, menu: Menu) needs { Mac }
     let p = look.p
     let (wide, tall): (f32, f32) = (150.0, 12.0)
     let ticks = false
-    for it in menu.items { match it { .Do { label, checked, space, end, .. } => { wide = std.num.max(wide, look.widths.of(label, regular(BODY)) + room_beside(mut look, space, end)); tall += MENU_ROW; if checked is .Some(_) { ticks = true } }, .Line => tall += 9.0 } }
+    for it in menu.items { match it { .Do { label, checked, space, who, end, .. } => { wide = std.num.max(wide, look.widths.of(label, regular(BODY)) + room_beside(mut look, space, who, end)); tall += MENU_ROW; if checked is .Some(_) { ticks = true } }, .Line => tall += 9.0 } }
     wide = std.num.min(wide + (if ticks { 58.0 } else { 36.0 }), 420.0)
     let below = menu.at.y + menu.at.h + 4.0
     let (under, over) = (v.height() - 8.0 - below, menu.at.y - 12.0)
@@ -265,7 +266,7 @@ priv fn draw_menu(mut look: Look, mut v: ui.View<Msg>, menu: Menu) needs { Mac }
             for i in 0..menu.items.len() {
                 match menu.items[i] {
                     .Line => v.col("line$i", ui.Box { w: .Fill, h: .Fixed(9.0), justify: .Center }) { mut v => rule(look, mut v, "rule") }
-                    .Do { label, checked, danger, off, icon, space, end, .. } => {
+                    .Do { label, checked, danger, off, icon, space, who, end, .. } => {
                         let style = v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(if off { clear() } else if danger { p.danger } else { p.accent }), pressed_bg: .Some(if off { clear() } else { p.accent_hover }), color: .Some(if off { p.faint } else if danger { p.bad } else { p.text }), hover_color: .Some(if off { p.faint } else { p.on_accent }), radius: 5.0 })
                         v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(MENU_ROW), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
                             v.on_click(.Choose { at: i })
@@ -273,8 +274,9 @@ priv fn draw_menu(mut look: Look, mut v: ui.View<Msg>, menu: Menu) needs { Mac }
                             let ink = if off { p.faint } else if on { p.on_accent } else if danger { p.bad } else { p.text }
                             if ticks { if checked == .Some(true) { symbol(mut v, "tick", "check", 14.0, ink) } else { v.spacer("tick", .Fixed(16.0), .Fixed(14.0)) } }
                             if space is .Some(x) { space_tile(mut v, "tile", x, TILE) }
+                            if who is .Some(x) { avatar(mut look, mut v, "who", x, TILE) }
                             if !icon.is_empty() { v.row("icon", ui.Box { w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center }) { mut v => symbol(mut v, "sign", icon, 14.0, ink) } }
-                            fit(mut v, "label", look.widths.cut(label, regular(BODY), wide - (if ticks { 56.0 } else { 32.0 }) - room_beside(mut look, space, end)), regular(BODY), ink)
+                            fit(mut v, "label", look.widths.cut(label, regular(BODY), wide - (if ticks { 56.0 } else { 32.0 }) - room_beside(mut look, space, who, end)), regular(BODY), ink)
                             if space is .Some(x) {
                                 if x.azure != "ok" { symbol(mut v, "expired", "alert-fill", 13.0, if on { p.on_accent } else { p.warn }) }
                                 if x.waiting > 0 && checked != .Some(true) { count(look, mut v, "waits", x.waiting, on) }
