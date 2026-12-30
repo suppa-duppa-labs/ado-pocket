@@ -2815,3 +2815,42 @@ test "every state of a pull request has a shape of its own" {
         for j in 0..i { assert shapes[i] != shapes[j] }
     }
 }
+
+priv fn waiting_at(s: State, path: str) -> Vec<Call> {
+    let out: Vec<Call> = []
+    for r in s.net.out { if r.path == path { if r.ask is .Done { call } { out.push(call.clone()) } } }
+    out
+}
+
+test "an answer closes only the sheet it was asked from" {
+    let s = showing(5, APPROVED)
+    handle(mut s, .Open { sheet: .AddTag { pr: 5 } })
+    s.call(Call { method: "POST", path: "/api/prs/5/labels", then: .CloseSheet })
+    let call = waiting_at(s, "/api/prs/5/labels")[0].clone()
+    handle(mut s, .Close)
+    handle(mut s, .Open { sheet: .EditPr { pr: 5 } })
+    comes(mut s, .Done { call }, 200, "{\"ok\":true}")
+    assert s.sheets.len() == 1 && s.sheets[0] is .EditPr { .. }
+
+    s.call(Call { method: "PATCH", path: "/api/prs/5", then: .CloseSheet })
+    let saved = waiting_at(s, "/api/prs/5")[0].clone()
+    handle(mut s, .Open { sheet: .Settings })
+    comes(mut s, .Done { call: saved }, 200, "{\"ok\":true}")
+    assert s.sheets.len() == 1 && s.sheets[0] is .Settings
+}
+
+test "a pull request or run that is made after its form was closed leaves what is written since" {
+    for (path, then) in [("/api/prs", Then.OpenPr), ("/api/pipelines/1/runs", Then.OpenRun)] {
+        let s = showing(5, APPROVED)
+        handle(mut s, .Open { sheet: if then is .OpenPr { .NewPr { repo: "app", draft: false } } else { .NewRun { pipeline: 1, ref: "", values: std.Map.new<str, str>() } } })
+        s.call(Call { method: "POST", path: path.clone(), then: then.clone() })
+        let call = waiting_at(s, path)[0].clone()
+        handle(mut s, .Close)
+        handle(mut s, .Open { sheet: .EditPr { pr: 5 } })
+        write_in(mut s, "description", "Half a thought")
+        comes(mut s, .Done { call }, 200, "{\"id\":9}")
+        assert s.sheets.len() == 1 && s.sheets[0] is .EditPr { .. }
+        assert s.area("description") == "Half a thought"
+        assert s.pr is .Some(p) && p.id == 5
+    }
+}

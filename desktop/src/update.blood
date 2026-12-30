@@ -12,6 +12,7 @@ pub fn State.say(mut s: State, text: str, bad: bool = false) {
 pub fn State.call(mut s: State, move call: Call) {
     let key = "${call.method} ${call.path}"
     if s.busy.contains(key) { return }
+    s.asked_from.insert(key.clone(), s.sheets.len())
     s.busy.push(key)
     if s.deed_of(call) is .Some(deed) { call.n = s.did(deed.clone()) }
     let body = if call.body.is_empty() { "{}" } else { call.body.clone() }

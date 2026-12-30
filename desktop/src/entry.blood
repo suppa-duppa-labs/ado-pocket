@@ -171,8 +171,15 @@ pub fn ask_access_token(mut s: State) {
 pub fn sign_in_again(mut s: State, account: str) {
     let .Some(a) = s.login_at(account) else { return }
     s.adding = Adding { step: .Token, account: account.clone(), again: true }
+    s.forget_closed()
     s.sheets.push(.AddSpace)
     if a.kind != "token" { microsoft(mut s, account, "") }
+}
+
+/// Runs before another sheet takes the place of one that was closed while its answer was still to come.
+pub fn State.forget_closed(mut s: State) {
+    let there = s.sheets.len()
+    s.asked_from.retain({ _, n => n <= there })
 }
 
 /// Closes the sheet on top, and ends what was going on in it.

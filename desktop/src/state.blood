@@ -533,6 +533,8 @@ pub struct State {
     pub edge_from: f32 = 0.0
     pub uploading: Vec<str> = []
     pub busy: Vec<str> = []
+    /// How many sheets there were when a call was made, so its answer closes the one it was made from and no other.
+    pub asked_from: Map<str, u64> = std.Map.new<str, u64>()
     /// Drafts that show as published while Azure DevOps is still being asked.
     pub publishing: Vec<u64> = []
     pub menu: Option<Menu> = .None
