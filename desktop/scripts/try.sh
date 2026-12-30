@@ -303,7 +303,9 @@ within 20 asked pullRequests/103/commits
 sleep 3
 picture link-cold
 
-changes() { [ "$(grep -c "^PATCH .*workitems/" "$seen/asked.log")" -ge "$1" ]; }
+count_changes() { grep -c "^PATCH .*workitems/" "$seen/asked.log" || true; }
+earlier=$(count_changes)
+changes() { [ "$(count_changes)" -ge "$((earlier + $1))" ]; }
 keys() { osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; }
 keys 3
 within 10 asked teamsettings/iterations
@@ -323,11 +325,19 @@ keys z
 within 10 changes 3
 sleep 1
 picture board-back
-edit() { osascript -e "tell application \"System Events\" to tell process \"ADO Pocket\" to click menu item \"$1\" of menu 1 of menu bar item \"Edit\" of menu bar 1"; }
-edit Redo
+open_edit() {
+  osascript -e 'tell application "System Events" to tell process "ADO Pocket" to click menu bar item "Edit" of menu bar 1'
+  sleep 1
+}
+choose_edit() { osascript -e "tell application \"System Events\" to tell process \"ADO Pocket\" to click menu item \"$1\" of menu 1 of menu bar item \"Edit\" of menu bar 1"; }
+open_edit
+picture edit-menu
+choose_edit Redo
 within 10 changes 4
 sleep 1
-edit Undo
+picture board-again
+open_edit
+choose_edit Undo
 within 10 changes 5
 sleep 1
 picture board-back-again
