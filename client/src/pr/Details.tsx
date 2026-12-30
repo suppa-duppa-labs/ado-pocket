@@ -133,7 +133,8 @@ export function Additions({ pr, tagsFirst }: { pr: PrDetail; tagsFirst: boolean 
   const act = usePrAction(pr.id);
   const [adding, setAdding] = useKept<Adding>(`adding/${pr.id}`, null);
   const open = pr.status === 'active';
-  const close = () => setAdding(null);
+  // A sheet says so only after it faded out, and by then another one can be open.
+  const closes = (it: Adding) => () => setAdding((now) => (now === it ? null : now));
   const items = (
     <Section key="items" title="Work items" onAdd={pr.canEdit ? () => setAdding('item') : undefined}>
       <ul className="items">
@@ -213,12 +214,12 @@ export function Additions({ pr, tagsFirst }: { pr: PrDetail; tagsFirst: boolean 
       {adding === 'person' && (
         <PeopleSheet
           exclude={[pr.author, ...pr.reviewers]}
-          onClose={close}
+          onClose={closes('person')}
           onPick={(p) => act('PUT', `/reviewers/${p.id}`, { required: false })}
         />
       )}
-      {adding === 'item' && <WorkItemSheet pr={pr} onClose={close} />}
-      {adding === 'label' && <TagSheet pr={pr} onClose={close} />}
+      {adding === 'item' && <WorkItemSheet pr={pr} onClose={closes('item')} />}
+      {adding === 'label' && <TagSheet pr={pr} onClose={closes('label')} />}
     </>
   );
 }
