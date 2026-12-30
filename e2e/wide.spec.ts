@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { drawnAt, expect, test } from './app';
+import { drawnAt, expect, prefer, test } from './app';
 
 const WIDE = { width: 2100, height: 1000 };
 const NARROW = { width: 1440, height: 1000 };
@@ -16,11 +16,7 @@ const openFile = (page: Page, name: string) =>
   files(page).locator('.file-row', { hasText: name }).getByRole('link').click();
 const topOf = async (el: Locator) => (await drawnAt(el)).y;
 const SIDES = ['left', 'right'] as const;
-const placed = (page: Page, side: (typeof SIDES)[number]) =>
-  page.addInitScript((talkSide) => {
-    const prefs = JSON.parse(localStorage.getItem('prefs') ?? '{}');
-    localStorage.setItem('prefs', JSON.stringify({ ...prefs, talkSide }));
-  }, side);
+const placed = (page: Page, side: (typeof SIDES)[number]) => prefer(page, { talkSide: side });
 
 /** The columns from left to right, as they are drawn and as Tab and find go through them. */
 async function columns(page: Page) {
@@ -47,7 +43,7 @@ async function place(page: Page, side: 'Left' | 'Right') {
   await expect(sheet).toHaveCount(0);
 }
 
-const widthOf = async (page: Page) => Math.round((await drawnAt(talk(page))).width);
+const widthOf = async (page: Page, column = talk(page)) => Math.round((await drawnAt(column)).width);
 async function dragTalk(page: Page, by: number) {
   const { x, y, width } = await drawnAt(talk(page));
   const edge = (await columns(page))[1] === 'talk' ? x + width - 1 : x;
@@ -55,6 +51,32 @@ async function dragTalk(page: Page, by: number) {
   await page.mouse.down();
   await page.mouse.move(edge + by, y + 300, { steps: 4 });
   await page.mouse.up();
+}
+
+async function dragRight(page: Page, column: Locator, by: number) {
+  const { x, width } = await drawnAt(column);
+  await page.mouse.move(x + width - 1, 500);
+  await page.mouse.down();
+  await page.mouse.move(x + width - 1 + by, 500, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** In the changes and the conversation, besides code that scrolls by itself. */
+async function expectNothingCutOff(page: Page) {
+  const found = await page.locator('.work, .talk').evaluateAll((all) =>
+    all.flatMap((column) => {
+      const { left, right } = column.getBoundingClientRect();
+      const outside = [...column.querySelectorAll('*')].filter((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || el.closest('.diff .ln, .resizer')) return false;
+        return box.right > right + 1 || box.left < left - 1;
+      });
+      const head = [...column.querySelectorAll('.diff-head > *')].map((el) => el.getBoundingClientRect());
+      const overlaps = head.some((box, i) => i > 0 && box.left < (head[i - 1]?.right ?? 0) - 1);
+      return [...outside.map((el) => el.outerHTML.slice(0, 80)), ...(overlaps ? ['the header'] : [])];
+    }),
+  );
+  expect(found).toEqual([]);
 }
 
 const section = (page: Page, name: string) => talk(page).locator('.detail', { hasText: name });
@@ -244,7 +266,7 @@ for (const side of SIDES) {
   });
 }
 
-test('the conversation is as wide as it was dragged on either side, and leaves the changes their room', async ({
+test('the conversation is as wide as it was dragged on either side, also in a smaller window', async ({
   app,
 }) => {
   const page = await app.open('/pr/101');
@@ -261,15 +283,110 @@ test('the conversation is as wide as it was dragged on either side, and leaves t
   for (const side of ['Right', 'Left'] as const) {
     await page.setViewportSize(WIDE);
     await place(page, side);
-    await page.setViewportSize({ ...WIDE, width: 1700 });
-    await expect.poll(width).toBe(1700 - 280 - 310 - 700);
     await page.setViewportSize({ ...WIDE, width: 1650 });
-    await expect.poll(width).toBe(360);
+    await expect.poll(() => widthOf(page, work(page))).toBe(1650 - 280 - 310 - 500);
+    expect(await width()).toBe(500);
     await page.setViewportSize({ ...WIDE, width: 1649 });
     await expect(work(page)).toBeHidden();
     expect(await columns(page)).toEqual(['lists', 'files', 'talk']);
   }
 });
+
+test('a conversation that was never dragged leaves the changes 700, also after a click on its edge', async ({
+  app,
+}) => {
+  const page = await app.open('/pr/101');
+  for (const [across, width] of [
+    [2100, 640],
+    [1700, 410],
+    [1650, 360],
+  ] as const) {
+    await page.setViewportSize({ ...WIDE, width: across });
+    await expect.poll(() => widthOf(page)).toBe(width);
+    await dragTalk(page, 0);
+    expect(await widthOf(page)).toBe(width);
+  }
+  await page.setViewportSize(WIDE);
+  await expect.poll(() => widthOf(page)).toBe(640);
+});
+
+for (const side of SIDES) {
+  for (const split of [false, true]) {
+    test(`the conversation on the ${side} is dragged until the changes ${split ? 'side by side' : 'in one column'} are 480 wide`, async ({
+      app,
+      page,
+    }) => {
+      const across = 2420;
+      const most = across - 280 - 520 - 480;
+      const wider = side === 'left' ? 1 : -1;
+      await page.setViewportSize({ width: across, height: 1000 });
+      await prefer(page, { talkSide: side, split, filesWidth: 520 });
+      await app.open(VALUES);
+      await expect(work(page).locator('.ln').first()).toBeVisible();
+
+      const { x, width } = await drawnAt(talk(page));
+      const edge = side === 'left' ? x + width - 1 : x;
+      await page.mouse.move(edge, 500);
+      await page.mouse.down();
+      for (const [by, shown] of [
+        [200, 840],
+        [450, 1090],
+        [900, most],
+        [470, 1110],
+        [900, most],
+      ] as const) {
+        await page.mouse.move(edge + by * wider, 500, { steps: 3 });
+        expect(await widthOf(page)).toBe(shown);
+      }
+      await page.mouse.up();
+      expect(await widthOf(page, work(page))).toBe(480);
+      await expectNothingCutOff(page);
+
+      await dragTalk(page, -30 * wider);
+      expect(await widthOf(page)).toBe(most - 30);
+      await dragTalk(page, 300 * wider);
+      await page.reload();
+      await expect(work(page)).toBeVisible();
+      await expect.poll(() => widthOf(page)).toBe(most);
+
+      await page.setViewportSize({ width: 1900, height: 1000 });
+      await expect.poll(() => widthOf(page)).toBe(1900 - 280 - 520 - 480);
+      expect(await widthOf(page, work(page))).toBe(480);
+      await expectNothingCutOff(page);
+      await page.setViewportSize({ width: 3400, height: 1000 });
+      await expect.poll(() => widthOf(page)).toBe(most);
+      await dragTalk(page, 1500 * wider);
+      expect(await widthOf(page)).toBe(3400 - 280 - 520 - 480);
+      expect(await placeOfAdditions(page)).toBe('beside');
+    });
+  }
+
+  test(`the list and the files are dragged beside a wide conversation on the ${side}`, async ({
+    app,
+    page,
+  }) => {
+    await prefer(page, { talkSide: side, talkAsked: 1010 });
+    await app.open('/pr/101');
+    await expect(work(page)).toBeVisible();
+    const list = page.locator('.lists');
+    const tree = page.locator('.column:has([aria-label="Files"])');
+    const widths = async () => [
+      await widthOf(page, list),
+      await widthOf(page, talk(page)),
+      await widthOf(page, tree),
+      await widthOf(page, work(page)),
+    ];
+    await expect.poll(widths).toEqual([280, 1010, 310, 500]);
+    await dragRight(page, list, 100);
+    expect(await widths()).toEqual([380, 930, 310, 480]);
+    await dragRight(page, tree, 150);
+    expect(await widths()).toEqual([380, 780, 460, 480]);
+    await dragRight(page, tree, -190);
+    expect(await widths()).toEqual([380, 970, 270, 480]);
+    await dragRight(page, list, -100);
+    expect(await widths()).toEqual([280, 1010, 270, 540]);
+  });
+}
 
 test('a reply is the same text in the changes and in the conversation', async ({ app }) => {
   const page = await app.open(VALUES);

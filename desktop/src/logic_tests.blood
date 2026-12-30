@@ -2375,8 +2375,15 @@ test "the conversation gets its own column only where the changes keep enough ro
     assert s.talk_room(2100.0) == 640.0
     s.prefs.listOpen = false
     assert s.talk_room(1440.0) == 429.0
-    s.prefs.talkAsked = 960
-    assert s.talk_room(3000.0) == 960.0
+}
+
+test "a conversation dragged wide leaves the changes 480, and is beside them from the same window on" {
+    let s = signed_in()
+    s.prefs.talkAsked = 4000
+    assert s.talk_room(3000.0) == 3000.0 - 281.0 - 311.0 - 480.0
+    assert s.talk_room(1652.0) == 580.0 && s.talk_room(1652.7) == 580.0 && s.talk_room(1651.0) == 0.0
+    s.prefs.talkAsked = 500
+    assert s.talk_room(3000.0) == 500.0 && s.talk_room(1652.0) == 500.0
 }
 
 test "a width dragged in an earlier version stays, and the one it saved for everyone does not" {
@@ -2425,11 +2432,11 @@ priv fn dragged(s: State, x: f32) -> u32 { s.drag_talk(x, 2100.0).talkAsked }
 
 test "the edge of the conversation is dragged towards the files or the changes" {
     let s = signed_in()
-    assert dragged(s, 720.0) == 440 && dragged(s, 820.0) == 540 && dragged(s, 300.0) == 360 && dragged(s, 1900.0) == 960
+    assert dragged(s, 720.0) == 440 && dragged(s, 820.0) == 540 && dragged(s, 300.0) == 360 && dragged(s, 1900.0) == 1028
     s.prefs.listOpen = false
     assert dragged(s, 539.0) == 540
     s.prefs.talkSide = .right
-    assert dragged(s, 1660.0) == 440 && dragged(s, 1560.0) == 540 && dragged(s, 2000.0) == 360 && dragged(s, 300.0) == 960
+    assert dragged(s, 1660.0) == 440 && dragged(s, 1560.0) == 540 && dragged(s, 2000.0) == 360 && dragged(s, 300.0) == 1309
 }
 
 test "the files follow the pointer also while the conversation before them gives way" {

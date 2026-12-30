@@ -58,6 +58,13 @@ export const reached = (page: Page, column: string) =>
     column,
   );
 
+/** Has the page start with these settings, on every load. */
+export const prefer = (page: Page, prefs: Record<string, unknown>) =>
+  page.addInitScript((set) => {
+    const kept = JSON.parse(localStorage.getItem('prefs') ?? '{}');
+    localStorage.setItem('prefs', JSON.stringify({ ...kept, ...set }));
+  }, prefs);
+
 /** Where something is once a frame is drawn: before that the app may still have to put it back. */
 export const drawnAt = (el: Locator) =>
   el.evaluate(

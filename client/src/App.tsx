@@ -104,7 +104,16 @@ import { isFirstNew } from './storage';
 import { takeKept, useKept, useKeptPlace, useKeptRef } from './turning';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
 import { Edge } from './ui/Edge';
-import { useBeside, useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
+import {
+  LEAST_TALK,
+  USUAL_DIFF,
+  useBeside,
+  useLow,
+  useMinuteTick,
+  usePhone,
+  usePresses,
+  useRoomy,
+} from './ui/hooks';
 import { KeepShown } from './ui/KeepShown';
 import { Menu, RowMenu } from './ui/Menu';
 import { NavBar } from './ui/NavBar';
@@ -735,26 +744,34 @@ function ReadingScreen({ id, reading, here }: { id: number; reading: Reading; he
 const COLUMNS = {
   listWidth: { least: 270, most: 560 },
   filesWidth: { least: 270, most: 560 },
-  talkAsked: { least: 360, most: 960 },
+  talkAsked: { least: LEAST_TALK, most: Number.POSITIVE_INFINITY },
 };
 const USUAL_TALK = 640;
+const LEAST_DIFF = 480;
 
-/** `side` is where the column is of what its edge is dragged into. */
-function useResize(name: keyof typeof COLUMNS, side: TalkSide = 'left') {
+/** `side` is where the column is of what its edge is dragged into, and `roomNow` how wide it can be there. */
+function useResize(
+  name: keyof typeof COLUMNS,
+  side: TalkSide = 'left',
+  roomNow = () => Number.POSITIVE_INFINITY,
+) {
   const { least, most } = COLUMNS[name];
   const grows = side === 'left' ? 1 : -1;
   const prefs = usePrefs();
-  const [width, setWidth] = useState(Math.max(least, prefs[name] ?? USUAL_TALK));
-  const latest = useRef(width);
+  const [asked, setAsked] = useState(prefs[name]);
+  const latest = useRef(asked);
+  const width = Math.max(least, asked ?? USUAL_TALK);
   const hold = (column: HTMLElement) => {
     const share = scaled(1);
     const shown = column.getBoundingClientRect().width / share;
     const before = latest.current;
-    const initial = Math.min(before, shown);
+    const initial = Math.min(width, shown);
+    const widest = Math.min(most, roomNow());
     return {
       moved: (by: number) => {
-        latest.current = Math.min(most, Math.max(least, initial + (grows * by) / share));
-        setWidth(latest.current);
+        if (by === 0 && latest.current === before) return;
+        latest.current = Math.max(least, Math.min(widest, initial + (grows * by) / share));
+        setAsked(latest.current);
       },
       ended: () => {
         if (latest.current !== before) setPrefs({ [name]: latest.current });
@@ -763,6 +780,7 @@ function useResize(name: keyof typeof COLUMNS, side: TalkSide = 'left') {
   };
   return {
     width: `calc(${rem(width)} + var(--left))`,
+    isDragged: asked !== null,
     handle: <Edge onHold={hold} />,
   };
 }
@@ -911,7 +929,6 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const [peek, setPeek] = useState(false);
   const list = useResize('listWidth');
   const side = useResize('filesWidth');
-  const talk = useResize('talkAsked', talkSide);
   const prQuery = usePr(route.pr);
   const runQuery = useRun(under.run);
   const pr = prQuery.data;
@@ -930,6 +947,11 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const showList = opened === null || (roomy ? listOpen : peek);
   const [main, setMain] = useState<HTMLElement | null>(null);
   const [files, setFiles] = useState<HTMLElement | null>(null);
+  const talk = useResize(
+    'talkAsked',
+    talkSide,
+    () => ((main?.clientWidth ?? 0) - (files?.offsetWidth ?? 0)) / scaled(1) - LEAST_DIFF,
+  );
   const isWide = useBeside(main, files);
   const widened = useRef<number | null>(null);
   if (isWide) widened.current = route.pr;
@@ -1016,7 +1038,12 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
       className="talk"
       aria-label="Conversation"
       data-covered={!onTalk || undefined}
-      style={{ '--asked': talk.width } as CSSProperties}
+      style={
+        {
+          '--asked': talk.width,
+          '--least-diff': rem(talk.isDragged ? LEAST_DIFF : USUAL_DIFF),
+        } as CSSProperties
+      }
       onPointerDown={() => setPeek(false)}
     >
       {besides && talk.handle}

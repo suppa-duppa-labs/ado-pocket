@@ -38,8 +38,9 @@ export function useRoomy(bar: RefObject<HTMLElement | null>) {
   return useSyncExternalStore(subscribe, () => usableWidth() >= 11 * size);
 }
 
-const LEAST_DIFF = 700;
-const LEAST_TALK = 360;
+/** What the changes keep beside a conversation that was never dragged. */
+export const USUAL_DIFF = 700;
+export const LEAST_TALK = 360;
 
 /** Whether the conversation and the changes both fit in `main`, next to the files. */
 export function useBeside(main: HTMLElement | null, files: HTMLElement | null): boolean {
@@ -57,7 +58,7 @@ export function useBeside(main: HTMLElement | null, files: HTMLElement | null): 
     () =>
       main !== null &&
       files !== null &&
-      main.clientWidth - files.offsetWidth >= scaled(LEAST_DIFF + LEAST_TALK),
+      main.clientWidth - files.offsetWidth >= scaled(USUAL_DIFF + LEAST_TALK),
   );
 }
 export const useTouch = () => useMedia('(hover: none)');
