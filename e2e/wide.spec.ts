@@ -195,6 +195,7 @@ test('changing the side keeps what was open, read, selected and written', async 
   await read.locator('.markdown p').last().selectText();
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   const code = work(page).locator('.diff-scroll');
+  await expect(code.locator('.ln').first()).toBeVisible();
   const scrolled = () =>
     code.evaluate((el) => {
       el.scrollTo(0, 120);

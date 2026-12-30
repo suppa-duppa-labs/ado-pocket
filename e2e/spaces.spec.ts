@@ -475,8 +475,9 @@ test('says only in its own space that a sign-in expired, and recovers there', as
   await switchTo(page, TAIL);
   await expect(listed(page, TAILSPIN)).toBeVisible();
   await switchTo(page, NORTH);
-  await several.expire('tailspin', AS_KIM);
   await spaceSwitch(page).click();
+  await expect(rowOf(page, TAIL)).toBeVisible();
+  await several.expire('tailspin', AS_KIM);
   await expect(rowOf(page, TAIL).getByLabel('Sign-in expired')).toBeVisible();
   await expect(rowOf(page, NORTH).getByLabel('Sign-in expired')).toHaveCount(0);
   await rowOf(page, NORTH).click();

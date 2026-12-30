@@ -4,6 +4,7 @@ priv const FORM: f32 = 480.0
 priv const SMALL_FORM: f32 = 400.0
 priv const LARGE_FORM: f32 = 620.0
 priv const SHEET_EDGE: f32 = 18.0
+pub const SHEET_BODY: str = "sheet-body"
 
 pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     if s.sheets.is_empty() { return }
@@ -12,7 +13,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
     if sheet is .Picture { .. } { v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_gallery(mut look, mut v, s) }; return }
     let q = look.p
     let (title, wide) = s.heading(sheet)
-    let foot = !(sheet is .Settings | .Shortcuts | .Phone | .People { .. } | .LinkItem { .. } | .AddTag { .. } | .AddSpace | .Space { .. })
+    let foot = !(sheet is .Settings | .Shortcuts | .WhatsNew { .. } | .Phone | .People { .. } | .LinkItem { .. } | .AddTag { .. } | .AddSpace | .Space { .. })
     v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let pin: Option<Pin> = if sheet is .Settings { s.pin } else { .None }
         let dim = ui.Color.srgb(0u8, 0u8, 0u8, if pin is .Some(_) { 0.0 } else { 0.5 })
@@ -32,6 +33,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
                 }
                 if !(sheet is .TurnOnNotifications | .Sure { .. }) {
                     rule(look, mut v, "head-line")
+                    look.spots.insert(SHEET_BODY.clone(), v.scope_id().child("body"))
                     v.scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: most - (if foot { 99.0 } else { 46.0 }) }) { mut v => v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets.all(SHEET_EDGE) }) { mut v => sheet_body(mut look, mut v, s, sheet, wide - 2.0 - 2.0 * SHEET_EDGE) } }
                 }
                 if foot {
@@ -48,6 +50,7 @@ priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
         .Settings => ("Settings", FORM)
         .Shortcuts => ("Keyboard shortcuts", FORM)
         .Phone => ("Phone", SMALL_FORM)
+        .WhatsNew { .. } => ("What's new", FORM)
         .AddSpace => (s.adding.title(), SMALL_FORM)
         .Space { id } => (match s.space_at(id) { .Some(x) => x.name.clone(), .None => "" }, SMALL_FORM)
         .TurnOnNotifications => ("Turn on notifications?", SMALL_FORM)
@@ -73,6 +76,7 @@ priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, 
         .Settings => settings(mut look, mut v, s, room)
         .Shortcuts => shortcuts_sheet(look, mut v, s)
         .Phone => phone_sheet(mut look, mut v, s)
+        .WhatsNew { news } => news_sheet(mut look, mut v, s, news, room)
         .AddSpace => add_steps(mut look, mut v, s, 320.0)
         .Space { id } => space_sheet(mut look, mut v, s, id)
         .Merge { strategy, delete_source, transition, .. } => merge_form(mut look, mut v, s, strategy, delete_source, transition, room)
@@ -297,7 +301,7 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
         switch_row(look, mut v, "menu-bar", "Menu bar icon", was.menuBar, .Change { prefs: Prefs { menuBar: !was.menuBar, ..was.clone() } })
     }
     if s.tied.is_empty() && !s.organizations().is_empty() {
-        v.col("links", boxed(look, mut v)) { mut v => switch_row(look, mut v, "here", "Open Azure DevOps links here", s.links_here, .TurnLinks { on: !s.links_here }, !(s.linking is .Not)); browser_rows(look, mut v, s) }
+        v.col("links", boxed(look, mut v)) { mut v => links_row(look, mut v, s) }
     }
     v.col("look", boxed(look, mut v)) { mut v =>
         v.row("text-size", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
@@ -345,6 +349,7 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
     v.col("app", boxed(look, mut v)) { mut v =>
         v.row("version", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
             fit(mut v, "label", "Version ${s.version}", regular(BODY), p.text)
+            if !s.news.is_empty() { button(look, mut v, "news", "What's new", .Plain, .Open { sheet: .WhatsNew { news: s.news.clone() } }, .Hug) }
             if s.tied.is_empty() { button(look, mut v, "look", "Check for updates", .Plain, .CheckUpdate, .Hug, s.curious) }
         }
         if s.phase is .In && !s.is_local() {

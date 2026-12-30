@@ -260,6 +260,20 @@ test('changed spaces and a new version arrive by themselves, and so does turning
   await chat.locator('#other').click();
   await expect.poll(links.opened).toHaveLength(before + 1);
 
+  await links.keep({ patterns: [] });
+  await expect(async () => {
+    await chat.goto('https://chat.example/');
+    await chat.locator('#other').click();
+    await chat.waitForURL(/globex/, { timeout: 1000 });
+  }).toPass();
+  await links.shows('globex');
+  await expect(async () => {
+    await chat.goto('https://chat.example/');
+    const until = (await links.opened()).length;
+    await chat.locator('#other').click();
+    await expect.poll(links.opened, { timeout: 1000 }).toHaveLength(until + 1);
+  }).toPass();
+
   const extensions = await context.newPage();
   await extensions.goto('chrome://extensions/');
   await expect(extensions.locator('extensions-item')).toHaveCount(1);

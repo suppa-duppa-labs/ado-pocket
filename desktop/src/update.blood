@@ -30,6 +30,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .FocusAt { id } { c.focus(id); return }
     let (toasts, searches, steps) = (s.toasts.len(), s.searches, s.trail.steps)
     let course = course_of(m)
+    if is_touch(m) { s.touched = s.clock.now }
     let wanted: Option<str> = if m is .Type { name, text } { if name == "find" || name == "item" { .Some(text.clone()) } else { .None } } else { .None }
     handle(mut s, move m)
     s.lay_beside()
@@ -75,7 +76,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Updated { ok, why } => updated(mut s, ok, why)
         .Clicked { path } => clicked(mut s, path)
         .Window { focused } => {
-            if focused && !s.focused { s.orders.push(.Permission { ask: false }); if s.sheets.find_index({ x => x is .Settings }) is .Some(_) { s.orders.push(.ReadLinks); s.orders.push(.ReadBrowsers) } }
+            if focused && !s.focused { s.orders.push(.Permission { ask: false }); s.orders.push(.ReadLinks) }
             s.focused = focused
             if !focused { s.let_go(.None); s.rekey(.Stop) }
         }
@@ -88,8 +89,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .PermissionSettings => { s.prefs.toldBlocked = true; s.orders.push(.PermissionSettings) }
         .TurnLinks { on } => s.orders.push(.TurnLinks { on })
         .ReadBrowsers => s.orders.push(.ReadBrowsers)
-        .TurnBrowser { id, on } => s.orders.push(.TurnBrowser { id: id.clone(), on })
-        .GuideBrowser { id } => s.orders.push(.GuideBrowser { id: id.clone() })
+        .JoinBrowser => s.orders.push(.JoinBrowser { more: true })
         .GuideClosed => s.guiding = .None
         .Errand { step, ok, text } => s.orders.push(.ErrandCame { step, ok, text: text.clone() })
         .FocusAt { .. } => {}
@@ -213,7 +213,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .CloseMenu => s.menu = .None
         .Choose { at } => choose(mut s, at)
         .Exclude { at } => exclude(mut s, at)
-        .Open { sheet } => { s.menu = .None; s.pin = .None; if sheet is .Settings { s.orders.push(.ReadLinks); s.orders.push(.ReadBrowsers) }; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
+        .Open { sheet } => { s.menu = .None; s.pin = .None; if sheet is .Settings { s.orders.push(.ReadLinks) }; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
         .Swap { sheet } => { let _ = s.sheets.try_pop(); s.sheets.push(sheet.clone()) }
         .Close => s.shut()
         .CloseAll => while !s.sheets.is_empty() { s.shut() }
@@ -296,6 +296,7 @@ pub fn handle(mut s: State, move m: Msg) {
             use_repo(mut s, id)
         }
         .UsePipeline { id } => { let _ = s.sheets.try_pop(); s.sheets.push(.NewRun { pipeline: id, ref: "", values: std.Map.new<str, str>() }); use_pipeline(mut s, id, "") }
+        .OfferNews => offer_news(mut s)
         .SkipUpdate => if s.upgrade is .Ready { version, .. } { s.prefs.skipped = version.clone(); s.upgrade = .None }
     }
 }

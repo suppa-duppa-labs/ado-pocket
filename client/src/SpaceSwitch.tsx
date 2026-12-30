@@ -10,7 +10,7 @@ import { rem } from './size';
 import { useSpace } from './space';
 import { spaceClient } from './spaces';
 import { usePhone, useTouch } from './ui/hooks';
-import { type MenuItem, openMenu } from './ui/Menu';
+import { type MenuItem, MenuRows, openMenu } from './ui/Menu';
 
 export const showSpace = (space: Pick<Space, 'id' | 'home'>) => spaceClient(space).navigation.show();
 
@@ -72,28 +72,23 @@ export function Switching({ spaces }: { spaces: Space[] }) {
   return useSyncExternalStore(subscribe, () => adding) && <AddSpace onClose={() => setAdding(false)} />;
 }
 
-type SwitchProps = { place: 'toolbar' | 'tab-bar' | 'nav-bar' };
+type RowsProps = { current: Space['id']; onDone: () => void };
 
-/** The space on screen and the way to the others, once there are others. */
-export function SpaceSwitch({ place }: SwitchProps) {
-  const { id } = useSpace();
+function SpaceRows({ current, onDone }: RowsProps) {
   const phone = usePhone();
   const touch = useTouch();
   const { spaces = [], manages = false } = useEntrance().data ?? {};
   const { shortcuts } = usePrefs();
-  const current = spaces.find((s) => s.id === id);
-  if (!current || spaces.length < 2) return null;
-  const waiting = spaces.reduce((n, s) => (s === current ? n : n + s.waiting), 0);
   const items: MenuItem[] = [
     ...spaces.map((space, i) => ({
       key: space.id,
       label: space.label,
       icon: <SpaceTile space={space} size={phone ? 28 : 20} />,
-      checked: space === current,
+      checked: space.id === current,
       end: (
         <>
           {space.azure === 'expired' && <AlertFillIcon className="tone-warn" aria-label="Sign-in expired" />}
-          {space !== current && space.waiting > 0 && <span className="count">{space.waiting}</span>}
+          {space.id !== current && space.waiting > 0 && <span className="count">{space.waiting}</span>}
           {!touch && <SpaceKeys command={spaceCommand(i)} own={shortcuts} />}
         </>
       ),
@@ -103,13 +98,28 @@ export function SpaceSwitch({ place }: SwitchProps) {
       ? (['divider', { label: 'Add space', icon: <PlusIcon />, onSelect: () => setAdding(true) }] as const)
       : []),
   ];
+  return <MenuRows items={items} onDone={onDone} />;
+}
+
+type SwitchProps = { place: 'toolbar' | 'tab-bar' | 'nav-bar' };
+
+/** The space on screen and the way to the others, once there are others. */
+export function SpaceSwitch({ place }: SwitchProps) {
+  const { id } = useSpace();
+  const phone = usePhone();
+  const { spaces = [] } = useEntrance().data ?? {};
+  const current = spaces.find((s) => s.id === id);
+  if (!current || spaces.length < 2) return null;
+  const waiting = spaces.reduce((n, s) => (s === current ? n : n + s.waiting), 0);
   return (
     <button
       type="button"
       className={{ toolbar: 'toolbar-button pick', 'tab-bar': undefined, 'nav-bar': 'icon-button' }[place]}
       aria-label={`Space: ${current.label}`}
       aria-haspopup="menu"
-      onClick={(e: MouseEvent<HTMLElement>) => openMenu('Spaces', items, e.currentTarget)}
+      onClick={(e: MouseEvent<HTMLElement>) =>
+        openMenu('Spaces', (onDone) => <SpaceRows current={id} onDone={onDone} />, e.currentTarget)
+      }
     >
       <SpaceTile space={current} size={phone ? 24 : 18} />
       {place !== 'nav-bar' && (

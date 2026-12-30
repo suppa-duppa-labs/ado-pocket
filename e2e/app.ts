@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { readNews } from '../scripts/read-news';
 import type { Space } from '../shared/types';
 
 type Write = { method: string; path: string; body: Record<string, unknown> };
@@ -118,11 +119,20 @@ export const test = base.extend<{
   app: App;
   several: Controls;
   many: boolean;
+  /** Whether the device knows all that is new; without it the popup about that can cover the page. */
+  told: boolean;
   macApp: MacApp;
   problems: string[];
 }>({
+  told: [true, { option: true }],
   problems: [
-    async ({ page }, use) => {
+    async ({ page, told }, use) => {
+      const known = (await readNews()).map((n) => n.id);
+      if (told)
+        await page.addInitScript((ids) => {
+          if (window.origin === 'null') return;
+          if (!localStorage.getItem('news')) localStorage.setItem('news', JSON.stringify(ids));
+        }, known);
       const problems: string[] = [];
       page.on('pageerror', (e) => problems.push(e.message));
       await use(problems);

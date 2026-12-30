@@ -47,6 +47,7 @@ import { NoSpace } from './dialogs/AddSpace';
 import { EditPr, NewPr, type NewPrSeed } from './dialogs/PrForms';
 import { Settings } from './dialogs/Settings';
 import { TurnOnNotifications } from './dialogs/TurnOnNotifications';
+import { NewsPrompt } from './dialogs/WhatsNew';
 import { refreshEntrance, useEntrance } from './entrance';
 import { FollowPr, FollowRun } from './Follow';
 import { ago, plural, since } from './format';
@@ -340,6 +341,7 @@ function Workspace({ me }: { me: Person }) {
       {pr && dialog === 'edit' && <EditPr pr={pr} onClose={close} />}
       {pr && dialog === 'merge' && <MergeSheet pr={pr} onClose={close} />}
       {pr && dialog === 'review' && <ReviewSheet pr={pr} myVote={myVote(pr, me)} onClose={close} />}
+      <NewsPrompt />
     </>
   );
 }

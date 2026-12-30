@@ -13,6 +13,7 @@ pub extern service Mac {
     fn dark() -> i32 = "pocket_dark"
     fn still() -> i32 = "pocket_still"
     fn image(bytes: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "pocket_image"
+    fn frame(bytes: [u8], at: u32, mut w: u32, mut h: u32, mut ms: u32) -> i32 = "pocket_frame"
     fn pixels(mut out: [u8]) = "pocket_pixels"
     fn drag_areas(left: f32, left_width: f32, right: f32, right_width: f32, height: f32) = "pocket_drag_areas"
     fn file(name: [u8], mut out: [u8]) -> i32 = "pocket_file"
@@ -37,8 +38,10 @@ pub extern service Mac {
     fn finicky(mut out: [u8]) -> i32 = "pocket_finicky"
     fn browser(mut out: [u8]) -> i32 = "pocket_browser"
     fn tray(menu: [u8]) = "pocket_tray"
-    /// 2 when a configuration of Finicky opens these addresses, one a line, in this app, 1 when not all, and 0 when it cannot be read.
+    /// 2 when a configuration of Finicky opens these addresses, one a line, in this app, 3 when only some, 1 when none, and 0 when it cannot be read.
     fn finicky_opens(text: [u8], urls: [u8]) -> i32 = "pocket_finicky_opens"
+    /// The identifier of the browser that a configuration of Finicky opens everything else in; empty when that cannot be told.
+    fn finicky_passes_to(text: [u8], mut out: [u8]) -> i32 = "pocket_finicky_passes_to"
     fn finicky_install(url: [u8], digest: [u8], version: [u8], old: [u8], aside: [u8]) = "pocket_finicky_install"
     fn make_default(browser: [u8]) = "pocket_make_default"
     fn finicky_start(ready: [u8]) = "pocket_finicky_start"
@@ -132,6 +135,19 @@ pub fn decode_image(bytes: [u8], most: u32) -> Option<Pixels> needs { Mac } {
     .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64(), density: density.to_f32() })
 }
 
+/// Turns to the frame that is due, the first one again after the last.
+pub fn Film.turn(mut f: Film, now: i64) -> Option<Pixels> needs { Mac } {
+    let (w, h, ms): (u32, u32, u32) = (0, 0, 0)
+    let frames = Mac.frame(f.data, f.at.to_u32(), mut w, mut h, mut ms)
+    if frames == 0 { return .None }
+    let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+    Mac.pixels(mut rgba)
+    f.frames = frames.to_u64()
+    f.at = (f.at + 1) % f.frames
+    f.until = now + ms.to_i64()
+    .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64() })
+}
+
 pub fn qr_code(text: str, most: u32) -> Option<Pixels> needs { Mac } {
     let side: u32 = 0
     if Mac.qr(text, most, mut side) == 0 { return .None }
@@ -165,6 +181,12 @@ pub fn see_browsers(home: str) -> Seen needs { Mac } {
     let (all, live): (Vec<u8>, Vec<u8>) = (std.Vec.filled(1024, 0u8), std.Vec.filled(4096, 0u8))
     let (n, m) = (Mac.browsers(browser_ids(), mut all), Mac.joined("$home/browsers", mut live))
     Seen { browsers: std.text.from_utf8_lossy(all[0..n.to_u64()]), joined: std.text.from_utf8_lossy(live[0..m.to_u64()]) }
+}
+
+pub fn browser_in(text: str) -> str needs { Mac } {
+    let out: Vec<u8> = std.Vec.filled(256, 0u8)
+    let n = Mac.finicky_passes_to(text, mut out)
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
 }
 
 priv fn default_browser() -> str needs { Mac } {

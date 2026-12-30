@@ -397,6 +397,26 @@ static CGImageRef drawing_of(NSData *data, uint32_t most) {
     return image ? CGImageRetain(image) : NULL;
 }
 
+static int keep_pixels(CGImageRef image, uint32_t *w, uint32_t *h) {
+    size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+    NSMutableData *out = [NSMutableData dataWithLength:iw * ih * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(out.mutableBytes, iw, ih, 8, iw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!c) return 0;
+    CGContextDrawImage(c, CGRectMake(0, 0, iw, ih), image);
+    CGContextRelease(c);
+    uint8_t *p = out.mutableBytes;
+    for (size_t i = 0; i < iw * ih; i++, p += 4) {
+        if (p[3] == 0 || p[3] == 255) continue;
+        for (int k = 0; k < 3; k++) p[k] = (uint8_t)MIN(255, (p[k] * 255 + p[3] / 2) / p[3]);
+    }
+    g_pixels = out;
+    *w = (uint32_t)iw;
+    *h = (uint32_t)ih;
+    return 1;
+}
+
 int32_t pocket_image(const uint8_t *bytes, uint64_t len, uint32_t most, uint32_t *w, uint32_t *h) {
     @autoreleasepool {
         g_pixels = nil;
@@ -408,27 +428,31 @@ int32_t pocket_image(const uint8_t *bytes, uint64_t len, uint32_t most, uint32_t
             image = drawing_of(data, most);
         }
         if (!image) return 0;
-        size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
-        NSMutableData *out = [NSMutableData dataWithLength:iw * ih * 4];
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef c = CGBitmapContextCreate(out.mutableBytes, iw, ih, 8, iw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(space);
-        if (!c) {
-            CGImageRelease(image);
-            return 0;
-        }
-        CGContextDrawImage(c, CGRectMake(0, 0, iw, ih), image);
-        CGContextRelease(c);
+        int kept = keep_pixels(image, w, h);
         CGImageRelease(image);
-        uint8_t *p = out.mutableBytes;
-        for (size_t i = 0; i < iw * ih; i++, p += 4) {
-            if (p[3] == 0 || p[3] == 255) continue;
-            for (int k = 0; k < 3; k++) p[k] = (uint8_t)MIN(255, (p[k] * 255 + p[3] / 2) / p[3]);
+        return kept ? density : 0;
+    }
+}
+
+/// Keeps one frame of a moving picture for pocket_pixels, says how long it stays, and returns how many there are.
+int32_t pocket_frame(const uint8_t *bytes, uint64_t len, uint32_t at, uint32_t *w, uint32_t *h, uint32_t *ms) {
+    @autoreleasepool {
+        g_pixels = nil;
+        NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+        if (!source) return 0;
+        int32_t frames = 0;
+        CGImageRef image = CGImageSourceCreateImageAtIndex(source, at, NULL);
+        if (image) {
+            NSDictionary *about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, at, NULL));
+            // ImageIO names no key for this in AVIF, and uses the same text for every format.
+            double seconds = [about[(id)kCGImagePropertyAVISDictionary][(id)kCGImagePropertyAPNGUnclampedDelayTime] doubleValue];
+            *ms = (uint32_t)MAX(20, seconds * 1000);
+            if (keep_pixels(image, w, h)) frames = (int32_t)CGImageSourceGetCount(source);
+            CGImageRelease(image);
         }
-        g_pixels = out;
-        *w = (uint32_t)iw;
-        *h = (uint32_t)ih;
-        return density;
+        CFRelease(source);
+        return frames;
     }
 }
 
@@ -837,36 +861,67 @@ int32_t pocket_browser(uint8_t *out, uint64_t cap) {
     return app ? hand_out([NSBundle bundleWithURL:app].bundleIdentifier, out, cap) : 0;
 }
 
-// Follows validateConfig and openUrl in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+// Follows validateConfig, openUrl and resolveBrowser in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+static JSContext *finicky_read(NSString *config) {
+    JSContext *js = [JSContext new];
+    [js evaluateScript:@"var module = {}, finicky = Object.fromEntries(['matchHostnames', 'matchDomains', 'getBattery', 'notify', 'getModifierKeys', 'getSystemInfo', 'getPowerInfo', 'isAppRunning'].map((name) => [name, () => () => ({})]));"];
+    NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^(export default |module\\.exports = )" options:NSRegularExpressionAnchorsMatchLines error:nil];
+    [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
+    [js evaluateScript:@"var adoPocketOpener = { name: '', bundleId: '', path: '' }, adoPocketAddress = (href) => {"
+        "const [, host, pathname, search, hash] = /^https:\\/\\/([^/]+)([^?#]*)([^#]*)(.*)/.exec(href);"
+        "const old = { username: '', password: '', host, protocol: 'https', pathname, search: search.slice(1), hash: hash.slice(1) };"
+        "return { href, host, hostname: host, pathname, protocol: 'https:', search, hash, port: '', origin: 'https://' + host, toString: () => href, urlString: href, url: old, opener: adoPocketOpener };"
+        "};"];
+    return js.exception ? nil : js;
+}
+
 int32_t pocket_finicky_opens(const uint8_t *text, uint64_t len, const uint8_t *urls, uint64_t urls_len) {
     @autoreleasepool {
-        JSContext *js = [JSContext new];
-        [js evaluateScript:@"var module = {}, finicky = Object.fromEntries(['matchHostnames', 'matchDomains', 'getBattery', 'notify', 'getModifierKeys', 'getSystemInfo', 'getPowerInfo', 'isAppRunning'].map((name) => [name, () => () => ({})]));"];
-        NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^(export default |module\\.exports = )" options:NSRegularExpressionAnchorsMatchLines error:nil];
-        NSString *config = text_of(text, len);
-        [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
-        if (js.exception) return 0;
+        JSContext *js = finicky_read(text_of(text, len));
+        if (!js) return 0;
         js[@"adoPocketAsked"] = [text_of(urls, urls_len) componentsSeparatedByString:@"\n"];
         JSValue *found = [js evaluateScript:@"(() => {"
-            "const config = adoPocketRead, options = config.options || {};"
+            "const config = adoPocketRead, options = config.options || {}, opener = adoPocketOpener;"
             "const list = (l) => l === undefined || Array.isArray(l);"
             "const browser = (b) => b === null || typeof b === 'string' || typeof b === 'function' || typeof b === 'object' && typeof b.name === 'string';"
             "if (!browser(config.defaultBrowser) || !list(config.handlers) || !list(config.rewrite) || !list(options.urlShorteners)) return 0;"
             "if (!(config.handlers || []).every((h) => h.match !== undefined && browser(h.browser))) return 0;"
-            "const opener = { name: '', bundleId: '', path: '' };"
             "const glob = (m) => new RegExp('^' + (/^[a-z]+:/i.test(m) ? '' : 'https?://') + m.replace(/[.+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\*/g, '.*') + '$', 'i');"
             "const comes = (href) => {"
-            "const [, host, pathname, search, hash] = /^https:\\/\\/([^/]+)([^?#]*)([^#]*)(.*)/.exec(href);"
-            "const old = { username: '', password: '', host, protocol: 'https', pathname, search: search.slice(1), hash: hash.slice(1) };"
-            "const url = { href, host, hostname: host, pathname, protocol: 'https:', search, hash, port: '', origin: 'https://' + host, toString: () => href, urlString: href, url: old, opener };"
+            "const url = adoPocketAddress(href);"
             "const hits = (m) => Array.isArray(m) ? m.some(hits) : typeof m === 'string' ? m !== '' && glob(m).test(href) : m instanceof RegExp ? m.test(href) : m(url, { opener }) === true;"
             "const first = (config.handlers || []).find((h) => hits(h.match));"
             "const to = first && (typeof first.browser === 'function' ? first.browser(url, { opener }) : first.browser);"
             "return [to, to && to.name].includes('io.github.suppa-duppa-labs.ado-pocket');"
             "};"
-            "return adoPocketAsked.map(comes).every((c) => c) ? 2 : 1;"
+            "const come = adoPocketAsked.filter(comes).length;"
+            "return come === adoPocketAsked.length ? 2 : come ? 3 : 1;"
             "})()"];
         return js.exception ? 0 : found.toInt32;
+    }
+}
+
+// Finicky takes the name, the identifier or the path of an app, and a profile after the name.
+static NSString *browser_named(NSString *name) {
+    if ([name containsString:@"/"]) return [NSBundle bundleWithPath:name.stringByExpandingTildeInPath].bundleIdentifier ?: @"";
+    for (NSURL *app in [NSWorkspace.sharedWorkspace URLsForApplicationsToOpenURL:[NSURL URLWithString:@"https://example.com"]]) {
+        NSBundle *bundle = [NSBundle bundleWithURL:app];
+        NSString *file = app.lastPathComponent;
+        for (NSString *known in @[ bundle.bundleIdentifier ?: @"", file, file.stringByDeletingPathExtension, bundle.infoDictionary[@"CFBundleName"] ?: @"", bundle.infoDictionary[@"CFBundleDisplayName"] ?: @"" ])
+            if (known.length && [known caseInsensitiveCompare:name] == NSOrderedSame) return bundle.bundleIdentifier ?: @"";
+    }
+    return [name containsString:@"."] ? name : @"";
+}
+
+int32_t pocket_finicky_passes_to(const uint8_t *text, uint64_t len, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        JSContext *js = finicky_read(text_of(text, len));
+        JSValue *named = [js evaluateScript:@"(() => {"
+            "const { defaultBrowser } = adoPocketRead;"
+            "const to = typeof defaultBrowser === 'function' ? defaultBrowser(adoPocketAddress('https://example.com/'), { opener: adoPocketOpener }) : defaultBrowser;"
+            "return typeof to === 'string' ? to.split(':')[0] : to && typeof to.name === 'string' ? to.name : '';"
+            "})()"];
+        return !js || js.exception ? 0 : hand_out(browser_named(named.toString), out, cap);
     }
 }
 
@@ -1550,10 +1605,15 @@ static PocketGuide *g_guide;
     }
     clock = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
 }
+- (void)leave {
+    panel.delegate = nil;
+    [clock invalidate];
+    [panel close];
+}
 - (void)windowWillClose:(NSNotification *)notification {
     [clock invalidate];
+    if (!done) post(EventGuide, 0, 0, nil);
     if (g_guide == self) g_guide = nil;
-    post(EventGuide, 0, 0, nil);
 }
 @end
 
@@ -1592,11 +1652,9 @@ static PocketGuide *guide_for(NSString *browser, NSString *page, NSString *path,
 }
 
 void pocket_guide(const uint8_t *browser, uint64_t browser_len, const uint8_t *page, uint64_t page_len, const uint8_t *folder, uint64_t folder_len, int32_t drops, int32_t on_left) {
-    PocketGuide *old = g_guide, *g = guide_for(text_of(browser, browser_len), text_of(page, page_len), text_of(folder, folder_len), drops != 0, on_left != 0);
+    PocketGuide *g = guide_for(text_of(browser, browser_len), text_of(page, page_len), text_of(folder, folder_len), drops != 0, on_left != 0);
+    [g_guide leave];
     g_guide = g;
-    old->panel.delegate = nil;
-    [old->clock invalidate];
-    [old->panel close];
     NSRect screen = (main_window().screen ?: NSScreen.mainScreen).visibleFrame;
     [g->panel setFrameOrigin:NSMakePoint(NSMaxX(screen) - g->panel.frame.size.width - 24, NSMinY(screen) + 24)];
     [g->panel orderFrontRegardless];
