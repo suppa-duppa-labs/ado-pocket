@@ -51,7 +51,12 @@ function holdDown(scroller: Element): Hold | null {
   }
   const edge = () => scroller.getBoundingClientRect().top + scroller.clientTop;
   const shown = firstShown(scroller, edge());
-  if (!shown) return null;
+  if (!shown) {
+    const { scrollTop } = scroller;
+    return () => {
+      scroller.scrollTop = scrollTop;
+    };
+  }
   const from = shown.getBoundingClientRect();
   const passed = (edge() - from.top) / from.height;
   return () => {
@@ -102,17 +107,23 @@ export function holdWhile(again: () => void, done = () => {}): () => void {
   return stop;
 }
 
+/** Puts what is at the edge of each of them that is scrolled back there. */
+export function placesIn(scrollers: Iterable<Element>): Hold {
+  const holds = [...scrollers].flatMap((el) => {
+    if (el.scrollTop <= 0 && el.scrollLeft <= 0) return [];
+    return [holdDown(el), holdAcross(el)].filter((hold) => hold !== null);
+  });
+  return () => {
+    for (const again of holds) again();
+  };
+}
+
 let release = () => {};
 
 /** Makes a change to the size, and keeps what is at the edge of everything that scrolls where it is. */
 export function keepingPlaces(change: () => void) {
-  const holds = [...document.querySelectorAll('#root :not([role="tablist"])')].flatMap((el) => {
-    if (el.scrollTop <= 0 && el.scrollLeft <= 0) return [];
-    return [holdDown(el), holdAcross(el)].filter((hold) => hold !== null);
-  });
+  const hold = placesIn(document.querySelectorAll('#root :not([role="tablist"])'));
   release();
   change();
-  release = holdWhile(() => {
-    for (const again of holds) again();
-  });
+  release = holdWhile(hold);
 }

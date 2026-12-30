@@ -5,7 +5,7 @@ import type { Entrance } from '../../../shared/types';
 import { addPasskey } from '../auth';
 import { call, useEntrance } from '../entrance';
 import { needsInstall, useNotifications } from '../notifications';
-import { isDark, setPrefs, type Theme, usePrefs } from '../prefs';
+import { isDark, setPrefs, type TalkSide, type Theme, usePrefs } from '../prefs';
 import { SpaceTile } from '../SpaceSwitch';
 import { SIZES } from '../size';
 import { forgetEverything } from '../spaces';
@@ -20,6 +20,10 @@ const appearances: { value: Theme; label: string }[] = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+];
+const sides: { value: TalkSide; label: string }[] = [
+  { value: 'left', label: 'Left' },
+  { value: 'right', label: 'Right' },
 ];
 
 export async function signOut() {
@@ -78,6 +82,17 @@ export function Settings({ onClose }: { onClose: () => void }) {
             onChange={(theme) => setPrefs({ theme })}
           />
         </div>
+        {!phone && (
+          <div className="row">
+            <span>Conversation</span>
+            <Segmented
+              label="Conversation"
+              value={prefs.talkSide}
+              options={sides}
+              onChange={(talkSide) => setPrefs({ talkSide })}
+            />
+          </div>
+        )}
         <div className="theme-picks" role="radiogroup" aria-label="Theme">
           {colorThemes.map(({ id, name }) => (
             <ThemePick

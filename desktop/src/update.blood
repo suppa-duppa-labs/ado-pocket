@@ -121,7 +121,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Rested { step } => if step == s.trail.steps { s.trail.passing = false }
         .OpenTicket { id } => open_ticket(mut s, id)
         .CloseTicket => s.ticket = .None
-        .Pressing { on } => s.keeps = if on { s.typing() } else { "" }
+        .Pressing { on, from } => { s.keeps = if on { s.typing() } else { "" }; s.edge_from = from }
         .TicketWidth { to } => s.prefs.ticketWidth = to
         .WidestTicket { from, room } => toggle_widest(mut s, from, room)
         .ShowTalk => s.orders.push(.ShowTalk)
@@ -303,9 +303,19 @@ priv fn State.choose_shown(mut s: State) {
     edit(mut s.trail.at, { mut at => at.file = file.clone() })
 }
 
+priv fn State.list_room(s: State) -> f32 { if s.prefs.listOpen { s.prefs.listWidth.to_f32() + 1.0 } else { 0.0 } }
+
+/// The settings after the edge between the conversation and what is next to it is dragged to `x`.
+pub fn State.drag_talk(s: State, x: f32, across: f32) -> Prefs {
+    let wide = if s.prefs.talkSide is .left { x + 1.0 - s.list_room() } else { across - x }
+    Prefs { talkWidth: std.f32.round(std.num.clamp(wide, LEAST_TALK, WIDEST_TALK)).to_u32(), ..s.prefs.clone() }
+}
+
+pub fn State.drag_files(s: State, x: f32) -> Prefs { Prefs { filesWidth: std.f32.round(std.num.clamp(x - s.edge_from, 240.0, 520.0)).to_u32(), ..s.prefs.clone() } }
+
 /// The room for the conversation next to the changes, 0 when that would leave too little of them.
 pub fn State.talk_room(s: State, across: f32) -> f32 {
-    let room = across - s.prefs.filesWidth.to_f32() - 1.0 - (if s.prefs.listOpen { s.prefs.listWidth.to_f32() + 1.0 } else { 0.0 })
+    let room = across - s.prefs.filesWidth.to_f32() - 1.0 - s.list_room()
     if room < LEAST_DIFF + LEAST_TALK { 0.0 } else { std.f32.round(std.num.clamp(s.prefs.talkWidth.to_f32(), LEAST_TALK, room - LEAST_DIFF)) }
 }
 

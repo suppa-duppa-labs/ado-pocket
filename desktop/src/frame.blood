@@ -202,38 +202,44 @@ priv fn columns(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     let list = s.prefs.listWidth.to_f32()
     let side = s.prefs.filesWidth.to_f32()
     let shows = s.prefs.listOpen || !has
+    let beside = if s.section is .prs { s.beside(look) } else { 0.0 }
+    let first = beside > 0.0 && s.prefs.talkSide is .left
     let room = v.width() - (if shows { list + 1.0 } else { 0.0 }) - (if has { side + 1.0 } else { 0.0 })
     v.stack("columns", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("three", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if shows {
                 v.col("list", ui.Box { w: .Fixed(list), h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v => draw_list(mut look, mut v, s, list) }
-                v.rect("line-a", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.line) }) })
+                upright(look, mut v, "line-a")
             }
+            if first { draw_talk_column(mut look, mut v, s, beside - 1.0); upright(look, mut v, "line-c") }
             if has {
                 v.col("side", ui.Box { w: .Fixed(side), h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
                     if s.section is .prs { draw_files(mut look, mut v, s, side) } else if s.run is .Some(r) { draw_stages(mut look, mut v, s, r) }
                 }
-                v.rect("line-b", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.line) }) })
-                v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg), clip_children: true }) }) { mut v =>
-                    if s.section is .prs { draw_pr(mut look, mut v, s, room) } else if s.run is .Some(r) { draw_run(mut look, mut v, s, r, room) }
-                }
+                upright(look, mut v, "line-b")
+                if s.section is .prs {
+                    if s.has_work() { draw_work_column(mut look, mut v, s, room - beside) } else { draw_talk_column(mut look, mut v, s, room) }
+                    if beside > 0.0 && !first { upright(look, mut v, "line-c"); draw_talk_column(mut look, mut v, s, beside - 1.0) }
+                } else if s.run is .Some(r) { v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg), clip_children: true }) }) { mut v => draw_run(mut look, mut v, s, r, room) } }
             } else { v.rect("nothing", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.alt) }) }) }
         }
         if shows { handle_at(mut v, "resize-a", list - 3.0, { x => .Change { prefs: Prefs { listWidth: std.f32.round(std.num.clamp(x, 220.0, 440.0)).to_u32(), ..s.prefs.clone() } } }) }
         if has {
-            let from = if shows { list + 1.0 } else { 0.0 }
-            handle_at(mut v, "resize-b", from + side - 3.0, { x => .Change { prefs: Prefs { filesWidth: std.f32.round(std.num.clamp(x - from, 240.0, 520.0)).to_u32(), ..s.prefs.clone() } } })
+            let start = if shows { list + 1.0 } else { 0.0 }
+            let from = start + (if first { beside } else { 0.0 })
+            handle_at(mut v, "resize-b", from + side - 3.0, { x => .Change { prefs: s.drag_files(x) } }, .None, from)
             let across = v.width()
-            let beside = s.beside(look)
-            if beside > 0.0 { handle_at(mut v, "resize-c", across - beside - 3.0, { x => .Change { prefs: Prefs { talkWidth: std.f32.round(std.num.clamp(across - x, LEAST_TALK, WIDEST_TALK)).to_u32(), ..s.prefs.clone() } } }) }
+            if beside > 0.0 { handle_at(mut v, "resize-c", (if first { from - 1.0 } else { across - beside }) - 3.0, { x => .Change { prefs: s.drag_talk(x, across) } }) }
         }
     }
 }
 
-pub fn handle_at(mut v: ui.View<Msg>, key: str, x: f32, moved: |f32| -> Msg, twice: Option<Msg> = .None) {
+priv fn upright(look: Look, mut v: ui.View<Msg>, key: str) { v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
+
+pub fn handle_at(mut v: ui.View<Msg>, key: str, x: f32, moved: |f32| -> Msg, twice: Option<Msg> = .None, from: f32 = 0.0) {
     v.row(key, ui.Box { w: .Fixed(x + HANDLE), h: .Fill, pad: inset(x, 0.0, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
         v.rect("grip", ui.Box { w: .Fixed(HANDLE), h: .Fill, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear()) }) })
-        v.on_drag { e => match e.kind { .Move => if e.x != e.start_x { .Some(moved(e.rect.x + 3.0 + e.x - e.start_x)) } else { .None }, .Start => .Some(.Pressing { on: true }), _ => .Some(.Pressing { on: false }) } }
+        v.on_drag { e => match e.kind { .Move => if e.x != e.start_x { .Some(moved(e.rect.x + 3.0 + e.x - e.start_x)) } else { .None }, .Start => .Some(.Pressing { on: true, from }), _ => .Some(.Pressing { on: false }) } }
         if twice is .Some(msg) { v.on_input { move e => match e.kind { .Down { button: .Left, clicks: 2 } => .Send(msg.clone()), _ => .Pass } } }
         v.decorative()
     }

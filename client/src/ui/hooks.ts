@@ -41,19 +41,23 @@ export function useRoomy(bar: RefObject<HTMLElement | null>) {
 const LEAST_DIFF = 700;
 const LEAST_TALK = 360;
 
-export function useBeside(main: HTMLElement | null): boolean {
+/** Whether the conversation and the changes both fit in `main`, next to the files. */
+export function useBeside(main: HTMLElement | null, files: HTMLElement | null): boolean {
   usePrefs();
   const subscribe = useCallback(
     (fn: () => void) => {
       const observer = new ResizeObserver(fn);
-      if (main) observer.observe(main);
+      for (const el of [main, files]) if (el) observer.observe(el);
       return () => observer.disconnect();
     },
-    [main],
+    [main, files],
   );
   return useSyncExternalStore(
     subscribe,
-    () => main !== null && main.clientWidth >= scaled(LEAST_DIFF + LEAST_TALK),
+    () =>
+      main !== null &&
+      files !== null &&
+      main.clientWidth - files.offsetWidth >= scaled(LEAST_DIFF + LEAST_TALK),
   );
 }
 export const useTouch = () => useMedia('(hover: none)');

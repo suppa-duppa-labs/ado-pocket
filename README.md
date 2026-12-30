@@ -23,6 +23,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
   What somebody else changed since stays as it is.
 - One field that finds any pull request of the project by number, title, author, branch, repository or address.
 - Diffs with comments, replies, votes and viewed files.
+- In a wide window, the conversation beside the changes, on the left or on the right.
 - The changed files in their folders or as a list, with the lines of each, and without the test files when you want.
 - The rest of the repository while you review: open a whole file, or search files and code.
 - Suggested changes as a small diff, applied to the branch with one button.

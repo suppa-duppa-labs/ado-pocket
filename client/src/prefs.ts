@@ -7,6 +7,7 @@ import { SpaceContext } from './space';
 import type { SpaceStorage } from './storage';
 
 export type Theme = 'system' | 'light' | 'dark';
+export type TalkSide = 'left' | 'right';
 export type Prefs = {
   theme: Theme;
   colors: ThemeId;
@@ -22,6 +23,7 @@ export type Prefs = {
   listWidth: number;
   filesWidth: number;
   talkWidth: number;
+  talkSide: TalkSide;
   ticketWidth: number | null;
   askedAboutNotifications: boolean;
 };
@@ -60,6 +62,7 @@ const defaults: Prefs = {
   listWidth: 280,
   filesWidth: 310,
   talkWidth: 440,
+  talkSide: 'left',
   ticketWidth: null,
   askedAboutNotifications: false,
 };

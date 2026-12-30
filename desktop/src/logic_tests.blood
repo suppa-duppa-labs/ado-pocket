@@ -2202,6 +2202,44 @@ test "the conversation gets its own column only where the changes keep enough ro
     assert s.talk_room(3000.0) == 760.0
 }
 
+test "the conversation is on the left until it is put on the right, also with the settings of an earlier version" {
+    let text = std.json.encode<Prefs>(Prefs { talkWidth: 500 })
+    let old = read_prefs(text.replace(",\"talkSide\":\"left\"", ""))
+    assert text.contains("talkSide") && old == Prefs { talkWidth: 500 } && old.talkSide is .left
+    assert read_prefs(std.json.encode<Prefs>(Prefs { talkSide: .right, ..old })).talkSide is .right
+}
+
+test "putting the conversation on the other side leaves everything open, and gives it the same room" {
+    let s = beside_talk(5)
+    goes(mut s, [.OpenFile { path: "c" }, .Write { area: "reply:5:7", first: "Half", talk: true }])
+    let (room, stops) = (s.talk_room(2100.0), s.trail.back.len())
+    goes(mut s, [.Change { prefs: Prefs { talkSide: .right, ..s.prefs.clone() } }])
+    assert file_shown(s) == "c" && s.writes("reply:5:7") && s.area("reply:5:7") == "Half"
+    assert s.apart && s.talk_room(2100.0) == room && s.trail.back.len() == stops
+}
+
+priv fn dragged(s: State, x: f32) -> u32 { s.drag_talk(x, 2100.0).talkWidth }
+
+test "the edge of the conversation is dragged towards the files or the changes" {
+    let s = signed_in()
+    assert dragged(s, 720.0) == 440 && dragged(s, 820.0) == 540 && dragged(s, 300.0) == 360 && dragged(s, 1900.0) == 760
+    s.prefs.listOpen = false
+    assert dragged(s, 539.0) == 540
+    s.prefs.talkSide = .right
+    assert dragged(s, 1660.0) == 440 && dragged(s, 1560.0) == 540 && dragged(s, 2000.0) == 360 && dragged(s, 300.0) == 760
+}
+
+test "the files follow the pointer also while the conversation before them gives way" {
+    let s = signed_in()
+    let across: f32 = 1700.0
+    let from = 281.0 + s.talk_room(across)
+    handle(mut s, .Pressing { on: true, from })
+    for by in [10.0f32, 20.0, 30.0] {
+        handle(mut s, .Change { prefs: s.drag_files(from + 310.0 + by) })
+        assert s.prefs.filesWidth.to_f32() == 310.0 + by && s.talk_room(across) == 408.0 - by
+    }
+}
+
 test "text selected in the log of a run is copied beside its pull request too" {
     let step = Step { id: "x", name: "Test", log: .Some(7), errors: [], state: .failed }
     let stage = Stage { ref: "a", name: "Build", state: .failed, attempt: 1, jobs: [Job { id: "j", name: "Job", steps: [step], state: .failed }] }
