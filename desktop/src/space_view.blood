@@ -62,7 +62,7 @@ pub fn space_items(s: State) -> Vec<Item> {
     let items: Vec<Item> = []
     for i in 0..s.spaces.len() {
         let x = s.spaces[i]
-        items.push(.Do { label: x.label.clone(), msg: .GoSpace { id: x.id.clone() }, checked: .Some(x.id == s.net.space), space: .Some(x.clone()), end: if i < 9 { "⌃${i + 1}" } else { "" } })
+        items.push(.Do { label: x.label.clone(), msg: .GoSpace { id: x.id.clone() }, checked: .Some(x.id == s.net.space), space: .Some(x.clone()), end: s.prefs.shown_keys(space_command(i)) })
     }
     if s.manages { items.push(.Line); items.push(.Do { label: "Add space", msg: .Open { sheet: .AddSpace }, icon: "plus" }) }
     items

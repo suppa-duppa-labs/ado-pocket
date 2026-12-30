@@ -65,7 +65,7 @@ pub fn main() -> u8 {
                     run_for(mut t, 40)
                 }
                 "wheel" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_SCROLL.to_u64(), 0, x * 16, y * 16); run_for(mut t, 60) }
-                "key" => { let _ = ui.WindowHost.post_event(w, ui.engine.EV_KEY.to_u64(), y.to_u64(), if c[1].len() == 1 { c[1].byte(0).to_i64() } else { x }, 0); run_for(mut t, 40) }
+                "key" => if t.s.is_recording() { pocket.pressed(mut t.r, mut t.s, if c[1].len() == 1 { c[1].byte(0).to_u64() } else { x.to_u64() }, y.to_u32()); run_for(mut t, 40) } else { let _ = ui.WindowHost.post_event(w, ui.engine.EV_KEY.to_u64(), y.to_u64(), if c[1].len() == 1 { c[1].byte(0).to_i64() } else { x }, 0); run_for(mut t, 40) }
                 "type" => {
                     for ch in rest.chars() { let _ = if ch == ' ' { ui.WindowHost.post_event(w, ui.engine.EV_KEY.to_u64(), 0, 32, 0) } else { ui.WindowHost.post_event(w, ui.engine.EV_TEXT.to_u64(), 0, 0, ch.to_i64()) }; run_for(mut t, 8) }
                     run_for(mut t, 40)

@@ -102,6 +102,7 @@ pub struct Prefs {
     pub talkSide: Side = .left
     /// 0 until it is dragged.
     pub ticketWidth: u32 = 0
+    pub shortcuts: Vec<Shortcut> = []
     pub skipped: str = ""
     /// Someone was told that macOS blocks the notifications, or blocked them just then.
     pub toldBlocked: bool = false
@@ -358,6 +359,7 @@ pub enum MenuOf { Once, Repos, Filters, Authors, Reviewers, Tags, BoardFilters, 
 
 pub enum Sheet {
     Settings
+    Shortcuts
     Phone
     AddSpace
     Space { id: str }
@@ -453,6 +455,7 @@ pub struct State {
     pub section: Section = .prs
     pub trail: Trail = Trail {}
     pub filtering: bool = false
+    pub keyboard: Keyboard = Keyboard {}
     pub finding: bool = false
     pub status: PrStatus = .active
     pub repos: Vec<Repo> = []
@@ -689,6 +692,7 @@ pub enum Msg {
 
     Change { prefs: Prefs }
     Resize { by: i64, button: Option<str> }
+    Rekey { how: Rekey }
     Repo { id: str }
     AllRepos
     OverList { on: bool }

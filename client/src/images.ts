@@ -3,6 +3,7 @@ import 'photoswipe/style.css';
 import { beside, type Size } from './arrange';
 import { openCompare } from './Compare';
 import { coverStatusBar } from './prefs';
+import { pressed } from './pressed';
 import { safeInsets } from './size';
 import type { SpaceClient } from './space';
 
@@ -88,8 +89,9 @@ function addCompareButton(viewer: PhotoSwipe, onClick: () => void) {
     });
   });
   viewer.on('keydown', (e) => {
-    const { key, metaKey, ctrlKey } = e.originalEvent;
-    if (key === 'c' && !metaKey && !ctrlKey) onClick();
+    if (pressed(e.originalEvent) !== 'compare') return;
+    e.preventDefault();
+    onClick();
   });
 }
 

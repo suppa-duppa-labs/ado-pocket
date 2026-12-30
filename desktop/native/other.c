@@ -26,6 +26,8 @@ float pocket_measure(const uint8_t *a, uint64_t len, float size, uint32_t face) 
 void pocket_show(void) {}
 void pocket_stay(void) {}
 void pocket_view_menu(int32_t a, int32_t b, int32_t c) { (void)a, (void)b, (void)c; }
+int32_t pocket_menu_bar(const uint8_t *a, uint64_t b) { (void)a, (void)b; return 1; }
+void pocket_record(int32_t a) { (void)a; }
 void pocket_go_menu(int32_t a, int32_t b) { (void)a, (void)b; }
 void pocket_edit_menu(int32_t a, int32_t b, int32_t c) { (void)a; (void)b; (void)c; }
 void pocket_tray(const uint8_t *a, uint64_t b) { (void)a, (void)b; }

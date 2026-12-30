@@ -178,6 +178,7 @@ pub fn sign_in_again(mut s: State, account: str) {
 /// Closes the sheet on top, and ends what was going on in it.
 pub fn State.shut(mut s: State) {
     let .Some(top) = s.sheets.try_pop() else { return }
+    if top is .Shortcuts { s.rekey(.Stop) }
     if top is .Space { id } { rename(mut s, id) }
     if top is .AddSpace { add_back(mut s) }
 }

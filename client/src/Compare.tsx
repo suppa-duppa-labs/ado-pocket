@@ -3,6 +3,7 @@ import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createRoot } from 'react-dom/client';
 import { arrange, type Size } from './arrange';
 import type { Picture } from './images';
+import { pressed } from './pressed';
 import { scaled } from './size';
 
 const CLOSEST = 8;
@@ -100,7 +101,7 @@ function Compare({ pictures, sizes, first, onSingle, onClose }: Props) {
         onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key !== 'c' || e.metaKey || e.ctrlKey) return;
+        if (pressed(e.nativeEvent) !== 'compare') return;
         e.stopPropagation();
         onSingle(shown[0] ?? 0);
       }}

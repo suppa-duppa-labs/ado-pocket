@@ -10,10 +10,11 @@ import { SpaceTile } from '../SpaceSwitch';
 import { SIZES } from '../size';
 import { forgetEverything } from '../spaces';
 import { Segmented, Switch } from '../ui/bits';
-import { usePhone } from '../ui/hooks';
+import { usePhone, useTouch } from '../ui/hooks';
 import { Sheet } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 import { AddSpace } from './AddSpace';
+import { ShortcutsSheet } from './Shortcuts';
 import { SpaceSheet } from './SpaceSheet';
 
 const appearances: { value: Theme; label: string }[] = [
@@ -35,6 +36,7 @@ export async function signOut() {
 export function Settings({ onClose }: { onClose: () => void }) {
   const entrance = useEntrance().data;
   const phone = usePhone();
+  const touch = useTouch();
   const prefs = usePrefs();
   const push = useNotifications(entrance?.pushKey);
   const [busy, setBusy] = useState(false);
@@ -121,6 +123,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           onChange={(newestFirst) => setPrefs({ newestFirst })}
         />
       </div>
+      {!touch && <ShortcutsRow />}
       <div className="rows">
         {entrance?.signIn === 'passkey' && (
           <button type="button" className="row link" onClick={passkey}>
@@ -158,6 +161,21 @@ function SpaceRows({ entrance }: { entrance: Entrance }) {
       </button>
       {space && <SpaceSheet space={space} entrance={entrance} onClose={() => setOpened(null)} />}
       {adding && <AddSpace onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+function ShortcutsRow() {
+  const [opened, setOpened] = useState(false);
+  return (
+    <div className="rows">
+      <button type="button" className="row" onClick={() => setOpened(true)}>
+        <span>Keyboard shortcuts</span>
+        <span className="row-end tone-muted">
+          <ChevronRightIcon />
+        </span>
+      </button>
+      {opened && <ShortcutsSheet onClose={() => setOpened(false)} />}
     </div>
   );
 }

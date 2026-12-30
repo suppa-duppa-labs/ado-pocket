@@ -1,0 +1,366 @@
+namespace pocket
+
+/// A command with a shortcut. Its keys are written as "ctrl+opt+shift+cmd+c", with the modifiers in that order.
+@derive(Eq)
+pub struct Command { pub id: str, pub name: str, pub group: str, pub keys: Vec<str> }
+
+/// The keys of a command that were changed; none when they were cleared.
+@derive(Eq, std.Json)
+pub struct Shortcut { pub command: str, pub keys: Vec<str> }
+
+/// The keys being recorded: those of a command at `at`, or its first ones.
+@derive(Eq)
+pub struct Recording { pub id: str, pub at: u64 }
+/// Keys that a command would get although others have some of them.
+@derive(Eq)
+pub struct TakingKeys { pub id: str, pub keys: Vec<str> }
+@derive(Eq)
+pub struct Keyboard { pub recording: Option<Recording> = .None, pub taking: Option<TakingKeys> = .None, pub refused: str = "" }
+
+pub enum Rekey { Record { id: str, at: u64 }, Press { combo: str }, Clear, Reset { id: str }, ResetAll, Take, Stop }
+
+priv const SPACE_KEYS: u64 = 9
+
+pub fn commands() -> Vec<Command> {
+    let out: Vec<Command> = [
+        Command { id: "settings", name: "Settings", group: "General", keys: ["cmd+,"] },
+        Command { id: "refresh", name: "Refresh", group: "General", keys: ["cmd+r"] },
+        Command { id: "new", name: "New pull request or run", group: "General", keys: ["cmd+n"] },
+        Command { id: "copyLink", name: "Copy link", group: "General", keys: ["shift+cmd+c"] },
+        Command { id: "undo", name: "Undo", group: "General", keys: ["cmd+z"] },
+        Command { id: "redo", name: "Redo", group: "General", keys: ["shift+cmd+z"] },
+        Command { id: "back", name: "Back", group: "Go", keys: ["cmd+["] },
+        Command { id: "forward", name: "Forward", group: "Go", keys: ["cmd+]"] },
+        Command { id: "pullRequests", name: "Pull requests", group: "Go", keys: ["cmd+1"] },
+        Command { id: "pipelines", name: "Pipelines", group: "Go", keys: ["cmd+2"] },
+        Command { id: "board", name: "Board", group: "Go", keys: ["cmd+3"] },
+        Command { id: "nextFile", name: "Next file", group: "Files", keys: ["j", "down"] },
+        Command { id: "previousFile", name: "Previous file", group: "Files", keys: ["k", "up"] },
+        Command { id: "viewed", name: "Viewed", group: "Files", keys: ["v"] },
+        Command { id: "searchCode", name: "Search code", group: "Files", keys: ["/", "cmd+f"] },
+        Command { id: "compare", name: "Compare images", group: "Images", keys: ["c"] },
+        Command { id: "list", name: "Show or hide list", group: "View", keys: ["ctrl+cmd+s"] },
+        Command { id: "actualSize", name: "Actual size", group: "View", keys: ["cmd+0"] },
+        Command { id: "zoomIn", name: "Zoom in", group: "View", keys: ["cmd++"] },
+        Command { id: "zoomOut", name: "Zoom out", group: "View", keys: ["cmd+-"] },
+    ]
+    for n in 1..SPACE_KEYS + 1 { out.push(Command { id: space_command(n - 1), name: "Space $n", group: "Spaces", keys: ["ctrl+$n"] }) }
+    out
+}
+
+pub fn space_command(at: u64) -> str { "space${at + 1}" }
+
+priv fn command_of(id: str) -> Command {
+    for c in commands() { if c.id == id { return c.clone() } }
+    Command { id: id.clone(), name: "", group: "", keys: [] }
+}
+
+pub fn Prefs.keys_of(p: Prefs, c: Command) -> Vec<str> {
+    for x in p.shortcuts { if x.command == c.id { return x.keys.clone() } }
+    c.keys.clone()
+}
+
+pub fn Prefs.holder_of(p: Prefs, combo: str) -> Option<Command> {
+    for c in commands() { if p.keys_of(c).contains(combo) { return .Some(c.clone()) } }
+    .None
+}
+
+/// Gives a command its keys, and takes them from the commands that had them.
+pub fn Prefs.assign(mut p: Prefs, id: str, keys: Vec<str>) {
+    let next: Vec<Shortcut> = []
+    for c in commands() {
+        let now: Vec<str> = []
+        if c.id == id { for k in keys { if !now.contains(k) { now.push(k.clone()) } } }
+        else { for k in p.keys_of(c) { if !keys.contains(k) { now.push(k.clone()) } } }
+        if now != c.keys { next.push(Shortcut { command: c.id.clone(), keys: now }) }
+    }
+    p.shortcuts = next
+}
+
+pub fn Prefs.shown_keys(p: Prefs, id: str) -> str {
+    let keys = p.keys_of(command_of(id))
+    if keys.is_empty() { "" } else { keys_label(keys[0]) }
+}
+
+@derive(Copy, Eq)
+pub struct Chord { pub key: ui.KeyIn, pub mods: ui.Mods }
+
+priv const NAMED_KEYS: Vec<(str, ui.KeyIn, u32)> = [
+    ("up", .Up, 0xF700), ("down", .Down, 0xF701), ("left", .Left, 0xF702), ("right", .Right, 0xF703),
+    ("home", .Home, 0xF729), ("end", .End, 0xF72B), ("pageup", .PageUp, 0xF72C), ("pagedown", .PageDown, 0xF72D),
+    ("enter", .Enter, 13), ("escape", .Escape, 27), ("tab", .Tab, 9), ("space", .Space, 32), ("backspace", .Backspace, 127), ("delete", .Delete, 0xF728),
+]
+
+priv fn is_small(ch: u32) -> bool { ch >= 'a' && ch <= 'z' }
+priv fn is_capital(ch: u32) -> bool { ch >= 'A' && ch <= 'Z' }
+priv fn capital(ch: u32) -> u32 { if is_small(ch) { ch - 32 } else { ch } }
+priv fn has(all: str, ch: u32) -> bool { for c in all.chars() { if c == ch { return true } }; false }
+priv fn is_letter(ch: u32) -> bool { is_small(ch) || is_capital(ch) || ch > 127 }
+
+pub fn combo_of(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name = ""
+    let shift = mods.shift
+    match key {
+        .Char { ch } => {
+            if ch < 32 || ch >= 0xF700 && ch <= 0xF8FF { return "" }
+            // Command and the plus key are "=" on most keyboards, unless Shift is held too.
+            let plus = mods.cmd && (ch == '=' || ch == '+')
+            if plus || !is_letter(ch) && !mods.cmd && !mods.ctrl && !mods.opt { shift = false }
+            name.push_char(if plus { '+' } else if is_capital(ch) { std.text.Char(ch + 32) } else { std.text.Char(ch) })
+        }
+        .F { n } => name = "f$n"
+        _ => for x in NAMED_KEYS { if x.1 == key { name = x.0.clone() } }
+    }
+    if name.is_empty() { return "" }
+    "${if mods.ctrl { "ctrl+" } else { "" }}${if mods.opt { "opt+" } else { "" }}${if shift { "shift+" } else { "" }}${if mods.cmd { "cmd+" } else { "" }}$name"
+}
+
+pub fn chord_of(combo: str) -> Option<Chord> {
+    let rest = combo.clone()
+    let mods = ui.Mods {}
+    if rest.starts_with("ctrl+") { mods.ctrl = true; rest = rest[5..].clone() }
+    if rest.starts_with("opt+") { mods.opt = true; rest = rest[4..].clone() }
+    if rest.starts_with("shift+") { mods.shift = true; rest = rest[6..].clone() }
+    if rest.starts_with("cmd+") { mods.cmd = true; rest = rest[4..].clone() }
+    for x in NAMED_KEYS { if x.0 == rest { return .Some(Chord { key: x.1, mods }) } }
+    let all = [ch for ch in rest.chars()]
+    if all.len() == 1 { return .Some(Chord { key: .Char(all[0]), mods }) }
+    for n in 1..13 { if rest == "f$n" { return .Some(Chord { key: .F { n: n.to_u8() }, mods }) } }
+    .None
+}
+
+/// Every way the toolkit may name these keys: what is typed comes with Shift applied, and a sign with or without it.
+priv fn ways_to(c: Chord) -> Vec<Chord> {
+    let .Char { ch } = c.key else { return [c] }
+    let shifted = ui.Mods { shift: true, ..c.mods }
+    if c.mods.cmd && ch == '+' { return [c, Chord { key: c.key, mods: shifted }, Chord { key: .Char('='), mods: c.mods }, Chord { key: .Char('='), mods: shifted }] }
+    if c.mods.cmd || c.mods.ctrl || c.mods.opt { return [c] }
+    if !is_letter(ch) { return [c, Chord { key: c.key, mods: shifted }] }
+    if c.mods.shift { [Chord { key: .Char(capital(ch)), mods: c.mods }] } else { [c] }
+}
+
+priv fn writes_text(c: Chord) -> bool {
+    if c.mods.cmd || c.key is .F { .. } { return false }
+    !c.mods.ctrl || !(c.key is .Char { ch } && !is_letter(ch))
+}
+
+/// What keys are used for that a command cannot have; empty when it can. Its own keys it can always have back.
+pub fn key_use(id: str, combo: str) -> str {
+    if command_of(id).keys.contains(combo) { return "" }
+    let .Some(c) = chord_of(combo) else { return "for typing" }
+    let (cmd, ctrl, opt, shift) = (c.mods.cmd, c.mods.ctrl, c.mods.opt, c.mods.shift)
+    match c.key {
+        .Up | .Down => return if ctrl { "by macOS" } else if opt && !cmd && !shift { "" } else { "for typing" }
+        .F { n } => return if ctrl || cmd || n == 11u8 { "by macOS" } else { "" }
+        .Char { ch } => {
+            if cmd && !ctrl && !opt && (!shift && has("acvxz", ch) || shift && has("vz", ch)) { return "for typing" }
+            let owned = if !cmd { "" } else if ctrl { "dfq" } else if opt { "dhmw" } else if shift { "3456q/" } else { "hmqw`" }
+            if has(owned, ch) { "by macOS" } else { "" }
+        }
+        _ => "for typing"
+    }
+}
+
+pub fn keys_label(combo: str) -> str {
+    let .Some(c) = chord_of(combo) else { return combo.clone() }
+    let out = "${if c.mods.ctrl { "⌃" } else { "" }}${if c.mods.opt { "⌥" } else { "" }}${if c.mods.shift { "⇧" } else { "" }}${if c.mods.cmd { "⌘" } else { "" }}"
+    match c.key {
+        .Up => out.push("↑")
+        .Down => out.push("↓")
+        .Left => out.push("←")
+        .Right => out.push("→")
+        .Enter => out.push("↩")
+        .Tab => out.push("⇥")
+        .Backspace => out.push("⌫")
+        .Delete => out.push("⌦")
+        .Space => out.push("Space")
+        .Home => out.push("Home")
+        .End => out.push("End")
+        .PageUp => out.push("Page Up")
+        .PageDown => out.push("Page Down")
+        .F { n } => out.push("F$n")
+        .Char { ch } => out.push_char(std.text.Char(capital(ch)))
+        _ => {}
+    }
+    out
+}
+
+/// The first keys of a command for the Mac's own menus: the modifiers as the toolkit counts them, a colon and the key.
+pub fn Prefs.menu_keys(p: Prefs, id: str) -> str {
+    let keys = p.keys_of(command_of(id))
+    if keys.is_empty() { return "" }
+    let .Some(c) = chord_of(keys[0]) else { return "" }
+    let held: u32 = (if c.mods.cmd { 1 } else { 0 }) + (if c.mods.shift { 2 } else { 0 }) + (if c.mods.opt { 4 } else { 0 }) + (if c.mods.ctrl { 8 } else { 0 })
+    let out = "$held:"
+    match c.key {
+        .Char { ch } => out.push_char(std.text.Char(ch))
+        .F { n } => out.push_char(std.text.Char(0xF703 + n.to_u32()))
+        _ => for x in NAMED_KEYS { if x.1 == c.key { out.push_char(std.text.Char(x.2)) } }
+    }
+    out
+}
+
+pub fn Prefs.menu_bar(p: Prefs) -> str { std.text.join(["$id\t${p.menu_keys(id)}" for id in ["undo", "redo", "actualSize", "zoomIn", "zoomOut", "copyLink", "back", "forward"]], "\n") }
+
+pub fn State.is_free(s: State) -> bool { s.phase is .In && s.sheets.is_empty() && s.typing().is_empty() && !s.filtering && !s.finding }
+
+priv fn State.shows_picture(s: State) -> bool { !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .Picture { .. } }
+
+priv fn State.act_of(s: State, id: str) -> Option<Msg> {
+    match id {
+        "settings" => return if s.sheets.find_index({ x => x is .Settings }) is .Some(_) { .None } else { .Some(.Open { sheet: .Settings }) }
+        "refresh" => return .Some(.Refresh)
+        "copyLink" => return .Some(.CopyLink { url: s.open_link() })
+        "actualSize" => return .Some(.Resize { by: 0, button: .None })
+        "zoomIn" => return .Some(.Resize { by: 1, button: .None })
+        "zoomOut" => return .Some(.Resize { by: -1, button: .None })
+        "compare" => return if s.shows_picture() { .Some(.Together) } else { .None }
+        _ => {}
+    }
+    if !(s.phase is .In) || !s.sheets.is_empty() { return .None }
+    let reviews = s.section is .prs && s.pr is .Some(_)
+    match id {
+        "new" => return match s.something_new() { .Some(sheet) => .Some(.Open { sheet: sheet.clone() }), .None => .None }
+        "back" => return .Some(.Travel { forward: false })
+        "forward" => return .Some(.Travel { forward: true })
+        "pullRequests" => return .Some(.Section { to: .prs })
+        "pipelines" => return .Some(.Section { to: .pipelines })
+        "board" => return if s.has_board() { .Some(.Section { to: .board }) } else { .None }
+        "list" => return .Some(.Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } })
+        "searchCode" => return if reviews { .Some(.SearchCode { text: "" }) } else { .None }
+        _ => {}
+    }
+    if s.spaces.len() > 1 { for i in 0..s.spaces.len() { if id == space_command(i) { return .Some(.GoSpace { id: s.spaces[i].id.clone() }) } } }
+    if !s.is_free() { return .None }
+    match id {
+        "undo" => .Some(.Undo)
+        "redo" => .Some(.Redo)
+        "nextFile" => .Some(.Step { down: true })
+        "previousFile" => .Some(.Step { down: false })
+        "viewed" => .Some(.ToggleViewed)
+        _ => .None
+    }
+}
+
+pub fn bind_shortcuts(mut v: ui.View<Msg>, s: State) {
+    let letters = s.is_free() || s.shows_picture()
+    for c in commands() {
+        let .Some(msg) = s.act_of(c.id) else { continue }
+        for combo in s.prefs.keys_of(c) {
+            let .Some(chord) = chord_of(combo) else { continue }
+            if writes_text(chord) && !letters { continue }
+            for way in ways_to(chord) { v.key(way.key, way.mods, msg.clone()) }
+        }
+    }
+}
+
+pub fn State.is_recording(s: State) -> bool { s.keyboard.recording is .Some(_) && !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .Shortcuts }
+
+pub fn State.rekey(mut s: State, how: Rekey) {
+    let was = std.mem.replace(mut s.keyboard, Keyboard {})
+    match how {
+        .Record { id, at } => s.keyboard.recording = .Some(Recording { id: id.clone(), at })
+        .Press { combo } => {
+            let .Some(r) = was.recording else { return }
+            if combo == "escape" { return }
+            let why = if combo.is_empty() { "" } else { key_use(r.id, combo) }
+            if combo.is_empty() || !why.is_empty() {
+                s.keyboard = Keyboard { recording: .Some(r.clone()), refused: if combo.is_empty() { was.refused.clone() } else { "${keys_label(combo)} is used $why" } }
+                return
+            }
+            s.give(r.id, s.replaced(r, combo))
+        }
+        .Clear => if was.recording is .Some(r) { s.give(r.id, s.replaced(r, "")) }
+        .Reset { id } => s.give(id, command_of(id).keys)
+        .ResetAll => s.prefs.shortcuts = []
+        .Take => if was.taking is .Some(t) { s.prefs.assign(t.id, t.keys) }
+        .Stop => {}
+    }
+}
+
+/// The keys of the command with those being recorded replaced, or left out for an empty `combo`.
+priv fn State.replaced(s: State, r: Recording, combo: str) -> Vec<str> {
+    let keys = s.prefs.keys_of(command_of(r.id))
+    if r.at < keys.len() { let _ = keys.try_remove(r.at) }
+    if combo.is_empty() { return keys }
+    let out: Vec<str> = []
+    for i in 0..keys.len() + 1 { if i == r.at { out.push(combo.clone()) }; if i < keys.len() { out.push(keys[i].clone()) } }
+    out
+}
+
+priv fn State.give(mut s: State, id: str, keys: Vec<str>) {
+    for k in keys { if s.prefs.holder_of(k) is .Some(c) { if c.id != id { s.keyboard.taking = .Some(TakingKeys { id: id.clone(), keys: keys.clone() }); return } } }
+    s.prefs.assign(id, keys)
+}
+
+pub fn State.taken_label(s: State, t: TakingKeys) -> str {
+    let (taken, names): (Vec<str>, Vec<str>) = ([], [])
+    for k in t.keys { if s.prefs.holder_of(k) is .Some(c) { if c.id != t.id { taken.push(keys_label(k)); if !names.contains(c.name) { names.push(c.name.clone()) } } } }
+    "${std.text.join(taken, " and ")} ${if taken.len() > 1 { "are" } else { "is" }} used by ${std.text.join(names, " and ")}"
+}
+
+pub fn shortcuts_sheet(look: Look, mut v: ui.View<Msg>, s: State) {
+    let all = [c.clone() for c in commands() if c.group != "Spaces"]
+    if s.spaces.len() > 1 { for i in 0..std.num.min(s.spaces.len(), SPACE_KEYS) { all.push(command_of(space_command(i))) } }
+    let groups: Vec<str> = []
+    for c in all { if !groups.contains(c.group) { groups.push(c.group.clone()) } }
+    for group in groups {
+        v.col("group-$group", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            say(mut v, "name", group, semibold(SMALL), look.p.muted)
+            v.col("rows", boxed(look, mut v)) { mut v =>
+                let first = true
+                for c in all { if c.group == group {
+                    if !first { rule(look, mut v, "line-${c.id}") }
+                    first = false
+                    shortcut_row(look, mut v, s, c)
+                } }
+            }
+        }
+    }
+    v.col("reset", boxed(look, mut v)) { mut v =>
+        let off = s.prefs.shortcuts.is_empty()
+        v.row("all", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center }) { mut v =>
+            if !off { v.on_click(.Rekey { how: .ResetAll }) }
+            fit(mut v, "label", "Reset all", regular(BODY), if off { look.p.faint } else { look.p.link })
+        }
+        v.describe(if off { ui.DISABLED } else { 0u8 }, "Reset all")
+    }
+}
+
+priv fn shortcut_row(look: Look, mut v: ui.View<Msg>, s: State, c: Command) {
+    let p = look.p
+    let keys = s.prefs.keys_of(c)
+    let at: Option<u64> = match s.keyboard.recording { .Some(r) => if r.id == c.id { .Some(r.at) } else { .None }, .None => .None }
+    v.row("row-${c.id}", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 8.0, align: .Center }) { mut v =>
+        fit(mut v, "name", c.name, regular(BODY), p.text)
+        if at is .Some(_) { if !keys.is_empty() { word_button(look, mut v, "clear", "Clear", "Clear ${c.name}", .Rekey { how: .Clear }) } }
+        else if keys != c.keys { word_button(look, mut v, "reset", "Reset", "Reset ${c.name}", .Rekey { how: .Reset { id: c.id.clone() } }) }
+        for i in 0..std.num.max(keys.len(), 1) {
+            let on = at == .Some(i)
+            let shown = if i < keys.len() { keys_label(keys[i]) } else { "None" }
+            let style = ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), border: .Some(if on { p.accent } else { p.field_line }), border_w: 1.0, radius: 6.0 }
+            v.row_ix(i, ui.Box { w: .Hug, min_w: 28.0, h: .Fixed(24.0), align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(style) }) { mut v =>
+                v.on_click(.Rekey { how: .Record { id: c.id.clone(), at: i } })
+                say(mut v, "keys", if on { "Press keys" } else { shown }, regular(BODY), if on || keys.is_empty() { p.muted } else { p.text })
+            }
+            v.describe(if on { ui.SELECTED } else { 0u8 }, "${c.name}: $shown")
+        }
+    }
+    let takes = s.keyboard.taking is .Some(t) && t.id == c.id
+    if !takes && (at is .None || s.keyboard.refused.is_empty()) { return }
+    v.row("note-${c.id}", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 12.0, pad: inset(0.0, 0.0, 0.0, 8.0), align: .Center }) { mut v =>
+        fit(mut v, "why", if s.keyboard.taking is .Some(t) { s.taken_label(t) } else { s.keyboard.refused.clone() }, regular(BODY), p.warn)
+        if takes {
+            word_button(look, mut v, "stop", "Cancel", "Cancel", .Rekey { how: .Stop })
+            word_button(look, mut v, "take", "Use here", "Use here", .Rekey { how: .Take })
+        }
+    }
+}
+
+priv fn word_button(look: Look, mut v: ui.View<Msg>, key: str, text: str, name: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
+        v.on_click(move msg)
+        say(mut v, "text", text, regular(BODY), look.p.link)
+    }
+    v.describe(0u8, name)
+}

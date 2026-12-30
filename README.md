@@ -22,6 +22,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - ⌘⇧C, or Ctrl+Shift+C on Windows and Linux, copies the link of the open pull request, ticket or run.
 - ⌘Z and ⌘⇧Z, or Ctrl+Z and Ctrl+Shift+Z, undo and redo what you did, step by step: moved tickets, viewed files, filters, what you follow, and the title, description, draft state, reviewers, tags and work items of a pull request.
   What somebody else changed since stays as it is.
+- Keyboard shortcuts that can be changed, cleared and reset in the settings of the web app and the Mac app.
 - One field that finds any pull request of the project by number, title, author, branch, repository or address.
 - Diffs with comments, replies, votes and viewed files.
 - In a wide window, the conversation beside the changes, on the left or on the right, with the reviewers, tags and work items next to the description.

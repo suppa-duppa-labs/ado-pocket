@@ -1,0 +1,118 @@
+namespace pocket
+
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+
+priv fn presses(mut t: Painted, ch: u32, mods: ui.Mods) needs { Mac } { gives(mut t, .Key { key: .Char(ch), mods }) }
+priv fn records(mut s: State, id: str, at: u64, combo: str) { goes(mut s, [.Rekey { how: .Record { id: id.clone(), at } }, .Rekey { how: .Press { combo: combo.clone() } }]) }
+priv fn keys_now(s: State, id: str) -> Vec<str> { s.prefs.keys_of(command_of(id)) }
+priv fn in_shortcuts() -> State {
+    let s = in_files(5)
+    goes(mut s, [.OpenFile { path: "a" }, .Open { sheet: .Settings }, .Open { sheet: .Shortcuts }])
+    s
+}
+
+test "no two commands start with the same keys, and all of them can be pressed" {
+    let all: Vec<str> = []
+    for c in commands() { for k in c.keys {
+        assert !all.contains(k) && chord_of(k) is .Some(x) && combo_of(x.key, x.mods) == k
+        all.push(k.clone())
+    } }
+}
+
+test "a changed shortcut works at once, the old one no longer does, and both are kept" {
+    provide { Mac } {
+        let s = in_shortcuts()
+        records(mut s, "nextFile", 0, "shift+n")
+        assert keys_now(s, "nextFile") == ["shift+n", "down"] && !s.is_recording()
+        goes(mut s, [.Close, .Close])
+        s.prefs = read_prefs(std.json.encode<Prefs>(s.prefs))
+        let t = shown(move s, 1400.0)
+        presses(mut t, 'j', ui.Mods {})
+        assert file_shown(t.s) == "a"
+        presses(mut t, 'N', ui.Mods { shift: true })
+        assert file_shown(t.s) == "b"
+        presses(mut t, 'k', ui.Mods {})
+        gives(mut t, .Key { key: .Down })
+        assert file_shown(t.s) == "b"
+        presses(mut t, ',', CMD)
+        presses(mut t, ',', CMD)
+        assert t.s.sheets.len() == 1 && t.s.sheets[0] is .Settings
+        presses(mut t, 'N', ui.Mods { shift: true })
+        assert file_shown(t.s) == "b"
+    }
+}
+
+test "keys that write do nothing in a field, for a command that works everywhere too" {
+    provide { Mac } {
+        for finding in [true, false] {
+            let s = in_shortcuts()
+            records(mut s, "settings", 0, "y")
+            goes(mut s, [.Close, .Close])
+            s.finding = finding
+            let t = shown(move s, 1400.0)
+            presses(mut t, 'y', ui.Mods {})
+            assert t.s.sheets.is_empty() == finding
+        }
+    }
+}
+
+test "keys of another command move only when asked to, and can be put back" {
+    let s = in_shortcuts()
+    records(mut s, "viewed", 0, "j")
+    assert keys_now(s, "viewed") == ["v"] && s.keyboard.taking is .Some(t) && s.taken_label(t) == "J is used by Next file"
+    goes(mut s, [.Rekey { how: .Stop }])
+    assert s.keyboard == Keyboard {} && s.prefs.shortcuts.is_empty()
+    records(mut s, "viewed", 0, "j")
+    goes(mut s, [.Rekey { how: .Take }])
+    assert keys_now(s, "viewed") == ["j"] && keys_now(s, "nextFile") == ["down"]
+    goes(mut s, [.Rekey { how: .Reset { id: "nextFile" } }, .Rekey { how: .Take }])
+    assert keys_now(s, "nextFile") == ["j", "down"] && keys_now(s, "viewed").is_empty()
+    goes(mut s, [.Rekey { how: .Reset { id: "viewed" } }])
+    assert s.prefs.shortcuts.is_empty()
+    goes(mut s, [.Rekey { how: .Record { id: "searchCode", at: 1 } }, .Rekey { how: .Clear }])
+    assert keys_now(s, "searchCode") == ["/"]
+    goes(mut s, [.Rekey { how: .ResetAll }])
+    assert keys_now(s, "searchCode") == ["/", "cmd+f"]
+}
+
+test "recording refuses what macOS or a field uses and goes on, and Escape or leaving ends it" {
+    let s = in_shortcuts()
+    records(mut s, "viewed", 0, "cmd+q")
+    assert s.is_recording() && s.keyboard.refused == "⌘Q is used by macOS"
+    goes(mut s, [.Rekey { how: .Press { combo: "cmd+c" } }])
+    assert s.is_recording() && s.keyboard.refused == "⌘C is used for typing"
+    goes(mut s, [.Rekey { how: .Press { combo: "escape" } }])
+    assert s.keyboard == Keyboard {} && s.sheets.len() == 2
+    goes(mut s, [.Rekey { how: .Record { id: "viewed", at: 0 } }, .Window { focused: false }])
+    assert !s.is_recording()
+    goes(mut s, [.Rekey { how: .Record { id: "viewed", at: 0 } }, .Close])
+    assert s.keyboard == Keyboard {} && s.prefs.shortcuts.is_empty()
+    for k in ["enter", "space", "left", "shift+down", "opt+enter"] { assert key_use("viewed", k) == "for typing" }
+    for k in ["ctrl+up", "cmd+w", "ctrl+cmd+f", "shift+cmd+4", "f11"] { assert key_use("viewed", k) == "by macOS" }
+    for k in ["x", "?", "cmd+k", "opt+down", "f5"] { assert key_use("viewed", k).is_empty() }
+}
+
+test "keys are named by what they do on any keyboard" {
+    let shift = ui.Mods { shift: true }
+    assert combo_of(.Char('?'), shift) == "?" && combo_of(.Char('J'), shift) == "shift+j"
+    assert combo_of(.Char('='), CMD) == "cmd++" && combo_of(.Char('c'), ui.Mods { cmd: true, shift: true }) == "shift+cmd+c"
+    assert combo_of(.Char('+'), ui.Mods { cmd: true, ctrl: true }) == "ctrl+cmd++" && chord_of("ctrl+cmd++") == .Some(Chord { key: .Char('+'), mods: ui.Mods { cmd: true, ctrl: true } })
+    assert keys_label("ctrl+opt+shift+cmd+c") == "⌃⌥⇧⌘C" && keys_label("f5") == "F5" && keys_label("pageup") == "Page Up"
+}
+
+test "the menu bar, the menu of its icon and the one of the spaces show the keys that are set" {
+    let s = in_shortcuts()
+    assert s.prefs.menu_bar() == "undo\t1:z\nredo\t3:z\nactualSize\t1:0\nzoomIn\t1:+\nzoomOut\t1:-\ncopyLink\t3:c\nback\t1:[\nforward\t1:]"
+    records(mut s, "copyLink", 0, "ctrl+opt+l")
+    records(mut s, "refresh", 0, "cmd+k")
+    records(mut s, "space2", 0, "cmd+j")
+    goes(mut s, [.Rekey { how: .Record { id: "back", at: 0 } }, .Rekey { how: .Clear }])
+    assert s.prefs.menu_bar().contains("\ncopyLink\t12:l\nback\t\nforward\t1:]")
+    assert s.tray_text().contains("\tcheck\t1:k\t") && s.prefs.shown_keys("space2") == "⌘J" && s.prefs.shown_keys("back").is_empty()
+}
+
+test "settings of before have the usual shortcuts, and commands that are gone are left out" {
+    assert read_prefs("{\"theme\":\"nord\"}").shortcuts.is_empty()
+    let p = read_prefs("{\"theme\":\"nord\",\"shortcuts\":[{\"command\":\"gone\",\"keys\":[\"x\"]},{\"command\":\"viewed\",\"keys\":[\"m\"]}]}")
+    assert p.theme == "nord" && p.keys_of(command_of("viewed")) == ["m"] && p.holder_of("x") is .None
+}
