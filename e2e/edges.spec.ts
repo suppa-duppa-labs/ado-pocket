@@ -1,14 +1,8 @@
 import type { Page } from '@playwright/test';
-import { drawnAt, expect, test } from './app';
+import { drawnAt, expect, prefer, test } from './app';
 
 const WIDE = { width: 2100, height: 1000 };
 const edges = (page: Page) => page.locator('.resizer:visible');
-
-const prefer = (page: Page, prefs: Record<string, unknown>) =>
-  page.addInitScript((set) => {
-    const kept = JSON.parse(localStorage.getItem('prefs') ?? '{}');
-    localStorage.setItem('prefs', JSON.stringify({ ...kept, ...set }));
-  }, prefs);
 
 /** The upright lines on screen from left to right, and those of the edges that can be dragged. */
 const drawn = (page: Page) =>

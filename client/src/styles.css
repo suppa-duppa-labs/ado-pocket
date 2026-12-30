@@ -893,7 +893,7 @@ a.button {
   flex-direction: row;
 }
 .parts[data-beside] > .talk {
-  flex: 0 0 min(var(--asked), 100% - var(--files) - 43.75rem);
+  flex: 0 0 min(var(--asked), 100% - var(--files) - var(--least-diff));
 }
 .parts[data-beside="left"] > .talk {
   border-right: 1px solid var(--line);

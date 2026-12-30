@@ -283,7 +283,7 @@ pub fn draw_diff(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
         v.row("heavy", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.all(40.0) }) { mut v => button(look, mut v, "show", "Show $size changed lines", .Plain, .Accept) }
         return
     }
-    let split = s.prefs.split && wide >= 640.0
+    let split = s.prefs.split && wide >= LEAST_DIFF
     let across = Across { wide, split, wrap: s.prefs.wrap || split, gutter: if split { GUTTER } else { GUTTER * 2.0 } }
     let picked = match p.pick { .Some(k) => if k.writing { "${k.side}${k.end}" } else { "" }, .None => "" }
     let made = "$key ${open.diff.rev} ${open.extra.len()} ${p.marks} ${p.detail.rev} ${p.drafts.len()} $wide $split ${across.wrap} ${s.snippets.len()} $picked"

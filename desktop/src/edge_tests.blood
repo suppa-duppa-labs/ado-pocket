@@ -88,6 +88,67 @@ test "nothing but its line marks an edge until the pointer is over it, and no ot
     }
 }
 
+priv fn talk_line(side: Side, across: f32, wide: f32) -> f32 { if side is .left { 280.0 + wide } else { across - wide } }
+
+test "the edge of the conversation follows the pointer until the changes are 480 wide, and back at once" {
+    provide { Mac } {
+        let across: f32 = 2420.0
+        let most = across - 281.0 - 521.0 - 480.0
+        for side in [Side.left, .right] {
+            let s = beside_talk(5)
+            s.prefs.talkSide = side
+            s.prefs.filesWidth = 520
+            let t = shown(move s, across)
+            assert t.look.beside == 640.0 && lines(t).contains(talk_line(side, across, 640.0))
+            gives(mut t, .Move { x: talk_line(side, across, 640.0) + 1.0, y: MIDDLE })
+            gives(mut t, .Down { x: talk_line(side, across, 640.0) + 1.0, y: MIDDLE })
+            for (to, wide) in [(900.0f32, 900.0f32), (1100.0, 1100.0), (1500.0, most), (1110.0, 1110.0), (1500.0, most)] {
+                gives(mut t, .Move { x: talk_line(side, across, to) + 1.0, y: MIDDLE })
+                assert t.s.talk_room(across) == wide && lit(t) == [talk_line(side, across, wide)]
+            }
+            gives(mut t, .Up { x: talk_line(side, across, 1500.0) + 1.0, y: MIDDLE })
+            assert t.s.prefs.talkAsked.to_f32() == most && read_prefs(std.json.encode<Prefs>(t.s.prefs)).talkAsked.to_f32() == most
+            gives(mut t, .Move { x: talk_line(side, across, most) + 1.0, y: MIDDLE })
+            gives(mut t, .Down { x: talk_line(side, across, most) + 1.0, y: MIDDLE })
+            gives(mut t, .Move { x: talk_line(side, across, most - 30.0) + 1.0, y: MIDDLE })
+            assert t.s.talk_room(across) == most - 30.0
+        }
+    }
+}
+
+test "a diff stays side by side however far the conversation is dragged" {
+    provide { Mac } {
+        for (asked, wide) in [(640u32, 748.0f32), (4000, 480.0)] {
+            let s = beside_talk(5)
+            s.prefs.split = true
+            s.prefs.talkAsked = asked
+            let key = s.shown_diff()
+            comes(mut s, .Diff { pr: 5, key: key.clone() }, 200, "{\"kind\":\"text\",\"hunks\":[{\"oldStart\":1,\"newStart\":1,\"context\":\"\",\"lines\":[{\"t\":\" \",\"o\":1,\"n\":1,\"s\":[[\"same\"]]}]}],\"newTotal\":1,\"longest\":4}")
+            let t = shown(move s, 1980.0)
+            assert t.look.diff.key.starts_with("$key ") && t.look.diff.key.contains(" $wide true ")
+        }
+    }
+}
+
+/// The widths of the conversation and the changes in a window of 2102.
+priv fn talk_and_diff(s: State) -> (f32, f32) {
+    let talk = s.talk_room(2102.0)
+    (talk, 2100.0 - s.prefs.listWidth.to_f32() - s.prefs.filesWidth.to_f32() - talk)
+}
+
+test "the list and the files are dragged beside a wide conversation, which gives way before the changes do" {
+    let s = signed_in()
+    s.prefs.talkAsked = 1010
+    assert talk_and_diff(s) == (1010.0, 500.0)
+    s.prefs.listWidth = 440
+    assert talk_and_diff(s) == (870.0, 480.0)
+    s.prefs.filesWidth = 520
+    assert talk_and_diff(s) == (660.0, 480.0)
+    s.prefs.listWidth = 280
+    s.prefs.filesWidth = 240
+    assert talk_and_diff(s) == (1010.0, 570.0)
+}
+
 test "an edge stays lit and keeps the pointer from before the press until after it" {
     provide { Mac } {
         let t = shown(beside_talk(5), 2100.0)
