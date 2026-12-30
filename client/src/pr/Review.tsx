@@ -6,7 +6,7 @@ import {
   DotFillIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import type { PrDetail, Vote } from '../../../shared/types';
 import { useDrafts } from '../api';
 import { Composer } from '../Composer';
@@ -15,6 +15,7 @@ import { useSpace } from '../space';
 import { peopleIn } from '../Threads';
 import { usePhone } from '../ui/hooks';
 import { Menu } from '../ui/Menu';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 
 type Choice = { vote: Vote | null; label: string; icon: ReactNode; done: string };
@@ -42,6 +43,17 @@ const reset: Choice = {
   icon: <DotFillIcon className="tone-faint" />,
   done: 'Vote reset',
 };
+
+type SheetProps = { pr: PrDetail; myVote: Vote; onClose: () => void };
+
+export function ReviewSheet({ pr, myVote, onClose }: SheetProps) {
+  const sheet = useRef<SheetHandle>(null);
+  return (
+    <Sheet ref={sheet} title="Review" onClose={onClose}>
+      <ReviewForm pr={pr} myVote={myVote} onDone={() => sheet.current?.close()} />
+    </Sheet>
+  );
+}
 
 export function ReviewForm({ pr, myVote, onDone }: { pr: PrDetail; myVote: Vote; onDone?: () => void }) {
   const { call, queryClient } = useSpace();

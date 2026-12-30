@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { dismissSheet, Sheet } from './Sheet';
+import { Sheet, type SheetHandle } from './Sheet';
 
 export type Choice = {
   key: string;
@@ -26,6 +26,7 @@ type Props = {
 export function Picker(props: Props) {
   const { title, label, text, onText, choices, settled, first, size = 'small', onClose, children } = props;
   const id = useId();
+  const sheet = useRef<SheetHandle>(null);
   const list = useRef<HTMLDivElement>(null);
   const [moved, setMoved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,8 +38,7 @@ export function Picker(props: Props) {
     setBusy(true);
     const done = await choice.onPick();
     setBusy(false);
-    const isOpen = list.current?.closest('dialog')?.open;
-    if (done !== undefined && isOpen) dismissSheet();
+    if (done !== undefined) sheet.current?.close();
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -60,7 +60,7 @@ export function Picker(props: Props) {
   }, [moved]);
 
   return (
-    <Sheet title={title} size={size} onClose={onClose}>
+    <Sheet ref={sheet} title={title} size={size} onClose={onClose}>
       <label className="field">
         <span>{label}</span>
         <input

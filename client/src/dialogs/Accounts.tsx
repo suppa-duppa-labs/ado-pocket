@@ -1,10 +1,10 @@
 import { KeyIcon, PersonIcon } from '@primer/octicons-react';
-import { type FormEvent, useId, useState } from 'react';
+import { type FormEvent, type Ref, useId, useRef, useState } from 'react';
 import type { Account } from '../../../shared/types';
 import { call, refreshEntrance } from '../entrance';
 import type { Call } from '../request';
 import { useMicrosoft } from '../signing-in';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 
 export const accountName = ({ kind, name, organization }: Account) =>
   kind === 'token' && organization && organization !== name ? `${name} · ${organization}` : name;
@@ -13,16 +13,18 @@ export const AccountIcon = ({ account }: { account: Account }) =>
   account.kind === 'token' ? <KeyIcon className="tone-muted" /> : <PersonIcon className="tone-muted" />;
 
 type MicrosoftProps = {
+  ref?: Ref<SheetHandle>;
   microsoft: ReturnType<typeof useMicrosoft>;
   onBack?: () => void;
   onAgain: () => void;
   onClose: () => void;
 };
 
-export function MicrosoftSheet({ microsoft, onBack, onAgain, onClose }: MicrosoftProps) {
+export function MicrosoftSheet({ ref, microsoft, onBack, onAgain, onClose }: MicrosoftProps) {
   const { prompt, busy, error, open } = microsoft;
   return (
     <Sheet
+      ref={ref}
       title="Sign in with Microsoft"
       onClose={onClose}
       footer={
@@ -58,6 +60,7 @@ export function MicrosoftSheet({ microsoft, onBack, onAgain, onClose }: Microsof
 }
 
 type TokenProps = {
+  ref?: Ref<SheetHandle>;
   /** The account whose access token no longer works; without one the token is for a new account. */
   account?: Account;
   onBack?: () => void;
@@ -65,7 +68,7 @@ type TokenProps = {
   onDone: (account: string) => void;
 };
 
-export function TokenSheet({ account, onBack, onClose, onDone }: TokenProps) {
+export function TokenSheet({ ref, account, onBack, onClose, onDone }: TokenProps) {
   const form = useId();
   const [organization, setOrganization] = useState(account?.organization ?? '');
   const [token, setToken] = useState('');
@@ -90,6 +93,7 @@ export function TokenSheet({ account, onBack, onClose, onDone }: TokenProps) {
   };
   return (
     <Sheet
+      ref={ref}
       title="Access token"
       onClose={onClose}
       footer={
@@ -143,10 +147,11 @@ export function TokenSheet({ account, onBack, onClose, onDone }: TokenProps) {
 
 /** Signs an account in again, through one of its spaces. */
 export function useRenewal(call: Call, account: Account | undefined) {
+  const own = useRef<SheetHandle>(null);
   const [asking, setAsking] = useState(false);
   const done = () => {
     refreshEntrance();
-    dismissSheet();
+    own.current?.close();
   };
   const microsoft = useMicrosoft({ call, path: '/azure/sign-in', onDone: done });
   const start = () => {
@@ -158,9 +163,9 @@ export function useRenewal(call: Call, account: Account | undefined) {
     setAsking(false);
   };
   const sheet = !asking ? null : account?.kind === 'token' ? (
-    <TokenSheet account={account} onClose={close} onDone={done} />
+    <TokenSheet ref={own} account={account} onClose={close} onDone={done} />
   ) : (
-    <MicrosoftSheet microsoft={microsoft} onAgain={start} onClose={close} />
+    <MicrosoftSheet ref={own} microsoft={microsoft} onAgain={start} onClose={close} />
   );
   return {
     possible: account?.azure === 'expired' && !(account.kind === 'token' && account.fixed),

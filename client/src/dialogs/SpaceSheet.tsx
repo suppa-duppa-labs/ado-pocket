@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Entrance, Space } from '../../../shared/types';
 import { call, refreshEntrance } from '../entrance';
 import { spaceClient } from '../spaces';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 import { AccountIcon, accountName, useRenewal } from './Accounts';
 
@@ -25,10 +25,6 @@ export function SpaceSheet({ space, entrance, onClose }: Props) {
       setName(space.name);
       toast.error((e as Error).message);
     }
-  };
-  const remove = async () => {
-    await call('DELETE', `/spaces/${space.id}`);
-    onClose();
   };
   return (
     <Sheet title={space.name} onClose={onClose}>
@@ -85,7 +81,7 @@ export function SpaceSheet({ space, entrance, onClose }: Props) {
         <Confirm
           title={`Remove ${space.name}?`}
           action={account && alone && !account.fixed ? 'Remove and sign out' : 'Remove'}
-          onDo={remove}
+          onDo={() => call('DELETE', `/spaces/${space.id}`)}
           onClose={stop}
         />
       )}
@@ -105,13 +101,14 @@ function Fact({ name, value }: { name: string; value: string }) {
 type ConfirmProps = { title: string; action: string; onDo: () => Promise<unknown>; onClose: () => void };
 
 function Confirm({ title, action, onDo, onClose }: ConfirmProps) {
+  const sheet = useRef<SheetHandle>(null);
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
       await onDo();
       await refreshEntrance();
-      dismissSheet();
+      sheet.current?.close();
     } catch (e) {
       toast.error((e as Error).message);
       setBusy(false);
@@ -119,12 +116,13 @@ function Confirm({ title, action, onDo, onClose }: ConfirmProps) {
   };
   return (
     <Sheet
+      ref={sheet}
       title={title}
       size="small"
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="button" onClick={dismissSheet}>
+          <button type="button" className="button" onClick={() => sheet.current?.close()}>
             Cancel
           </button>
           <button type="button" className="button danger" disabled={busy} onClick={go}>

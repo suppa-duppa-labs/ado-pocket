@@ -546,6 +546,20 @@ test('offers targets of a finger, with the switch near the bottom', async ({ sev
   for (const row of await rows.all()) expect((await row.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 });
 
+test('stays in the settings after removing a space that is not on screen', async ({ several }) => {
+  const { page, tailspin } = await withTailspin(several);
+  const settings = await openSettings(page);
+  await settings.getByRole('button', { name: TAIL }).click();
+  await dialog(page, 'Web Shop').getByRole('button', { name: 'Remove space' }).click();
+  await dialog(page, 'Remove Web Shop?')
+    .getByRole('button', { name: /^Remove/ })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.waitForTimeout(600);
+  await expect(settings).toBeVisible();
+  expect((await several.spaces()).map((s) => s.id)).not.toContain(tailspin.id);
+});
+
 test('renames a space', async ({ several }) => {
   const { page } = await withTailspin(several);
   const settings = await openSettings(page);
