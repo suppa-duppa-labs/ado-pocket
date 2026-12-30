@@ -434,7 +434,9 @@ pub struct State {
     /// Whether Finicky opens the links of every organization here.
     pub links_here: bool = false
     pub linking: Linking = .Not
-    pub browsers: Vec<Clicks> = []
+    /// The browser Finicky passes everything else on to, by its identifier; empty when that cannot be told.
+    pub passes_to: str = ""
+    pub clicks: Option<Clicks> = .None
     pub guiding: Option<Guiding> = .None
     pub feed_missed: bool = false
     pub clock: Clock = Clock {}
@@ -602,8 +604,8 @@ pub enum Order {
     ResumeLinks
     FollowSpaces
     ReadBrowsers
-    TurnBrowser { id: str, on: bool }
-    GuideBrowser { id: str }
+    JoinBrowser { more: bool }
+    LeaveBrowsers
     Guide { browser: Browser, folder: str }
     /// Ends the guide: with this text when the extension works, or empty to put it away.
     GuideDone { text: str }
@@ -627,8 +629,7 @@ pub enum Msg {
     PermissionSettings
     TurnLinks { on: bool }
     ReadBrowsers
-    TurnBrowser { id: str, on: bool }
-    GuideBrowser { id: str }
+    JoinBrowser
     GuideClosed
     Errand { step: ErrandKind, ok: bool, text: str }
     FocusAt { id: ui.Id }

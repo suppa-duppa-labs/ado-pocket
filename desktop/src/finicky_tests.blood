@@ -78,10 +78,22 @@ test "what cannot be changed safely stays as it is, and so does a rule written b
             assert reads("/me/.finicky.js.before-ado-pocket") == ""
         }
         writes("$BY_README// mine\n")
-        assert !links_come_here("/me", ["acme"])
         assert send_links_back("/me", "se.johnste.finicky") != "" && reads() == "$BY_README// mine\n"
-        assert bring_links("/me", ["acme", "globex"], "se.johnste.finicky") == "" && links_come_here("/me", ["acme", "globex"])
-        assert send_links_back("/me", "se.johnste.finicky") == "" && reads() == "$BY_README// mine\n"
+        assert !links_come_here("/me", ["globex"]) && links_come_here("/me", ["acme", "globex"])
+        assert bring_links("/me", ["acme", "globex"], "se.johnste.finicky") == "" && reads() == "$BY_README// mine\n"
+        assert reads("/me/.finicky.js.before-ado-pocket") == ""
+    }
+}
+
+test "the browser that Finicky passes everything else on to is told by its name, identifier or path" {
+    provide { Mac } {
+        for browser in ["'Safari'", "'safari'", "'Safari:Personal'", "'com.apple.Safari'", "'/Applications/Safari.app'", "{ name: 'Safari', profile: 'Work' }", "{ name: 'com.apple.Safari', appType: 'bundleId' }", "(url) => url.host === 'example.com' ? 'Safari' : 'Firefox'"] {
+            assert browser_in("export default {\n  defaultBrowser: $browser,\n};\n") == "com.apple.Safari"
+            assert browser_in("const mine = { defaultBrowser: $browser };\nmodule.exports = mine;\n") == "com.apple.Safari"
+        }
+        for browser in ["null", "'No Such Browser'", "() => undefined", "() => { throw 1 }", "7", "'/Applications/No Such Browser.app'"] { assert browser_in("export default { defaultBrowser: $browser };\n") == "" }
+        assert browser_in("") == "" && browser_in("export default {};;(") == "" && browser_in("export default {};\n") == ""
+        assert browser_in(with_rule("export default { defaultBrowser: 'Safari' };\n", ["acme"]) ?? "") == "com.apple.Safari"
     }
 }
 
@@ -111,6 +123,38 @@ test "a configuration of Finicky 3 keeps its way of naming the export" {
 
 priv const NEW_MAC: Around = Around { browser: "com.google.Chrome" }
 
+priv const THEIRS: str = r#"export default {
+  defaultBrowser: 'com.pauldavis.crest',
+  handlers: [
+    { match: (url, { opener }) => /^dev\.azure\.com$/.test(url.host) && opener?.bundleId !== 'io.github.suppa-duppa-labs.ado-pocket', browser: 'io.github.suppa-duppa-labs.ado-pocket' },
+  ],
+};
+"#
+
+test "with a rule of their own the switch is on, leaves the file alone and counts their browser" {
+    provide { Mac, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me")?
+        let at = Folders { person: "/me", home: "/me/pocket" }
+        writes(THEIRS)
+        let s = with_spaces()
+        let g = Rig { fd: -1, around: Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "se.johnste.finicky" } }
+        read_links(mut s, at, g.around)
+        assert s.links_here && s.passes_to == "com.pauldavis.crest"
+        turn_links(mut s, at, g.around, false)
+        assert s.orders.find_index({ o => o is .LeaveBrowsers }) is .Some(_) && s.toasts.len() == 1 && s.linking is .Not
+        assert runs_errands(mut s, mut g) == "" && s.links_here && reads() == THEIRS
+        g.around.browser = "com.google.Chrome"
+        s.toasts = []
+        read_links(mut s, at, g.around)
+        assert !s.links_here && s.passes_to == ""
+        turn_links(mut s, at, g.around, true)
+        assert runs_errands(mut s, mut g) == "se.johnste.finicky;guide;" && s.links_here && s.passes_to == "com.pauldavis.crest"
+        turn_links(mut s, at, g.around, false)
+        assert runs_errands(mut s, mut g) == "com.google.Chrome;remove ;" && !s.links_here && s.toasts.is_empty()
+        assert reads() == THEIRS && reads("/me/.finicky.js.before-ado-pocket") == ""
+    }
+}
+
 priv fn with_spaces() -> State {
     let s = on_server()
     s.enter()
@@ -128,6 +172,7 @@ priv fn runs_errands(mut s: State, mut g: Rig, fails: str = "") -> str needs { M
             match o {
                 .Errand { errand } => g.errand = .Some(errand.clone())
                 .ErrandCame { step, ok, text } => errand_came(mut s, at, g.around, step, ok, text)
+                .JoinBrowser { .. } => asked.push("guide;")
                 _ => {}
             }
         }
@@ -152,8 +197,9 @@ test "one press installs Finicky, writes the rule, makes it the default browser 
         assert s.linking is .On && s.orders.len() == 1
         turn_links(mut s, at, g.around, true)
         assert s.orders.len() == 1 && !s.links_here
-        assert runs_errands(mut s, mut g) == "install;se.johnste.finicky;start;"
-        assert s.linking is .Not && s.links_here && s.toasts.is_empty()
+        go_space(mut s, "c")
+        assert runs_errands(mut s, mut g) == "install;se.johnste.finicky;start;guide;"
+        assert s.linking is .Not && s.links_here && s.toasts.is_empty() && s.passes_to == "com.google.Chrome"
         assert reads().contains("defaultBrowser: 'com.google.Chrome'") && reads().contains("hideIcon: true")
         turn_links(mut s, at, g.around, false)
         assert runs_errands(mut s, mut g) == "com.google.Chrome;remove /Applications/Finicky.app;"
@@ -186,13 +232,13 @@ test "a Finicky that was there stays, and a declined way back leaves it with a b
         let s = with_spaces()
         let g = Rig { fd: -1, around: Around { version: "4.1.0", app: "/Applications/Finicky.app", browser: "com.google.Chrome" } }
         turn_links(mut s, at, g.around, true)
-        assert runs_errands(mut s, mut g) == "se.johnste.finicky;start;" && s.links_here && !reads().contains("hideIcon")
+        assert runs_errands(mut s, mut g) == "se.johnste.finicky;start;guide;" && s.links_here && !reads().contains("hideIcon")
         turn_links(mut s, at, g.around, false)
         assert runs_errands(mut s, mut g, "com.google.Chrome") == "com.google.Chrome;"
         assert !s.links_here && g.around.browser == "se.johnste.finicky" && s.toasts.len() == 1
         assert reads() == "export default {\n  defaultBrowser: 'com.google.Chrome',\n};\n"
         turn_links(mut s, at, g.around, true)
-        assert runs_errands(mut s, mut g) == "start;" && s.links_here
+        assert runs_errands(mut s, mut g) == "start;guide;" && s.links_here
         turn_links(mut s, at, g.around, false)
         assert runs_errands(mut s, mut g) == "com.google.Chrome;remove ;" && g.around.version == "4.1.0"
     }
@@ -209,7 +255,7 @@ test "Finicky 3 makes way for version 4, and comes back when that fails" {
         assert runs_errands(mut s, mut g, "start") == "install;start;remove /Applications/Finicky.app;" && finicky_file("/me") is .Missing
         g.around = old.clone()
         turn_links(mut s, at, g.around, true)
-        assert runs_errands(mut s, mut g) == "install;start;discard;" && s.links_here
+        assert runs_errands(mut s, mut g) == "install;start;guide;discard;" && s.links_here
         turn_links(mut s, at, g.around, false)
         assert runs_errands(mut s, mut g) == "" && g.around.version == "4.2.2"
     }
@@ -219,7 +265,7 @@ test "quitting halfway is taken back at the next start, or finished once Finicky
     provide { Mac, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/me")?
         let at = Folders { person: "/me", home: "/me/pocket" }
-        for (around, asked, here) in [(NEW_MAC, "", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "com.google.Chrome" }, "remove /Applications/Finicky.app;", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "se.johnste.finicky" }, "start;", true)] {
+        for (around, asked, here) in [(NEW_MAC, "", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "com.google.Chrome" }, "remove /Applications/Finicky.app;", false), (Around { version: "4.2.2", app: "/Applications/Finicky.app", browser: "se.johnste.finicky" }, "start;guide;", true)] {
             let _ = try std.sys.Fs.remove("/me/.finicky.js")
             let s = with_spaces()
             turn_links(mut s, at, NEW_MAC, true)

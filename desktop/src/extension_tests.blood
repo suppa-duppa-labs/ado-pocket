@@ -1,7 +1,7 @@
 namespace pocket
 
 priv const CREST_ID: str = "com.pauldavis.crest"
-priv const EDGE_ID: str = "com.microsoft.edgemac"
+priv const CHROME_ID: str = "com.google.Chrome"
 priv const HOSTS: str = "/me/Library/Application Support/Crest/Chromium/NativeMessagingHosts/io.github.suppa_duppa_labs.ado_pocket.json"
 
 priv fn here(version: str = "1.0.0") -> Places { Places { at: Folders { person: "/me", home: "/me/pocket" }, parts: "/app/extension", helper: "/app/ado-pocket-link", version: version.clone() } }
@@ -12,7 +12,16 @@ priv fn carried(version: str) needs { std.sys.Fs } {
 }
 
 priv fn file_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
-priv fn state_of(s: State, id: str) -> Option<Joined> { for b in s.browsers { if b.id == id { return .Some(b.joined.clone()) } }; .None }
+priv fn counts(s: State, id: str, joined: Joined) -> bool { if s.clicks is .Some(b) { b.id == id && b.joined == joined } else { false } }
+priv fn browsers_kept() -> str needs { std.sys.Fs } { file_at("/me/pocket/browsers.json") }
+
+/// The switch is on, and Finicky passes everything else on to this browser.
+priv fn with_links(passes_to: str = CREST_ID) -> State {
+    let s = with_two()
+    s.links_here = true
+    s.passes_to = passes_to.clone()
+    s
+}
 
 priv fn with_two() -> State {
     let s = on_server()
@@ -28,36 +37,39 @@ priv fn asked_to(mut s: State) -> Vec<str> {
     out
 }
 
-test "a browser is guided until its extension connects, and only browsers of this Mac are offered" {
+test "the switch leads to the extension of the browser that Finicky passes links on to, until it connects" {
     provide { std.sys.MemFs } {
         carried("1")
-        let s = with_two()
-        let seen = Seen { browsers: "com.pauldavis.crest 1\ncom.apple.Safari 1\ncom.google.Chrome 0" }
+        let s = with_links()
+        let seen = Seen { browsers: "com.pauldavis.crest 1\ncom.google.Chrome 0" }
         read_browsers(mut s, here(), seen)
-        assert [b.name.clone() for b in s.browsers] == ["Chrome", "Crest"] && file_at(HOSTS) == ""
-        turn_browser(mut s, here(), seen, CREST_ID, true)
-        assert asked_to(mut s) == ["com.pauldavis.crest /me/pocket/ADO Pocket extension"] && state_of(s, CREST_ID) == .Some(.Waiting)
+        assert counts(s, CREST_ID, .Waiting) && file_at(HOSTS) == "" && browsers_kept() == ""
+        join_browser(mut s, here(), seen, false)
+        assert asked_to(mut s) == ["com.pauldavis.crest /me/pocket/ADO Pocket extension"] && counts(s, CREST_ID, .Waiting)
         assert file_at("/me/pocket/ADO Pocket extension/manifest.json") == "manifest.json 1, \"version\": \"1.0.0\"" && file_at(HOSTS).contains("\"path\":\"/app/ado-pocket-link\"")
-        assert file_at("/me/pocket/browsers.json").contains("(acme|globex)")
+        assert browsers_kept().contains("(acme|globex)") && browsers_kept().contains("\"on\":[\"com.pauldavis.crest\"]")
         read_browsers(mut s, here(), seen)
         assert asked_to(mut s).is_empty() && s.guiding is .Some(_)
-        read_browsers(mut s, here(), Seen { joined: CREST_ID.clone(), ..seen.clone() })
-        assert asked_to(mut s) == ["done Links clicked in this Space open here now"] && s.guiding is .None && state_of(s, CREST_ID) == .Some(.Working)
+        let joined = Seen { joined: CREST_ID.clone(), ..seen.clone() }
+        read_browsers(mut s, here(), joined)
+        assert asked_to(mut s) == ["done Links clicked in this Space open here now"] && s.guiding is .None && counts(s, CREST_ID, .Working)
+        join_browser(mut s, here(), joined, false)
+        assert asked_to(mut s).is_empty() && s.guiding is .None
     }
 }
 
 test "leaving the guide halfway keeps it at hand, and another Space needs a connection more" {
     provide { std.sys.MemFs } {
         carried("1")
-        let s = with_two()
+        let s = with_links()
         let seen = Seen { browsers: "com.pauldavis.crest 1" }
-        turn_browser(mut s, here(), seen, CREST_ID, true)
+        join_browser(mut s, here(), seen, false)
         handle(mut s, .GuideClosed)
-        let again = with_two()
+        let again = with_links()
         read_browsers(mut again, here(), seen)
-        assert state_of(again, CREST_ID) == .Some(.Waiting) && again.guiding is .None
+        assert counts(again, CREST_ID, .Waiting) && again.guiding is .None
         let one = Seen { joined: CREST_ID.clone(), ..seen.clone() }
-        guide_browser(mut again, here(), one, CREST_ID)
+        join_browser(mut again, here(), one, true)
         assert asked_to(mut again) == ["com.pauldavis.crest /me/pocket/ADO Pocket extension"]
         read_browsers(mut again, here(), one)
         assert again.guiding is .Some(_)
@@ -69,54 +81,93 @@ test "leaving the guide halfway keeps it at hand, and another Space needs a conn
 test "an extension that is gone shows while its browser runs, and not while the browser is closed" {
     provide { std.sys.MemFs } {
         carried("1")
-        let s = with_two()
-        let seen = Seen { browsers: "com.pauldavis.crest 1", joined: CREST_ID.clone() }
-        turn_browser(mut s, here(), seen, CREST_ID, true)
-        read_browsers(mut s, here(), seen)
+        let s = with_links()
+        join_browser(mut s, here(), Seen { browsers: "com.pauldavis.crest 1", joined: CREST_ID.clone() }, false)
         read_browsers(mut s, here(), Seen { browsers: "com.pauldavis.crest 0" })
-        assert state_of(s, CREST_ID) == .Some(.Working)
+        assert counts(s, CREST_ID, .Working)
         read_browsers(mut s, here(), Seen { browsers: "com.pauldavis.crest 1" })
-        assert state_of(s, CREST_ID) == .Some(.Lost)
+        assert counts(s, CREST_ID, .Lost)
     }
 }
 
-test "off tells the extension to go, puts the guide away and leaves the other browsers" {
+test "a browser that takes no extension, or that is not on this Mac, asks for nothing" {
     provide { std.sys.MemFs } {
         carried("1")
-        let s = with_two()
-        let seen = Seen { browsers: "com.pauldavis.crest 1\ncom.microsoft.edgemac 1", joined: CREST_ID.clone() }
-        turn_browser(mut s, here(), seen, CREST_ID, true)
-        turn_browser(mut s, here(), seen, EDGE_ID, true)
+        for (passes_to, browsers) in [("com.apple.Safari", "com.google.Chrome 1"), ("org.mozilla.firefox", "com.google.Chrome 1"), (CREST_ID, "com.google.Chrome 1"), ("", ""), ("", "com.google.Chrome 1\ncom.pauldavis.crest 1")] {
+            let s = with_links(passes_to)
+            join_browser(mut s, here(), Seen { browsers: browsers.clone() }, false)
+            assert s.clicks is .None && asked_to(mut s).is_empty() && s.toasts.is_empty() && browsers_kept() == ""
+        }
+        let s = with_links("")
+        read_browsers(mut s, here(), Seen { browsers: "com.google.Chrome 1" })
+        assert counts(s, CHROME_ID, .Waiting)
+        let off = with_two()
+        read_browsers(mut off, here(), Seen { browsers: "com.google.Chrome 1" })
+        assert off.clicks is .None
+    }
+}
+
+test "off takes the extension out of every browser that has it, and puts the guide away" {
+    provide { std.sys.MemFs } {
+        carried("1")
+        let seen = Seen { browsers: "com.pauldavis.crest 1\ncom.google.Chrome 1", joined: CHROME_ID.clone() }
+        let s = with_links(CHROME_ID)
+        join_browser(mut s, here(), seen, false)
+        s.passes_to = CREST_ID
+        read_browsers(mut s, here(), seen)
+        assert counts(s, CREST_ID, .Waiting) && browsers_kept().contains("\"on\":[\"com.google.Chrome\"]")
+        join_browser(mut s, here(), seen, true)
+        assert browsers_kept().contains("\"on\":[\"com.google.Chrome\",\"com.pauldavis.crest\"]")
         let _ = asked_to(mut s)
-        turn_browser(mut s, here(), seen, CREST_ID, false)
-        assert asked_to(mut s).is_empty() && s.guiding is .Some(_) && state_of(s, CREST_ID) == .Some(.Off)
-        assert file_at("/me/pocket/browsers.json").contains("\"off\":[\"com.pauldavis.crest\"]") && file_at("/me/pocket/browsers.json").contains("\"on\":[\"com.microsoft.edgemac\"]")
-        turn_browser(mut s, here(), seen, EDGE_ID, false)
-        assert asked_to(mut s) == ["done "] && s.guiding is .None
-        turn_browser(mut s, here(), seen, CREST_ID, true)
-        assert !file_at("/me/pocket/browsers.json").contains("\"off\":[\"com.pauldavis.crest\"")
+        leave_browsers(mut s, here(), seen)
+        assert asked_to(mut s) == ["done "] && s.guiding is .None && counts(s, CREST_ID, .Waiting)
+        assert browsers_kept().contains("\"on\":[],\"off\":[\"com.google.Chrome\",\"com.pauldavis.crest\"],\"worked\":[]")
+        join_browser(mut s, here(), seen, false)
+        assert asked_to(mut s).len() == 1 && browsers_kept().contains("\"on\":[\"com.pauldavis.crest\"],\"off\":[\"com.google.Chrome\"]")
     }
 }
 
-test "changed spaces and a new version reach the extension, and nothing is written before a browser is on" {
+test "browsers from before the one switch follow it, and keep the extension when something else turns Finicky off" {
     provide { std.sys.MemFs } {
         carried("1")
+        std.sys.Fs.make_dir_all("/me/pocket")?
+        std.sys.Fs.write("/me/pocket/browsers.json", std.bytes.of_str("{\"patterns\":[\"old\"],\"on\":[\"com.google.Chrome\"],\"off\":[],\"worked\":[\"com.google.Chrome\"],\"version\":\"0.27.0\"}"))?
+        let seen = Seen { browsers: "com.pauldavis.crest 1\ncom.google.Chrome 1", joined: CHROME_ID.clone() }
         let s = with_two()
         follow_browsers(s, here())
-        assert file_at("/me/pocket/browsers.json") == ""
-        turn_browser(mut s, here(), Seen { browsers: "com.pauldavis.crest 1" }, CREST_ID, true)
+        read_browsers(mut s, here(), seen)
+        assert s.clicks is .None && browsers_kept().contains("\"patterns\":[],\"on\":[\"com.google.Chrome\"]")
+        s.links_here = true
+        read_browsers(mut s, here(), seen)
+        assert counts(s, CHROME_ID, .Working) && browsers_kept().contains("(acme|globex)")
+        s.passes_to = CREST_ID
+        join_browser(mut s, here(), seen, false)
+        assert browsers_kept().contains("\"on\":[\"com.google.Chrome\",\"com.pauldavis.crest\"]")
+        s.links_here = false
+        read_browsers(mut s, here(), seen)
+        assert browsers_kept().contains("\"patterns\":[],\"on\":[\"com.google.Chrome\",\"com.pauldavis.crest\"],\"off\":[]")
+    }
+}
+
+test "changed spaces and a new version reach the extension, and nothing is written before a browser has it" {
+    provide { std.sys.MemFs } {
+        carried("1")
+        let s = with_links()
+        follow_browsers(s, here())
+        assert browsers_kept() == ""
+        join_browser(mut s, here(), Seen { browsers: "com.pauldavis.crest 1" }, false)
         comes(mut s, .Entrance, 200, entrance(a_space("c", "initech", "Web Shop")))
         carried("2")
         follow_browsers(s, Places { helper: "/moved/ado-pocket-link", ..here("1.1.0") })
-        assert file_at("/me/pocket/browsers.json").contains("(initech)") && file_at("/me/pocket/browsers.json").contains("1.1.0")
+        assert browsers_kept().contains("(initech)") && browsers_kept().contains("1.1.0")
         assert file_at("/me/pocket/ADO Pocket extension/page.js").starts_with("page.js 2") && file_at("/me/pocket/ADO Pocket extension/manifest.json").contains("\"version\": \"1.1.0\"") && file_at(HOSTS).contains("/moved/ado-pocket-link")
     }
 }
 
 test "without what the app carries nothing is turned on" {
     provide { std.sys.MemFs } {
-        let s = with_two()
-        turn_browser(mut s, here(), Seen { browsers: "com.pauldavis.crest 1" }, CREST_ID, true)
-        assert asked_to(mut s).is_empty() && s.toasts.len() == 1 && s.toasts[0].bad && file_at("/me/pocket/browsers.json") == ""
+        let s = with_links()
+        join_browser(mut s, here(), Seen { browsers: "com.pauldavis.crest 1" }, false)
+        assert asked_to(mut s).is_empty() && s.toasts.len() == 1 && s.toasts[0].bad && browsers_kept() == ""
     }
 }
