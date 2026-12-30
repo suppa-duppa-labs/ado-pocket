@@ -27,7 +27,7 @@ pub fn main() -> u8 {
         pocket.read_clock(mut s)
         pocket.handle(mut s, .Started)
         let home = std.sys.Env.var("ADO_POCKET_HOME") ?? ""
-        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), person: std.sys.Env.var("ADO_POCKET_PERSON") ?? "", live: false, cookie: std.sys.Env.var("ADO_POCKET_COOKIE") ?? "ado_pocket", engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/" }
+        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), person: std.sys.Env.var("ADO_POCKET_PERSON") ?? "", live: false, cookie: std.sys.Env.var("ADO_POCKET_COOKIE") ?? "ado_pocket", engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/", parts: "extension", helper: std.sys.Env.var("ADO_POCKET_HELPER") ?? "" }
         let look = pocket.Look.new(pocket.palette_of("github", true))
         let t = Stage { r: ui.app.Runner.open_headless<ui.app.Main, pocket.Msg>(), s: move s, look: move look, g: move g }
         t.r.font(pocket.ICONS, pocket.app_file("icons.ttf"))
@@ -77,6 +77,8 @@ pub fn main() -> u8 {
                 "resize" => { pocket.post(mut t.r, mut t.s, .Resize { by: x, button: .None }); run_for(mut t, 60) }
                 "errand" => { pocket.answer_errand(mut t.s, mut t.g, rest); run_for(mut t, 400) }
                 "finicky" => t.g.around = pocket.Around { version: c[1].clone(), app: "/Applications/Finicky.app", browser: c[2].clone() }
+                "browsers" => t.g.seen.browsers = rest.replace(",", "\n")
+                "joined" => t.g.seen.joined = rest.replace(",", "\n")
                 "say" => for u in t.g.opened { std.sys.Stdio.eprintln(u) }
                 _ => {}
             }

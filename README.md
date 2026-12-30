@@ -41,7 +41,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - Follow a run until it finishes, or a pull request until it is in production, and be told once.
 - Notifications only for what needs you or what you follow, and one switch to turn them off.
 - An icon in the Mac menu bar with the number of pull requests waiting for your review, and a menu of those, your own and new ones nobody reviews yet, with a dot on those with news. It follows the filters of the list, and Settings can switch it off.
-- Azure DevOps links open in the Mac app instead of the browser, with [Finicky](#open-links-in-the-mac-app).
+- Azure DevOps links open in the Mac app instead of the browser, from [other apps](#open-links-in-the-mac-app) and from [web pages](#open-links-clicked-in-a-browser).
 - Several projects, organizations and accounts at once, each as a [space](#spaces) of its own.
 - On your phone from the Mac app, or from a server of your own.
 - Six themes, each light and dark.
@@ -108,6 +108,33 @@ export default {
 The `opener` part lets Open in Azure DevOps reach the browser.
 The app shows a link in the space of its project, and passes links to projects you have not added on to the browser.
 Without Finicky, an Azure DevOps address opens in the app when it starts with `ado-pocket://` instead of `https://`.
+
+## Open links clicked in a browser
+
+Finicky only gets the links that other apps open.
+For links on web pages, Settings has a switch for each browser on the Mac that can do it: Chrome, Crest, Arc, Brave, Edge, Opera, Vivaldi and Chromium.
+Safari and Firefox only take extensions that Apple or Mozilla signed, so they are not offered.
+
+The switch opens the extensions page of the browser, and a small window next to it shows what to do there:
+
+1. Switch on Developer mode.
+2. Drag the folder from the window onto the page.
+   In Edge and Opera, choose Load unpacked first, drag the folder into the window that opens, and choose Select.
+
+The window closes by itself once the extension works.
+Leave Developer mode on, because browsers stop such extensions without it.
+Each profile of a browser, and each Space of Crest, has its own extensions: open the next one and press Add a profile or Add a Space.
+
+A click on a link to a pull request, commit, pipeline run or ticket of your spaces then opens in ADO Pocket, and every other link stays in the browser.
+Hold ⌘ while clicking to open a link in a new tab of the browser instead.
+Links on pages of Azure DevOps itself, addresses you type and links that first go through another site also stay in the browser, and so do links in private windows and on pages that Crest shows with WebKit.
+
+The extension reads no pages and sends nothing anywhere: it compares the address of a clicked link on your Mac and hands it to the app.
+The browser lists it with access to all websites, because such a link can be on any page.
+It follows your spaces and updates with the app.
+Settings shows when it no longer works, and Repair opens the same window again.
+Turning the switch off removes the extension, from other profiles when they are next opened.
+The app keeps the extension in `~/Library/Application Support/ADO Pocket/ADO Pocket extension`, and puts a file named `io.github.suppa_duppa_labs.ado_pocket.json` in the `NativeMessagingHosts` folder of the browser, which lets the extension reach the app.
 
 ## Spaces
 

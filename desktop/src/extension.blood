@@ -1,0 +1,160 @@
+/// The extension that has browsers open clicked links here. Browsers let no app install one outside their stores, so
+/// the person puts its folder in once, and native/link.m connects it to this app from then on.
+namespace pocket
+
+/// A browser that takes a folder as an extension.
+pub struct Browser {
+    pub id: str
+    pub name: str
+    /// Its folder in Application Support, where it looks for the programs that extensions may start.
+    pub folder: str
+    pub page: str = "chrome://extensions/"
+    /// Whether its page takes the folder itself, and otherwise only the window behind Load unpacked.
+    pub drops: bool = true
+    /// Whether Developer mode is at the bottom left instead of the top right.
+    pub on_left: bool = false
+    /// What has extensions of its own in it.
+    pub part: str = "profile"
+}
+
+priv const BROWSERS: Vec<Browser> = [
+    Browser { id: "com.google.Chrome", name: "Chrome", folder: "Google/Chrome" }
+    Browser { id: "com.pauldavis.crest", name: "Crest", folder: "Crest/Chromium", part: "Space" }
+    Browser { id: "company.thebrowser.Browser", name: "Arc", folder: "Arc/User Data" }
+    Browser { id: "com.brave.Browser", name: "Brave", folder: "BraveSoftware/Brave-Browser" }
+    Browser { id: "com.microsoft.edgemac", name: "Edge", folder: "Microsoft Edge", page: "edge://extensions/", drops: false, on_left: true }
+    Browser { id: "com.operasoftware.Opera", name: "Opera", folder: "com.operasoftware.Opera", drops: false }
+    Browser { id: "com.vivaldi.Vivaldi", name: "Vivaldi", folder: "Vivaldi" }
+    Browser { id: "org.chromium.Chromium", name: "Chromium", folder: "Chromium" }
+]
+
+pub fn browser_ids() -> str { std.text.join([b.id.clone() for b in BROWSERS], "\n") }
+
+pub fn browser_of(id: str) -> Option<Browser> { for b in BROWSERS { if b.id == id { return .Some(b.clone()) } }; .None }
+
+@derive(Eq)
+pub enum Joined { Off, Working, Waiting, Lost }
+
+/// A browser of this Mac, and whether its extension works.
+@derive(Eq)
+pub struct Clicks { pub id: str, pub name: str, pub part: str, pub joined: Joined }
+
+/// Shows how to put the extension in, until there are more connections than the `had` it began with.
+@derive(Eq)
+pub struct Guiding { pub id: str, pub had: u64 }
+
+/// What this Mac says: the browsers it has with 1 behind those that run, and the browser of every connection.
+pub struct Seen { pub browsers: str = "", pub joined: str = "" }
+
+/// native/link.m reads `patterns` and `off`: the extension takes itself out of a browser that is `off`.
+@derive(Eq, std.Json)
+priv struct Kept { patterns: Vec<str> = [], on: Vec<str> = [], off: Vec<str> = [], worked: Vec<str> = [], version: str = "" }
+
+priv const BROWSERS_KEPT: str = "browsers.json"
+pub const FOLDER: str = "ADO Pocket extension"
+/// The manifest comes last and gets the version of the app: the extension starts again as soon as it names another.
+priv const FILES: Vec<str> = ["icon.png", "page.js", "background.js", "manifest.json"]
+priv const UNVERSIONED: str = "\"version\": \"0\""
+priv const HELPER: str = "io.github.suppa_duppa_labs.ado_pocket"
+/// Follows from `key` in extension/manifest.json; test/mac-links.test.ts compares them.
+priv const EXTENSION: str = "dkghdjffoghbbeocpmaklpgnkgdijfln"
+priv const NOT_KEPT: str = "The extension could not be written"
+
+/// Where things are: `parts` is what the app carries of the extension, and `helper` the program for the browser.
+pub struct Places { pub at: Folders, pub parts: str, pub helper: str, pub version: str }
+
+priv fn kept(at: Folders) -> Kept needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${at.home}/$BROWSERS_KEPT") ?? ""
+    if text.is_empty() { return Kept {} }
+    try { std.json.decode<Kept>(text)? } catch { std.json.Bad { .. } => Kept {} }
+}
+
+/// native/link.m watches the folder, and sees a file that takes the place of another but not one that is written over.
+priv fn put_file(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    if (std.sys.Fs.read(path) ?? []) == bytes { return true }
+    try { std.sys.Fs.write("$path.new", bytes)?; std.sys.Fs.rename("$path.new", path)?; true } catch { _ => false }
+}
+
+priv fn put_text(path: str, text: str) -> bool needs { std.sys.Fs } { put_file(path, [b for b in std.bytes.of_str(text)]) }
+
+/// Writes the extension, tells the browsers that are on or off where the helper is, and then what holds for them.
+priv fn keep_browsers(p: Places, organizations: [str], k: Kept) -> bool needs { std.sys.Fs } {
+    let folder = "${p.at.home}/$FOLDER"
+    try { std.sys.Fs.make_dir_all(folder)? } catch { _ => return false }
+    for name in FILES {
+        let part = std.sys.Fs.read("${p.parts}/$name") ?? []
+        if part.is_empty() || !(if name == "manifest.json" { put_text("$folder/$name", std.text.from_utf8_lossy(part).replace(UNVERSIONED, "\"version\": \"${p.version}\"")) } else { put_file("$folder/$name", part) }) { return false }
+    }
+    let named = object([("name", quoted(HELPER)), ("description", quoted(NAME)), ("path", quoted(p.helper)), ("type", quoted("stdio")), ("allowed_origins", "[${quoted("chrome-extension://$EXTENSION/")}]")])
+    for b in BROWSERS {
+        if !k.on.contains(b.id) && !k.off.contains(b.id) { continue }
+        let hosts = "${p.at.person}/Library/Application Support/${b.folder}/NativeMessagingHosts"
+        let told = try { std.sys.Fs.make_dir_all(hosts)?; put_text("$hosts/$HELPER.json", named) } catch { _ => false }
+        if !told { return false }
+    }
+    put_text("${p.at.home}/$BROWSERS_KEPT", std.json.encode<Kept>(Kept { patterns: shown_patterns(organizations), version: p.version.clone(), ..k.clone() }))
+}
+
+priv fn without(all: Vec<str>, id: str) -> Vec<str> { [x.clone() for x in all if x != id] }
+priv fn with(all: Vec<str>, id: str) -> Vec<str> { let out = without(all, id); out.push(id.clone()); out }
+priv fn count_of(joined: str, id: str) -> u64 { [l.clone() for l in joined.split("\n") if l == id].len() }
+
+/// Brings what the browsers were given in step with the spaces and with this version of the app.
+pub fn follow_browsers(s: State, p: Places) needs { std.sys.Fs } {
+    let k = kept(p.at)
+    if !k.on.is_empty() || !k.off.is_empty() { let _ = keep_browsers(p, s.organizations(), k) }
+}
+
+pub fn read_browsers(mut s: State, p: Places, seen: Seen) needs { std.sys.Fs } {
+    let k = kept(p.at)
+    let worked = k.worked.clone()
+    let all: Vec<Clicks> = []
+    for b in BROWSERS {
+        let running = seen.browsers.split("\n").contains("${b.id} 1")
+        if !running && !seen.browsers.split("\n").contains("${b.id} 0") { continue }
+        let on = k.on.contains(b.id)
+        let here = count_of(seen.joined, b.id) > 0
+        if on && here { worked = with(without(worked, b.id), b.id) }
+        let joined: Joined = if !on { .Off } else if here || !running && k.worked.contains(b.id) { .Working } else if k.worked.contains(b.id) { .Lost } else { .Waiting }
+        all.push(Clicks { id: b.id.clone(), name: b.name.clone(), part: b.part.clone(), joined })
+    }
+    if worked.len() != k.worked.len() { let _ = keep_browsers(p, s.organizations(), Kept { worked, ..k.clone() }) }
+    s.browsers = all
+    let .Some(g) = s.guiding.clone() else { return }
+    if count_of(seen.joined, g.id) <= g.had { return }
+    s.guiding = .None
+    if browser_of(g.id) is .Some(b) { s.orders.push(.GuideDone { text: "Links clicked in ${if b.part == "Space" { "this Space" } else { b.name.clone() }} open here now" }) }
+}
+
+pub fn turn_browser(mut s: State, p: Places, seen: Seen, id: str, on: bool) needs { std.sys.Fs } {
+    let k = kept(p.at)
+    let next = if on { Kept { on: with(k.on, id), off: without(k.off, id), ..k.clone() } } else { Kept { on: without(k.on, id), off: with(k.off, id), worked: without(k.worked, id), ..k.clone() } }
+    if !keep_browsers(p, s.organizations(), next) { s.say(NOT_KEPT, true); return }
+    if on { guide_browser(mut s, p, seen, id) } else if s.guiding is .Some(g) { if g.id == id { s.guiding = .None; s.orders.push(.GuideDone { text: "" }) } }
+    read_browsers(mut s, p, seen)
+}
+
+pub fn guide_browser(mut s: State, p: Places, seen: Seen, id: str) needs { std.sys.Fs } {
+    let .Some(b) = browser_of(id) else { return }
+    if !keep_browsers(p, s.organizations(), kept(p.at)) { s.say(NOT_KEPT, true); return }
+    s.guiding = .Some(Guiding { id: id.clone(), had: count_of(seen.joined, id) })
+    s.orders.push(.Guide { browser: b, folder: "${p.at.home}/$FOLDER" })
+}
+
+/// One line of the settings for every browser of this Mac.
+pub fn browser_rows(look: Look, mut v: ui.View<Msg>, s: State) {
+    for b in s.browsers {
+        rule(look, mut v, "line-${b.id}")
+        let label = "Open links clicked in ${b.name} here"
+        let turn: Msg = .TurnBrowser { id: b.id.clone(), on: b.joined is .Off }
+        if b.joined is .Off { switch_row(look, mut v, b.id, label, false, move turn); continue }
+        v.row(b.id, ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v =>
+            v.on_click(move turn)
+            if b.joined is .Lost { symbol(mut v, "icon", "alert-fill", 13.0, look.p.warn) }
+            fit(mut v, "label", label, regular(BODY), look.p.text)
+            button(look, mut v, "guide", match b.joined { .Working => "Add a ${b.part}", .Lost => "Repair", _ => "Finish" }, if b.joined is .Working { .Plain } else { .Primary }, .GuideBrowser { id: b.id.clone() })
+            switch_track(look, mut v, true)
+        }
+        v.describe(ui.CHECKED, label)
+    }
+}

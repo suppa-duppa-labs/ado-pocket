@@ -157,6 +157,9 @@ jobs:
       - run: blood test
         timeout-minutes: 3
         working-directory: desktop
+      - run: scripts/helper.sh out/ado-pocket-link && HELPER="$PWD/out/ado-pocket-link" bun test ../test/link-helper.test.ts
+        timeout-minutes: 2
+        working-directory: desktop
       - run: scripts/try.sh
         timeout-minutes: 10
         working-directory: desktop

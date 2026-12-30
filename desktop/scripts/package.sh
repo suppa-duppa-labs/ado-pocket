@@ -38,6 +38,7 @@ else
   signing=(--sign -)
 fi
 codesign --force "${signing[@]}" --entitlements scripts/engine.entitlements "$app/Contents/Helpers/ado-pocket-engine"
+codesign --force "${signing[@]}" "$app/Contents/Helpers/ado-pocket-link"
 codesign --force "${signing[@]}" "$app"
 
 rm -rf "out/ADO Pocket.app" "out/ADO-Pocket-$version-mac.zip" out/ADO-Pocket.dmg

@@ -23,6 +23,10 @@ pub struct Rig {
     /// Stands in for the Mac while `live` is off, with the errand that waits for an answer.
     pub around: Around = Around { browser: "com.apple.Safari" }
     pub errand: Option<Errand> = .None
+    pub seen: Seen = Seen {}
+    /// The folder with what the app carries of the extension, and the program that a browser starts for it.
+    pub parts: str = ""
+    pub helper: str = ""
     pub fit: Fitting = Fitting {}
 }
 
@@ -42,6 +46,7 @@ pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.selection is .Some(c) { if c.held { sh.every("pull", std.time.millis(16), .Nothing) } }
     if s.is_collecting() { sh.every("search", std.time.seconds(3), .Search) }
     if s.shows_phone() { sh.every("phone", std.time.seconds(2), .PhoneLook) }
+    if s.guiding is .Some(_) || s.sheets.find_index({ x => x is .Settings }) is .Some(_) { sh.every("browsers", std.time.seconds(1), .ReadBrowsers) }
     sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look })
 }
 
@@ -130,6 +135,7 @@ priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
         .Press { key, mods } => pressed(mut r, mut s, key, mods)
         .Tray { act } => match act { "check" => post(mut r, mut s, .Refresh), "show" => Mac.show(), "quit" => r.request_quit(), _ => post(mut r, mut s, .Clicked { path: act.clone() }) }
         .Errand { step, ok, text } => post(mut r, mut s, .Errand { step, ok, text: text.clone() })
+        .GuideClosed => post(mut r, mut s, .GuideClosed)
     }
 }
 
@@ -275,15 +281,30 @@ priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Loo
             match o {
                 .TurnLinks { on } => turn_links(mut s, at, w, on)
                 .ResumeLinks => resume_links(mut s, at, w)
-                .FollowSpaces => follow_spaces(s, at.person)
+                .FollowSpaces => { follow_spaces(s, at.person); if !g.helper.is_empty() { follow_browsers(s, g.places(s.version)) } }
                 .ErrandCame { step, ok, text } => errand_came(mut s, at, w, step, ok, text)
                 _ => read_links(mut s, at, w)
             }
             r.invalidate(ui.app.MAIN)
         }
+        .ReadBrowsers | .TurnBrowser { .. } | .GuideBrowser { .. } => if !g.person.is_empty() && !g.home.is_empty() && !g.helper.is_empty() {
+            let p = g.places(s.version)
+            let seen = if g.live { see_browsers(g.home) } else { g.seen.clone() }
+            let (was, guided) = (s.browsers.clone(), s.guiding.clone())
+            match o {
+                .TurnBrowser { id, on } => turn_browser(mut s, p, seen, id, on)
+                .GuideBrowser { id } => guide_browser(mut s, p, seen, id)
+                _ => read_browsers(mut s, p, seen)
+            }
+            if s.browsers != was || s.guiding != guided { r.invalidate(ui.app.MAIN) }
+        }
+        .Guide { browser, folder } => if g.live { Mac.guide(browser.id, browser.page, folder, if browser.drops { 1 } else { 0 }, if browser.on_left { 1 } else { 0 }) } else { g.opened.push("guide ${browser.id} $folder") }
+        .GuideDone { text } => if g.live { Mac.guide_done(text) } else { g.opened.push("guided $text") }
         .Errand { errand } => if g.live { run_errand(errand) } else { g.errand = .Some(errand.clone()) }
     }
 }
+
+priv fn Rig.places(g: Rig, version: str) -> Places { Places { at: Folders { person: g.person.clone(), home: g.home.clone() }, parts: g.parts.clone(), helper: g.helper.clone(), version: version.clone() } }
 
 priv fn run_errand(e: Errand) needs { Mac } {
     match e {

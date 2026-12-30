@@ -179,10 +179,15 @@ pub fn switch_row(look: Look, mut v: ui.View<Msg>, key: str, label: str, on: boo
         if !busy { v.on_click(move msg) }
         fit(mut v, "label", label, regular(BODY), p.text)
         if busy { spinner(mut v, "busy", 14.0, p.muted) }
-        let slide = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.SETTLE)
-        v.row("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), align: .Center, pad: inset(2.0 + slide * 14.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { p.accent } else { p.faint }), corners: .Capsule }) }) { mut v => v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), radius: 8.0 }) }) }
+        switch_track(look, mut v, on)
     }
     v.describe(if on { ui.CHECKED } else { 0u8 }, label)
+}
+
+pub fn switch_track(look: Look, mut v: ui.View<Msg>, on: bool) {
+    let p = look.p
+    let slide = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.SETTLE)
+    v.row("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), align: .Center, pad: inset(2.0 + slide * 14.0, 0.0, 0.0, 0.0), style: v.style(ui.Style { bg: .Some(if on { p.accent } else { p.faint }), corners: .Capsule }) }) { mut v => v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), radius: 8.0 }) }) }
 }
 
 pub fn stepper(mut look: Look, mut v: ui.View<Msg>, size: u32) {
