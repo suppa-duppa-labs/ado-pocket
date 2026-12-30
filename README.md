@@ -305,6 +305,7 @@ Building needs a Mac with the Command Line Tools and that version of Blood.
 | `blood pkg fetch`                            | Fetches what it builds on, once                                  |
 | `blood check --all-errors`                   | Types                                                            |
 | `blood test`                                 | Tests                                                            |
+| `scripts/check-guide.sh`                     | Tests the guide for browsers on a Mac, without showing it        |
 | `bun scripts/palettes.ts`                    | Makes `src/palettes.blood` from `shared/themes.ts`               |
 | `uv run scripts/icons.py`                    | Makes `assets/icons.ttf` and `src/icons.blood` from the Octicons |
 | `blood build pocket.stage.main -o out/stage` | Builds the app without a window, to run from a script            |
