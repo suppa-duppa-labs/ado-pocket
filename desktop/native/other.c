@@ -44,3 +44,7 @@ void pocket_make_default(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_finicky_start(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_finicky_remove(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, const uint8_t *e, uint64_t f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; }
 void pocket_finicky_discard(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
+int32_t pocket_browsers(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+int32_t pocket_joined(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+void pocket_guide(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, const uint8_t *e, uint64_t f, int32_t g, int32_t h) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h; }
+void pocket_guide_done(const uint8_t *a, uint64_t b) { (void)a, (void)b; }

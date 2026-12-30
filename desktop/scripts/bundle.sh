@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds an unsigned app on a Mac, named after its folder: scripts/bundle.sh "OUT/NAME.app" VERSION IDENTIFIER.
 # ENTRY is where the program starts, EXTRA_INFO goes into Info.plist, TINT is the colour of the icon, and
-# CARRIES_ENGINE puts in what `bun run engine` has made.
+# CARRIES_ENGINE puts in what `bun run engine` has made, and the extension with the helper that browsers start for it.
 set -euo pipefail
 app=${1:?} version=${2:?} identifier=${3:?}
 name=$(basename "$app" .app)
@@ -26,6 +26,8 @@ if [ -n "${CARRIES_ENGINE:-}" ]; then
   mkdir -p "$app/Contents/Helpers"
   cp engine/ado-pocket-engine "$app/Contents/Helpers/"
   cp -R engine/web "$app/Contents/Resources/web"
+  cp -R extension "$app/Contents/Resources/extension"
+  scripts/helper.sh "$app/Contents/Helpers/ado-pocket-link"
 fi
 
 cat > "$app/Contents/Info.plist" <<PLIST

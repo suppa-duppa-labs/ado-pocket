@@ -44,6 +44,10 @@ pub extern service Mac {
     fn finicky_start(ready: [u8]) = "pocket_finicky_start"
     fn finicky_remove(app: [u8], aside: [u8], old: [u8]) = "pocket_finicky_remove"
     fn finicky_discard(aside: [u8]) = "pocket_finicky_discard"
+    fn browsers(ids: [u8], mut out: [u8]) -> i32 = "pocket_browsers"
+    fn joined(marks: [u8], mut out: [u8]) -> i32 = "pocket_joined"
+    fn guide(browser: [u8], page: [u8], folder: [u8], drops: i32, on_left: i32) = "pocket_guide"
+    fn guide_done(text: [u8]) = "pocket_guide_done"
 }
 
 pub enum Arrival {
@@ -65,6 +69,7 @@ pub enum Arrival {
     Press { key: u64, mods: u32 }
     Tray { act: str }
     Errand { step: ErrandKind, ok: bool, text: str }
+    GuideClosed
 }
 
 pub fn next_arrival() -> Option<Arrival> needs { Mac } {
@@ -90,6 +95,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         18 => .Press { key: id, mods: status.to_u32() }
         15 => .Tray { act: std.text.from_utf8_lossy(body) }
         16 => .Errand { step: match id { 1 => .Installed, 2 => .Asked, 3 => .Answered, _ => .Removed }, ok: status == 1, text: std.text.from_utf8_lossy(body) }
+        19 => .GuideClosed
         _ => .Look
     })
 }
@@ -153,6 +159,12 @@ pub fn look_around() -> Around needs { Mac } {
     let found = std.text.from_utf8_lossy(out[0..n.to_u64()])
     let lines = [l.clone() for l in found.split("\n")]
     Around { version: lines.get(0) ?? "", app: lines.get(1) ?? "", browser: default_browser() }
+}
+
+pub fn see_browsers(home: str) -> Seen needs { Mac } {
+    let (all, live): (Vec<u8>, Vec<u8>) = (std.Vec.filled(1024, 0u8), std.Vec.filled(4096, 0u8))
+    let (n, m) = (Mac.browsers(browser_ids(), mut all), Mac.joined("$home/browsers", mut live))
+    Seen { browsers: std.text.from_utf8_lossy(all[0..n.to_u64()]), joined: std.text.from_utf8_lossy(live[0..m.to_u64()]) }
 }
 
 priv fn default_browser() -> str needs { Mac } {

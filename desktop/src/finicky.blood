@@ -18,6 +18,11 @@ priv const FIRST: str = "// ADO Pocket: its settings write and remove the lines 
 priv const LAST: str = "// ADO Pocket: to here"
 /// Finicky sends this address back here, which shows that it runs with the rule.
 priv const READY: str = "https://ado-pocket.invalid/ready"
+/// The addresses the app shows, for Finicky and for the extension of browsers.
+priv const SHOWN: Vec<str> = [
+    r"^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/.*\/(pullrequest\/\d|commit\/[0-9a-f]{40}|_build\/(results|index)\?)",
+    r"^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/([^?#]*\/)?(_workitems\/edit\/\d+\/?([?#]|$)|_workitems\/?\?([^#]*&)?id=\d|_(boards\/board|backlogs\/backlog|sprints\/(taskboard|backlog))\/[^?#]*\?([^#]*&)?workitem=\d)",
+]
 /// Kept in step with README.md by test/mac-links.test.ts. `var` lets the export above assign it before this line runs.
 priv const RULE: str = r#"
 var adoPocket;
@@ -26,8 +31,7 @@ adoPocket.handlers = [
     match: (url, { opener }) =>
       url.href === 'https://ado-pocket.invalid/ready' ||
       ([
-        /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/.*\/(pullrequest\/\d|commit\/[0-9a-f]{40}|_build\/(results|index)\?)/i,
-        /^https:\/\/(dev\.azure\.com\/(ORGANIZATIONS)|(ORGANIZATIONS)\.visualstudio\.com)\/([^?#]*\/)?(_workitems\/edit\/\d+\/?([?#]|$)|_workitems\/?\?([^#]*&)?id=\d|_(boards\/board|backlogs\/backlog|sprints\/(taskboard|backlog))\/[^?#]*\?([^#]*&)?workitem=\d)/i,
+PATTERNS
       ].some((shown) => shown.test(url.href)) && opener?.bundleId !== 'io.github.suppa-duppa-labs.ado-pocket'),
     browser: 'io.github.suppa-duppa-labs.ado-pocket',
   },
@@ -48,8 +52,14 @@ pub fn with_rule(text: str, organizations: [str]) -> Option<str> {
     if export.is_empty() { return .None }
     let parts = "\n$text".split("\n$export")
     let whole = "${parts[0]}\n$export$NAMED${parts[1]}"
-    let rule = RULE.replace("ORGANIZATIONS", std.text.join([o.clone() for o in organizations], "|"))
+    let rule = RULE.replace("PATTERNS", std.text.join(["        /$p/i," for p in shown_patterns(organizations)], "\n"))
     .Some("${whole[1..]}\n$FIRST$rule$LAST\n")
+}
+
+pub fn shown_patterns(organizations: [str]) -> Vec<str> {
+    let named = [o.clone() for o in organizations if is_plain(o)]
+    if named.is_empty() { return [] }
+    [p.replace("ORGANIZATIONS", std.text.join(named, "|")) for p in SHOWN]
 }
 
 /// How the one export of a configuration begins; empty when there is not exactly one.

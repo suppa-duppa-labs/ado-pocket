@@ -5,15 +5,17 @@
 #import <ImageIO/ImageIO.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <Security/Security.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <netinet/in.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15, EventErrand = 16, EventStep = 17, EventPress = 18 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15, EventErrand = 16, EventStep = 17, EventPress = 18, EventGuide = 19 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -1341,5 +1343,284 @@ void pocket_finicky_discard(const uint8_t *aside, uint64_t len) {
     dispatch_async(errands(), ^{
         NSURL *named = [kept URLByAppendingPathExtension:@"app"];
         if ([NSFileManager.defaultManager moveItemAtURL:kept toURL:named error:nil]) [NSFileManager.defaultManager trashItemAtURL:named resultingItemURL:nil error:nil];
+    });
+}
+
+static NSURL *browser_app(NSString *ident) {
+    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:ident];
+    return app && ![app.path containsString:@"/.Trash/"] && [NSFileManager.defaultManager fileExistsAtPath:app.path] ? app : nil;
+}
+
+// Which of these browsers this Mac has, one a line, with 1 behind those that run.
+int32_t pocket_browsers(const uint8_t *idents, uint64_t len, uint8_t *out, uint64_t cap) {
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *ident in [text_of(idents, len) componentsSeparatedByString:@"\n"])
+        if (browser_app(ident)) [found addObject:[NSString stringWithFormat:@"%@ %d", ident, [NSRunningApplication runningApplicationsWithBundleIdentifier:ident].count > 0]];
+    return hand_out([found componentsJoinedByString:@"\n"], out, cap);
+}
+
+// The browser of every native/link.m that runs, one a line. Each holds a lock on a file named after its browser and its process.
+int32_t pocket_joined(const uint8_t *marks, uint64_t len, uint8_t *out, uint64_t cap) {
+    NSString *folder = text_of(marks, len);
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil]) {
+        const char *path = [folder stringByAppendingPathComponent:name].fileSystemRepresentation;
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (flock(fd, LOCK_SH | LOCK_NB) == 0) unlink(path);
+        else [found addObject:name.stringByDeletingPathExtension];
+        close(fd);
+    }
+    return hand_out([found componentsJoinedByString:@"\n"], out, cap);
+}
+
+static void open_extensions(NSString *browser, NSString *page) {
+    NSURL *app = browser_app(browser);
+    if (app) [NSWorkspace.sharedWorkspace openURLs:@[ [NSURL URLWithString:page] ] withApplicationAtURL:app configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+}
+
+static double eased(double from, double to, double now) {
+    double x = MAX(0, MIN(1, (now - from) / (to - from)));
+    return x * x * (3 - 2 * x);
+}
+
+// Shows on a small extensions page which switch to turn on, and then where the folder goes.
+@interface PocketLesson : NSView {
+@public
+    BOOL asks_first, on_left;
+    double now;
+}
+@end
+@implementation PocketLesson
+- (BOOL)isFlipped {
+    return YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    NSColor *accent = NSColor.systemBlueColor, *faint = [NSColor.labelColor colorWithAlphaComponent:0.12];
+    double wide = self.bounds.size.width, high = self.bounds.size.height;
+    double on = eased(1.1, 1.4, now), carried = eased(2.2, 3.6, now), dropped = eased(3.8, 4.1, now);
+
+    NSBezierPath *page = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:9 yRadius:9];
+    [NSColor.textBackgroundColor setFill];
+    [page fill];
+    [faint setStroke];
+    [page stroke];
+    [faint setFill];
+    NSRectFillUsingOperation(NSMakeRect(1, 40, wide - 2, 1), NSCompositingOperationSourceOver);
+
+    NSDictionary *plain = @{NSFontAttributeName : [NSFont systemFontOfSize:12], NSForegroundColorAttributeName : NSColor.labelColor};
+    [@"Extensions" drawAtPoint:NSMakePoint(14, 12) withAttributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], NSForegroundColorAttributeName : NSColor.labelColor}];
+    NSSize named = [@"Developer mode" sizeWithAttributes:plain];
+    NSRect track = on_left ? NSMakeRect(14 + named.width + 8, high - 32, 32, 18) : NSMakeRect(wide - 46, 11, 32, 18);
+    [@"Developer mode" drawAtPoint:NSMakePoint(NSMinX(track) - 8 - named.width, NSMidY(track) - named.height / 2) withAttributes:plain];
+    [[[NSColor.labelColor colorWithAlphaComponent:0.25] blendedColorWithFraction:on ofColor:accent] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:9 yRadius:9] fill];
+    [NSColor.whiteColor setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(track) + 2 + 14 * on, NSMinY(track) + 2, 14, 14)] fill];
+
+    NSRect field = NSMakeRect(on_left ? NSMaxX(track) + 14 : 14, 54, 0, high - 68);
+    field.size.width = wide - 14 - NSMinX(field);
+    if (asks_first && on > 0) {
+        NSRect load = NSMakeRect(NSMinX(field), 54, 104, 22);
+        [[accent colorWithAlphaComponent:on] setStroke];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(load, 0.5, 0.5) xRadius:11 yRadius:11] stroke];
+        NSDictionary *small = @{NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium], NSForegroundColorAttributeName : [accent colorWithAlphaComponent:on]};
+        NSSize said = [@"Load unpacked" sizeWithAttributes:small];
+        [@"Load unpacked" drawAtPoint:NSMakePoint(NSMidX(load) - said.width / 2, NSMidY(load) - said.height / 2) withAttributes:small];
+        field.origin.y += 32;
+        field.size.height -= 32;
+    }
+    if (carried > 0) {
+        NSBezierPath *target = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(field, 1, 1) xRadius:7 yRadius:7];
+        [[accent colorWithAlphaComponent:0.12 * carried] setFill];
+        [target fill];
+        [target setLineDash:(CGFloat[]){5, 4} count:2 phase:0];
+        [[accent colorWithAlphaComponent:carried] setStroke];
+        [target stroke];
+    }
+    NSPoint middle = NSMakePoint(NSMidX(field), NSMidY(field));
+    NSPoint hand = NSMakePoint(NSMidX(track) + 40 * (1 - eased(0.3, 1, now)), NSMidY(track) + 40 * (1 - eased(0.3, 1, now)));
+    if (now > 1.6) {
+        double away = eased(1.6, 2.2, now);
+        NSPoint start = NSMakePoint(wide / 2, high + 20);
+        hand = NSMakePoint(hand.x + (start.x - hand.x) * away, hand.y + (start.y - hand.y) * away);
+        if (carried > 0) hand = NSMakePoint(start.x + (middle.x - start.x) * carried, start.y + (middle.y - start.y) * carried);
+    }
+    if (now > 2.2) {
+        double side = 40 - 6 * sin(M_PI * dropped);
+        [[NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder] drawInRect:NSMakeRect(hand.x - side / 2, hand.y - side / 2, side, side) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+    if (dropped < 1) [NSCursor.arrowCursor.image drawInRect:NSMakeRect(hand.x - 4, hand.y - 4, NSCursor.arrowCursor.image.size.width, NSCursor.arrowCursor.image.size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 - dropped respectFlipped:YES hints:nil];
+}
+- (BOOL)isAccessibilityElement {
+    return NO;
+}
+@end
+
+@class PocketGuide;
+static PocketGuide *g_guide;
+
+@interface PocketFolder : NSView <NSDraggingSource> {
+@public
+    NSURL *folder;
+    void (^let_go)(void);
+}
+@end
+@implementation PocketFolder
+- (NSImage *)icon {
+    return [NSWorkspace.sharedWorkspace iconForFile:folder.path];
+}
+- (void)drawRect:(NSRect)dirty {
+    [[NSColor.labelColor colorWithAlphaComponent:0.06] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:9 yRadius:9] fill];
+    double side = 56;
+    [self.icon drawInRect:NSMakeRect(14, (self.bounds.size.height - side) / 2, side, side)];
+    NSDictionary *named = @{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightMedium], NSForegroundColorAttributeName : NSColor.labelColor};
+    NSString *name = folder.lastPathComponent;
+    [name drawAtPoint:NSMakePoint(82, (self.bounds.size.height - [name sizeWithAttributes:named].height) / 2) withAttributes:named];
+}
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+- (void)mouseDown:(NSEvent *)event {
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self accessibilityPerformPress];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    NSPoint at = [self convertPoint:event.locationInWindow fromView:nil];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:folder];
+    [item setDraggingFrame:NSMakeRect(at.x - 28, at.y - 28, 56, 56) contents:self.icon];
+    [self beginDraggingSessionWithItems:@[ item ] event:event source:self];
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return NSDragOperationCopy | NSDragOperationGeneric;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)operation {
+    if (operation != NSDragOperationNone) let_go();
+}
+- (BOOL)isAccessibilityElement {
+    return YES;
+}
+- (NSString *)accessibilityRole {
+    return NSAccessibilityButtonRole;
+}
+- (NSString *)accessibilityLabel {
+    return [folder.lastPathComponent stringByAppendingString:@", show in Finder"];
+}
+- (BOOL)accessibilityPerformPress {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ folder ]];
+    return YES;
+}
+@end
+
+@interface PocketGuide : NSObject <NSWindowDelegate> {
+@public
+    NSPanel *panel;
+    NSTextField *says;
+    PocketLesson *lesson;
+    PocketFolder *folder;
+    NSTimer *clock;
+    NSString *browser, *page;
+    BOOL done;
+}
+@end
+@implementation PocketGuide
+- (void)fill {
+    double tall = ceil([says.cell cellSizeForBounds:NSMakeRect(0, 0, 328, 200)].height);
+    NSView *all = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 298 + tall)];
+    lesson.frame = NSMakeRect(16, 114 + tall, 328, 168);
+    says.frame = NSMakeRect(16, 102, 328, tall);
+    folder.frame = NSMakeRect(16, 16, 328, 74);
+    for (NSView *v in @[ lesson, says, folder ]) [all addSubview:v];
+    [panel setContentSize:all.frame.size];
+    panel.contentView = all;
+}
+- (void)tick:(NSTimer *)timer {
+    lesson->now = fmod(lesson->now + timer.timeInterval, 5.6);
+    lesson.needsDisplay = YES;
+}
+- (void)start {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        lesson->now = 5;
+        return;
+    }
+    clock = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+}
+- (void)windowWillClose:(NSNotification *)notification {
+    [clock invalidate];
+    if (g_guide == self) g_guide = nil;
+    post(EventGuide, 0, 0, nil);
+}
+@end
+
+static PocketGuide *guide_for(NSString *browser, NSString *page, NSString *path, BOOL drops, BOOL on_left) {
+    PocketGuide *g = [PocketGuide new];
+    g->browser = browser;
+    g->page = page;
+    g->panel = [[NSPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:YES];
+    g->panel.title = NSBundle.mainBundle.infoDictionary[@"CFBundleName"] ?: @"ADO Pocket";
+    g->panel.level = NSFloatingWindowLevel;
+    g->panel.hidesOnDeactivate = NO;
+    // Settings stops recording a shortcut when its window loses the keyboard.
+    g->panel.becomesKeyOnlyIfNeeded = YES;
+    g->panel.releasedWhenClosed = NO;
+    g->panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    g->panel.delegate = g;
+    g->lesson = [PocketLesson new];
+    g->lesson->asks_first = !drops;
+    g->lesson->on_left = on_left;
+    g->says = [NSTextField wrappingLabelWithString:drops ? @"Switch on Developer mode, then drag this folder onto the page." : @"Switch on Developer mode and choose Load unpacked. Then drag this folder into the window that opens and choose Select."];
+    g->says.font = [NSFont systemFontOfSize:13];
+    g->folder = [PocketFolder new];
+    g->folder->folder = [NSURL fileURLWithPath:path isDirectory:YES];
+    __weak PocketGuide *weak = g;
+    // With Developer mode off a browser takes the folder too, and only lists its files.
+    g->folder->let_go = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            PocketGuide *now = weak;
+            if (!now || now != g_guide || now->done || !drops) return;
+            now->says.stringValue = @"Developer mode was still off. Switch it on, then drag the folder again.";
+            open_extensions(now->browser, now->page);
+        });
+    };
+    [g fill];
+    return g;
+}
+
+void pocket_guide(const uint8_t *browser, uint64_t browser_len, const uint8_t *page, uint64_t page_len, const uint8_t *folder, uint64_t folder_len, int32_t drops, int32_t on_left) {
+    PocketGuide *old = g_guide, *g = guide_for(text_of(browser, browser_len), text_of(page, page_len), text_of(folder, folder_len), drops != 0, on_left != 0);
+    g_guide = g;
+    old->panel.delegate = nil;
+    [old->clock invalidate];
+    [old->panel close];
+    NSRect screen = (main_window().screen ?: NSScreen.mainScreen).visibleFrame;
+    [g->panel setFrameOrigin:NSMakePoint(NSMaxX(screen) - g->panel.frame.size.width - 24, NSMinY(screen) + 24)];
+    [g->panel orderFrontRegardless];
+    [g start];
+    open_extensions(g->browser, g->page);
+}
+
+void pocket_guide_done(const uint8_t *text, uint64_t len) {
+    PocketGuide *g = g_guide;
+    if (!g) return;
+    g->done = YES;
+    [g->clock invalidate];
+    if (!len) return [g->panel close];
+    NSImageView *tick = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"checkmark.circle.fill" accessibilityDescription:nil]];
+    tick.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:56 weight:NSFontWeightRegular];
+    tick.contentTintColor = NSColor.systemGreenColor;
+    tick.frame = NSMakeRect(0, NSMaxY(g->says.frame) + 24, 360, 72);
+    g->says.stringValue = text_of(text, len);
+    g->says.alignment = NSTextAlignmentCenter;
+    [g->lesson removeFromSuperview];
+    [g->folder removeFromSuperview];
+    [g->panel.contentView addSubview:tick];
+    NSAccessibilityPostNotificationWithUserInfo(g->panel, NSAccessibilityAnnouncementRequestedNotification, @{NSAccessibilityAnnouncementKey : g->says.stringValue});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [g->panel close];
     });
 }

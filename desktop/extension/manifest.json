@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "ADO Pocket",
+  "description": "Opens links to Azure DevOps in ADO Pocket.",
+  "version": "0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsz8UDVCxjxP3NuPGeWpPsZllERKm74KA4zp4tJ9zjoomZ2qyx+VvVaFGY/2xSaZtiBTUrT7FKzIlmYNNR0wOpqo923jIkq88FyG+RrK41KPdD0CnW5fpxJs3fYeACuXCIkbyaLYek4cIi7qB15pFo9nMRMeJi0/QRASkbI59ooh8AJaYc+QVMncRJQmWWpplpoVwaYjTsbwukXy9f3KLieGQvWcT4zuGJ9SOYjIsEA6iNIB05/u8s2NGCY7P1YlgcEULvX7aU5lSYcNslDMR48MAk02Nuq4LVnArBon1+HY1cy8qoIVBVGYNsw5kBGSLopw6fGQFTVnMyk/B5XY2WQIDAQAB",
+  "minimum_chrome_version": "120",
+  "icons": { "128": "icon.png" },
+  "permissions": ["nativeMessaging", "scripting", "storage"],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["page.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

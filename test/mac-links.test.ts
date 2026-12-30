@@ -9,13 +9,19 @@ type Handler = {
   browser: string;
 };
 type Settings = { defaultBrowser: string; handlers: Handler[] };
+const [, listed = ''] =
+  /SHOWN: Vec<str> = \[\n([^"]*(?:r"[^"]*",\n[^"\]]*)+)\]/.exec(await read('desktop/src/finicky.blood')) ??
+  [];
+const shown = [...listed.matchAll(/r"([^"]*)"/g)].map(([, pattern = '']) =>
+  pattern.replaceAll('ORGANIZATIONS', 'globex|acme'),
+);
 const inReadme = async (): Promise<Settings> => {
   const [, code = ''] = /```js\n([^`]*pocket[^`]*)```/.exec(await read('README.md')) ?? [];
   return new Function(code.replace('export default', 'return'))();
 };
 const bySwitch = async (): Promise<Settings> => {
   const [, rule = ''] = /RULE: str = r#"([^"]*)"#/.exec(await read('desktop/src/finicky.blood')) ?? [];
-  const added = rule.replaceAll('ORGANIZATIONS', 'globex|acme');
+  const added = rule.replace('PATTERNS', () => shown.map((pattern) => `/${pattern}/i,`).join('\n'));
   return new Function(`adoPocket = { defaultBrowser: 'Safari' };${added}return adoPocket;`)();
 };
 const opens = async (
@@ -91,4 +97,17 @@ test('the Mac app claims no web addresses, so any default browser keeps them', a
     /<key>CFBundleURLSchemes<\/key><array>(.*?)<\/array>/.exec(await read('desktop/scripts/package.sh')) ??
     [];
   expect(schemes).toBe('<string>ado-pocket</string>');
+});
+
+test('the app, the helper and the extension know each other by the same names', async () => {
+  const app = await read('desktop/src/extension.blood');
+  const manifest = JSON.parse(await read('desktop/extension/manifest.json'));
+  const hash = new Bun.CryptoHasher('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex');
+  const id = [...hash.slice(0, 32)]
+    .map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
+    .join('');
+  expect(app).toContain(`EXTENSION: str = "${id}"`);
+  const [, helper] = /HELPER = '([^']+)'/.exec(await read('desktop/extension/background.js')) ?? [];
+  expect(app).toContain(`HELPER: str = "${helper}"`);
+  expect(await read('desktop/extension/manifest.json')).toContain('"version": "0"');
 });
