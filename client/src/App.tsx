@@ -47,6 +47,7 @@ import { NoSpace } from './dialogs/AddSpace';
 import { EditPr, NewPr, type NewPrSeed } from './dialogs/PrForms';
 import { Settings } from './dialogs/Settings';
 import { TurnOnNotifications } from './dialogs/TurnOnNotifications';
+import { NewsPrompt } from './dialogs/WhatsNew';
 import { refreshEntrance, useEntrance } from './entrance';
 import { FollowPr, FollowRun } from './Follow';
 import { ago, plural, since } from './format';
@@ -345,6 +346,7 @@ function Workspace({ me }: { me: Person }) {
           <ReviewForm pr={pr} myVote={myVote(pr, me)} onDone={dismissSheet} />
         </Sheet>
       )}
+      <NewsPrompt />
     </>
   );
 }

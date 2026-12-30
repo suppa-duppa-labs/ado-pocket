@@ -9,7 +9,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { suggestionsIn } from '../../shared/suggestions';
-import type { Comment, Draft, PrDetail, Thread, ThreadStatus } from '../../shared/types';
+import type { ChangedFile, Comment, Draft, PrDetail, Thread, ThreadStatus } from '../../shared/types';
 import { fetchLines, useFiles, usePrAction, useSuggestions } from './api';
 import { Composer, toNames, unsentAt } from './Composer';
 import { useFold } from './folds';
@@ -202,13 +202,12 @@ function placeName(anchor: Anchor) {
   return `${name}:${anchor.start === anchor.end ? anchor.end : `${anchor.start}-${anchor.end}`}`;
 }
 
-function useAnchored(pr: PrDetail, path: string) {
-  return useFiles(pr, everything).data?.files.find((f) => f.path === path || f.oldPath === path);
-}
+const fileAt = (files: ChangedFile[] | undefined, path: string) =>
+  files?.find((f) => f.path === path || f.oldPath === path);
 
 function ShowInChanges({ pr, thread, path }: { pr: PrDetail; thread: Thread['id']; path: string }) {
   const { navigate } = useSpace().navigation;
-  const file = useAnchored(pr, path);
+  const file = fileAt(useFiles(pr, everything).data?.files, path);
   return (
     <button
       type="button"
@@ -227,7 +226,8 @@ function ShowInChanges({ pr, thread, path }: { pr: PrDetail; thread: Thread['id'
 
 function Snippet({ pr, anchor }: { pr: PrDetail; anchor: Anchor }) {
   const space = useSpace();
-  const file = useAnchored(pr, anchor.path);
+  const files = useFiles(pr, everything);
+  const file = fileAt(files.data?.files, anchor.path);
   const lines = 'side' in anchor ? anchor : null;
   const sha = lines?.side === 'left' ? file?.oldSha : file?.newSha;
   const from = lines ? Math.max(lines.start, lines.end - 4) : 0;
@@ -237,10 +237,13 @@ function Snippet({ pr, anchor }: { pr: PrDetail; anchor: Anchor }) {
     enabled: Boolean(lines && sha),
     staleTime: Number.POSITIVE_INFINITY,
   });
-  if (!code.data || code.data.length === 0) return null;
+  // Its room is there from the start, or a press on what is below would miss when the code comes.
+  const isComing = lines && (files.isPending || code.isLoading);
+  const shown = code.data ?? (isComing ? Array.from({ length: lines.end - from + 1 }, () => []) : []);
+  if (shown.length === 0) return null;
   return (
     <code className="snippet">
-      {code.data.map((tokens, i) => (
+      {shown.map((tokens, i) => (
         <span key={i}>
           <i>{from + i}</i>
           <Tokens tokens={tokens} />

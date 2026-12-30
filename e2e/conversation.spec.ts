@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { drawnAt, expect, test } from './app';
+import { drawnAt, expect, prefer, test } from './app';
 
 type App = Parameters<Parameters<typeof test>[2]>[0]['app'];
 
@@ -277,6 +277,37 @@ for (const newestFirst of [true, false])
       }
     }
     await expect(page).toHaveURL(/pr\/101$/);
+  });
+
+for (const newestFirst of [true, false])
+  test(`code that comes late moves nothing below it, ${newestFirst ? 'newest' : 'oldest'} first`, async ({
+    app,
+    page,
+  }) => {
+    await prefer(page, { newestFirst });
+    const code = Promise.withResolvers<void>();
+    await page.route('**/lines?*', async (route) => {
+      await code.promise;
+      await route.continue();
+    });
+    const below = await app.addThread(101, longText, newestFirst ? 90 : 0);
+    await app.open('/pr/101');
+    const snippet = page.locator('.timeline .snippet');
+    await expect(snippet).toBeVisible();
+    await thread(page, below).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(300);
+    const press = await pressAt(page, head(page, below));
+    await press();
+    await expect(head(page, below)).toHaveAttribute('aria-expanded', 'false');
+    await page.waitForTimeout(100);
+    const at = await topOf(head(page, below));
+    const { height } = (await snippet.boundingBox()) ?? {};
+    code.resolve();
+    await expect(snippet).toContainText('one hundred');
+    expect((await snippet.boundingBox())?.height).toBe(height);
+    await expectAt(head(page, below), at);
+    await press();
+    await expect(head(page, below)).toHaveAttribute('aria-expanded', 'true');
   });
 
 test('a thread stays folded or open while the pull request is, and its file is a press away', async ({

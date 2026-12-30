@@ -3335,6 +3335,28 @@ dialog {
 .sheet-body > hr + .menu-rows {
   margin-top: 0;
 }
+.news + .news {
+  margin-top: 28px;
+}
+.news h3 {
+  font-size: var(--text-body);
+}
+.news p {
+  margin: 4px 0 0;
+  text-wrap: pretty;
+}
+.news img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--alt);
+}
+.news img[hidden] {
+  display: none;
+}
 .sheet-foot {
   display: flex;
   justify-content: flex-end;

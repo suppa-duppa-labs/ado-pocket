@@ -126,6 +126,14 @@ priv fn lend(mut from: State, mut to: State) {
     std.mem.swap(mut from.version, mut to.version)
     std.mem.swap(mut from.upgrade, mut to.upgrade)
     std.mem.swap(mut from.curious, mut to.curious)
+    std.mem.swap(mut from.links_here, mut to.links_here)
+    std.mem.swap(mut from.linking, mut to.linking)
+    std.mem.swap(mut from.passes_to, mut to.passes_to)
+    std.mem.swap(mut from.clicks, mut to.clicks)
+    std.mem.swap(mut from.guiding, mut to.guiding)
+    std.mem.swap(mut from.news, mut to.news)
+    std.mem.swap(mut from.touched, mut to.touched)
+    std.mem.swap(mut from.led, mut to.led)
     std.mem.swap(mut from.feed_missed, mut to.feed_missed)
     std.mem.swap(mut from.clock, mut to.clock)
     std.mem.swap(mut from.system_dark, mut to.system_dark)
@@ -184,7 +192,7 @@ pub fn State.visit(mut s: State, id: str, body: |mut State| -> ()) {
     for o in std.mem.replace(mut s.orders, move orders) { if !(o is .Focus { .. } | .Show) { s.orders.push(o.clone()) } }
 }
 
-fn is_of_the_app(sheet: Sheet) -> bool { sheet is .Settings | .Shortcuts | .Phone | .AddSpace | .Space { .. } | .Sure { .. } }
+fn is_of_the_app(sheet: Sheet) -> bool { sheet is .Settings | .Shortcuts | .WhatsNew { .. } | .Phone | .AddSpace | .Space { .. } | .Sure { .. } }
 
 pub fn State.leave_view(mut s: State) {
     s.let_go(.None)
@@ -304,6 +312,7 @@ pub fn clicked(mut s: State, path: str) {
     let .Some(to) = s.place_of(path) else { return }
     s.show_space(to.0)
     open_path(mut s, to.1)
+    s.lead()
 }
 
 pub fn rename(mut s: State, id: str) {

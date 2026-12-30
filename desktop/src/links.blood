@@ -245,6 +245,7 @@ priv fn State.came_by(mut s: State, address: str) {
         .pipelines => edit(mut s.run, { mut r => r.link = address.clone() }),
         .board => edit(mut s.ticket, { mut t => t.link = address.clone() })
     }
+    s.lead()
 }
 
 /// A commit or a file opens in the pull request on screen when it has it, and otherwise in the one the server finds.
@@ -348,6 +349,7 @@ pub fn linked_ticket(mut s: State, id: u64, status: i32, body: [u8]) {
     s.orders.push(.Show)
     open_path(mut s, link.path)
     ticket_came(mut s, s.ticket_path(id), status, body)
+    s.lead()
 }
 
 /// A server only names its project in the addresses of what it shows.

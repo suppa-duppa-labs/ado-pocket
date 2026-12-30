@@ -138,10 +138,22 @@ priv const COMMIT: str = "0123456789012345678901234567890123456789"
 /// One address of every kind that the app shows.
 priv const KINDS: Vec<str> = ["x/_git/x/pullrequest/1", "x/_git/x/commit/$COMMIT", "x/_build/results?buildId=1", "x/_build/index?buildId=1", "_workitems/edit/1", "x/_workitems/edit/1", "x/_workitems?id=1", "x/_boards/board/t/x/x?workitem=1", "x/_backlogs/backlog/x/x?workitem=1", "x/_sprints/taskboard/x/x/x?workitem=1", "x/_sprints/backlog/x/x/x?workitem=1"]
 
-priv fn takes(text: str, organizations: [str]) -> bool needs { Mac } {
+priv const ALL: i32 = 2
+priv const SOME: i32 = 3
+
+priv fn share_here(text: str, organizations: [str]) -> i32 needs { Mac } {
     let all: Vec<str> = []
     for o in organizations { for k in KINDS { all.push("https://dev.azure.com/$o/$k"); all.push("https://$o.visualstudio.com/$k") } }
-    !all.is_empty() && Mac.finicky_opens(text, std.text.join(all, "\n")) == 2
+    if all.is_empty() { 0 } else { Mac.finicky_opens(text, std.text.join(all, "\n")) }
+}
+
+priv fn takes(text: str, organizations: [str]) -> bool needs { Mac } { share_here(text, organizations) == ALL }
+
+/// Whether a rule of their own says which links come here. Another one next to it would overrule it.
+priv fn is_theirs(text: str, organizations: [str]) -> bool needs { Mac } {
+    if text.contains(FIRST) { return false }
+    let n = share_here(text, organizations)
+    n == ALL || n == SOME && browser_by_hand(text) is .None
 }
 
 priv fn is_readable(text: str) -> bool needs { Mac } { Mac.finicky_opens(text, "https://example.com/") == 1 }
@@ -178,9 +190,9 @@ priv fn rewrite(path: str, was: str, now: str) -> str needs { std.sys.Fs } {
     NOT_WRITTEN
 }
 
-/// Whether Finicky opens the links of all these organizations here, by the rule of this app or one written by hand.
+/// Whether Finicky opens the links of these organizations here: all of them, or those that a rule of their own names.
 pub fn links_come_here(home: str, organizations: [str]) -> bool needs { Mac, std.sys.Fs } {
-    match finicky_file(home) { .Text { text } => takes(text, organizations), _ => false }
+    match finicky_file(home) { .Text { text } => takes(text, organizations) || is_theirs(text, organizations), _ => false }
 }
 
 /// The configuration with the rule: `why` says what is against it, and `keep` is what a copy is made of.
@@ -195,6 +207,7 @@ priv fn plan(home: str, organizations: [str], browser: str, quiet: bool) -> Plan
             if takes(next, organizations) { Plan { next } } else { Plan { why: UNSAFE } }
         }
         .Text { text } => {
+            if is_theirs(text, organizations) { return Plan { had: true, was: text.clone(), next: text } }
             let .Some(theirs) = without_rule(text) else { return Plan { why: UNSAFE } }
             let base = match browser_by_hand(theirs) { .Some(named) => fresh(named), .None => theirs.clone() }
             let .Some(next) = with_rule(base, organizations) else { return Plan { why: UNSAFE } }
@@ -207,6 +220,7 @@ priv fn plan(home: str, organizations: [str], browser: str, quiet: bool) -> Plan
 priv fn carry_through(home: str, p: Plan) -> str needs { std.sys.Fs } {
     let path = "$home/.finicky.js"
     if !p.had { return if write_new(path, p.next) { "" } else { NOT_WRITTEN } }
+    if p.next == p.was && p.keep.is_empty() { return "" }
     if !p.keep.is_empty() {
         let kept = try { std.sys.Fs.write("$path$COPY", [b for b in std.bytes.of_str(p.keep)])?; true } catch { _ => false }
         if !kept { return NOT_WRITTEN }
@@ -310,16 +324,25 @@ priv fn aside(at: Folders) -> str { "${at.home}/Finicky 3" }
 
 pub fn read_links(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
     s.links_here = w.browser == FINICKY && !w.is_old() && links_come_here(at.person, s.organizations())
+    s.passes_to = if s.links_here { passed_to(at) } else { "" }
+    s.orders.push(.ReadBrowsers)
+}
+
+priv fn passed_to(at: Folders) -> str needs { Mac, std.sys.Fs } {
+    let named = match finicky_file(at.person) { .Text { text } => browser_in(text), _ => "" }
+    if named.is_empty() { (recorded(at) ?? Changed {}).before.clone() } else { named }
 }
 
 pub fn turn_links(mut s: State, at: Folders, w: Around, on: bool) needs { Mac, std.sys.Fs } {
     if !(s.linking is .Not) { return }
     let before = recorded(at) ?? Changed {}
     if !on {
+        s.orders.push(.LeaveBrowsers)
+        let back = if w.browser == FINICKY { before.before.clone() } else { "" }
         let (_, against) = way_back(at.person)
-        if !against.is_empty() { s.say(against, true); return }
+        if !against.is_empty() && (against != BY_HAND || back.is_empty()) { s.say(against, true); return }
         s.linking = .Off
-        if w.browser == FINICKY && !before.before.is_empty() { s.orders.push(.Errand { errand: .Default { browser: before.before.clone() } }) } else { leave_finicky(mut s, at, w) }
+        if !back.is_empty() { s.orders.push(.Errand { errand: .Default { browser: back } }) } else { leave_finicky(mut s, at, w) }
         return
     }
     let p = plan(at.person, s.organizations(), w.browser, w.app.is_empty())
@@ -342,7 +365,21 @@ priv fn write_rule(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs
     let p = plan(at.person, s.organizations(), if w.browser == FINICKY { SAFARI } else { w.browser.clone() }, c.absent)
     let why = if !p.why.is_empty() { p.why.clone() } else if p.had != c.had || p.was != c.was { UNSAFE } else { carry_through(at.person, p) }
     if !why.is_empty() { take_back(mut s, at, w, why); return }
-    s.orders.push(.Errand { errand: if w.browser == FINICKY { .Start { ready: READY } } else { .Default { browser: FINICKY } } })
+    if w.browser == FINICKY { start_finicky(mut s, at, w) } else { s.orders.push(.Errand { errand: .Default { browser: FINICKY } }) }
+}
+
+/// A rule of their own does not send `READY` back, and leaves Finicky nothing new to read.
+priv fn start_finicky(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    let theirs = match finicky_file(at.person) { .Text { text } => is_theirs(text, s.organizations()), _ => false }
+    if theirs { links_work(mut s, at, w) } else { s.orders.push(.Errand { errand: .Start { ready: READY } }) }
+}
+
+priv fn links_work(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
+    let c = recorded(at) ?? Changed {}
+    if !c.old.is_empty() { s.orders.push(.Errand { errand: .Discard { aside: aside(at) } }) }
+    let _ = keep(at, Changed { before: c.before.clone(), app: if c.old.is_empty() { c.app.clone() } else { "" }, done: true })
+    settle_links(mut s, at, w, "")
+    s.orders.push(.JoinBrowser { more: false })
 }
 
 /// Goes on after an errand; `text` says what went wrong, or where Finicky was installed.
@@ -358,14 +395,9 @@ pub fn errand_came(mut s: State, at: Folders, w: Around, step: ErrandKind, ok: b
             if !ok { take_back(mut s, at, w, if w.app.is_empty() { text.clone() } else { DECLINED }); return }
             c.asked = true
             let _ = keep(at, c)
-            s.orders.push(.Errand { errand: .Start { ready: READY } })
+            start_finicky(mut s, at, w)
         }
-        (.On, .Answered) => {
-            if !ok { take_back(mut s, at, w, text); return }
-            if !c.old.is_empty() { s.orders.push(.Errand { errand: .Discard { aside: aside(at) } }) }
-            let _ = keep(at, Changed { before: c.before.clone(), app: if c.old.is_empty() { c.app.clone() } else { "" }, done: true })
-            settle_links(mut s, at, w, "")
-        }
+        (.On, .Answered) => if ok { links_work(mut s, at, w) } else { take_back(mut s, at, w, text) }
         (.Off, .Asked) => leave_finicky(mut s, at, w)
         (.Off, .Removed) => { forget(at); settle_links(mut s, at, w, if ok { "" } else { text }) }
         (.Back { why }, .Asked) => if w.browser == FINICKY {
@@ -388,7 +420,8 @@ priv fn forget(at: Folders) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove
 
 priv fn leave_finicky(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.Fs } {
     let c = recorded(at) ?? Changed {}
-    let why = send_links_back(at.person, w.browser)
+    let sent = send_links_back(at.person, w.browser)
+    let why = if sent == BY_HAND { "" } else { sent }
     if !why.is_empty() || w.browser == FINICKY { settle_links(mut s, at, w, if why.is_empty() && !c.before.is_empty() { STILL } else { why }); return }
     if c.before.is_empty() { settle_links(mut s, at, w, ""); return }
     let ours = c.app == w.app && finicky_file(at.person) is .Missing
@@ -420,6 +453,6 @@ pub fn resume_links(mut s: State, at: Folders, w: Around) needs { Mac, std.sys.F
     if w.browser == FINICKY && !w.is_old() {
         s.linking = .On
         if c.absent && c.app.is_empty() { let _ = keep(at, Changed { app: w.app.clone(), ..c.clone() }) }
-        s.orders.push(.Errand { errand: .Start { ready: READY } })
+        start_finicky(mut s, at, w)
     } else { take_back(mut s, at, w, "") }
 }

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 const dist = join(import.meta.dir, '../dist');
 const files = (await Array.fromAsync(new Bun.Glob('**/*').scan(dist)))
-  .filter((f) => f !== 'sw.js' && f !== 'index.html' && !f.endsWith('.map'))
+  .filter((f) => f !== 'sw.js' && f !== 'index.html' && !f.startsWith('news/') && !f.endsWith('.map'))
   .sort();
 const id = Bun.hash(await Bun.file(join(dist, 'index.html')).text()).toString(36);
 const result = await Bun.build({
