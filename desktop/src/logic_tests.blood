@@ -778,6 +778,22 @@ priv fn pick(mut s: State, label: str) {
     assert false
 }
 
+priv fn leave_out(mut s: State, label: str) {
+    let .Some(menu) = s.menu else { assert false; return }
+    for i in 0..menu.items.len() { if menu.items[i] is .Do { label: named, exclusion: .Some(_), .. } { if named == label { handle(mut s, .Exclude { at: i }); return } } }
+    assert false
+}
+
+/// The rows of the open menu that are ticked, and those that are excluded.
+priv fn ticked(s: State) -> (Vec<str>, Vec<str>) {
+    let (on, out): (Vec<str>, Vec<str>) = ([], [])
+    if s.menu is .Some(menu) { for it in menu.items { if it is .Do { label, checked, exclusion, .. } {
+        if checked == .Some(true) { on.push(label.clone()) }
+        if exclusion is .Some(x) && x.on { out.push(label.clone()) }
+    } } }
+    (on, out)
+}
+
 priv fn offered(s: State) -> Vec<str> {
     let out: Vec<str> = []
     if s.menu is .Some(menu) { for it in menu.items { if it is .Do { label, .. } { out.push(label.clone()) } } }
@@ -842,17 +858,53 @@ test "a tag is one however it is written, any of the chosen ones will do, and on
     assert shown_ids(s).len() == 4 && s.prefs.prTags.is_empty()
 }
 
-test "tags are no filter for closed pull requests, or with a server older than the app" {
+test "closed pull requests are not chosen by tag, and none are with a server older than the app" {
     let s = with_tags()
     s.prefs.prTags = ["bug"]
     assert s.narrowing() == 1
     handle(mut s, .Status { to: .completed })
     handle(mut s, .OpenMenu { at: AT, menu: .Filters })
-    assert s.narrowing() == 0 && offered(s) == ["All pull requests", "Author…", "Reviewer…"]
+    assert s.narrowing() == 0 && offered(s) == ["All pull requests", "Author…", "Reviewer…", "Tags…"]
     let old = with_mixed()
     old.prefs.prTags = ["bug"]
+    old.prefs.prNotTags = ["S2"]
     handle(mut old, .OpenMenu { at: AT, menu: .Filters })
     assert shown_ids(old).len() == 4 && old.narrowing() == 0 && !offered(old).contains("Tag: bug")
+}
+
+test "what has an excluded tag is left out, also with a chosen one, and a tag is never both" {
+    let s = with_tags()
+    pick(mut s, "Tags…")
+    leave_out(mut s, "S10")
+    assert shown_ids(s) == [3, 2, 1] && s.narrowing() == 1 && ticked(s) == ([], ["S10"])
+    pick(mut s, "BUG")
+    assert shown_ids(s) == [3] && s.narrowing() == 1 && ticked(s) == (["BUG"], ["S10"])
+    leave_out(mut s, "BUG")
+    assert shown_ids(s) == [2, 1] && ticked(s) == ([], ["BUG", "S10"])
+    pick(mut s, "S10")
+    assert shown_ids(s).is_empty() && ticked(s) == (["S10"], ["BUG"])
+    handle(mut s, .CloseMenu)
+    handle(mut s, .Undo)
+    assert shown_ids(s) == [2, 1]
+    s.clock.now += 1000
+    handle(mut s, .Redo)
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert offered(s).contains("Tags: S10, not BUG")
+    pick(mut s, "All pull requests")
+    assert shown_ids(s).len() == 4 && s.narrowing() == 0
+    s.prefs.prNotTags = ["gone"]
+    handle(mut s, .OpenMenu { at: AT, menu: .Tags })
+    assert offered(s) == ["Any tag", "BUG", "gone", "S2", "S10"] && s.narrowing() == 1
+    leave_out(mut s, "gone")
+    assert s.narrowing() == 0 && ticked(s).0 == ["Any tag"]
+}
+
+priv fn tags_said(chosen: Vec<str>, excluded: Vec<str>) -> str { chosen_label(chosen, "Tag", "Tags", "tags", excluded) }
+
+test "the menu names what is chosen and what is excluded, until there are too many" {
+    assert tags_said([], []) == "Tags…" && tags_said(["a"], []) == "Tag: a" && tags_said(["a", "b"], []) == "Tags: a, b"
+    assert tags_said([], ["a"]) == "Tag: not a" && tags_said(["a"], ["b", "c"]) == "Tags: a, not b, not c"
+    assert tags_said(["a", "b", "c"], ["d"]) == "3 tags, not d" && tags_said(["a"], ["b", "c", "d"]) == "Tags: a, 3 excluded"
 }
 
 test "an unread pull request stays in the list while it is read, and stays open when its row goes" {
@@ -954,6 +1006,47 @@ test "an author is chosen from those on the list, and the server looks for the c
     assert s.prefs.prAuthor is .Some(who) && who.id == "lee"
     handle(mut s, .Change { prefs: cleared(s.prefs) })
     assert shown_ids(s) == [5, 9, 7, 8] && s.narrowing() == 0
+}
+
+test "several people are left out of closed pull requests, and choosing one of them shows them again" {
+    let s = with_closed()
+    handle(mut s, .OpenMenu { at: AT, menu: .Authors })
+    leave_out(mut s, "Sam Reid")
+    leave_out(mut s, "Lee Park")
+    assert s.menu is .Some(_) && shown_ids(s) == [7] && s.narrowing() == 1 && ticked(s) == ([], ["Sam Reid", "Lee Park"])
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    assert offered(s).contains("Authors: not Sam Reid, not Lee Park")
+    handle(mut s, .Type { name: "prs", text: "order" })
+    assert shown_ids(s) == [7]
+    handle(mut s, .Type { name: "prs", text: "" })
+    handle(mut s, .OpenMenu { at: AT, menu: .Authors })
+    pick(mut s, "Lee Park")
+    assert s.menu is .None && shown_ids(s) == [5]
+    handle(mut s, .OpenMenu { at: AT, menu: .Authors })
+    assert ticked(s) == (["Lee Park"], ["Sam Reid"])
+    leave_out(mut s, "Lee Park")
+    assert s.prefs.prAuthor is .None && shown_ids(s) == [7]
+    pick(mut s, "Anyone")
+    assert shown_ids(s) == [5, 9, 7, 8] && s.narrowing() == 0
+}
+
+test "a closed pull request is left out by the tags that are known of it, and stays without any" {
+    let s = with_tags()
+    handle(mut s, .Status { to: .completed })
+    comes(mut s, .Prs { status: .completed }, 200, "{\"prs\":[${a_pr(9, "Order 9", "completed", ",\"tags\":[\"S2\"]")},${a_pr(8, "Order 8", "completed", ",\"tags\":[]")}],\"more\":true}")
+    handle(mut s, .OpenMenu { at: AT, menu: .Tags })
+    leave_out(mut s, "S2")
+    assert shown_ids(s) == [8] && s.narrowing() == 1 && s.tags().contains("S2")
+}
+
+test "whoever reviews is left out by name, and the user also for a team" {
+    let s = with_mixed()
+    handle(mut s, .OpenMenu { at: AT, menu: .Reviewers })
+    leave_out(mut s, "Ana Torres")
+    assert shown_ids(s) == [4, 3, 1]
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_pr(4, "Order 4", "active").replace("\"group\":\"other\"", "\"group\":\"review\"")},${a_pr(3, "Order 3", "active")}]}")
+    s.prefs.prNotReviewers = [s.me()]
+    assert shown_ids(s) == [3]
 }
 
 test "an author goes together with the other filters of open pull requests" {

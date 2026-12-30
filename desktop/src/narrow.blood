@@ -12,9 +12,9 @@ priv fn is_useful(f: PrFilter, status: PrStatus) -> bool { match status { .activ
 pub fn State.filters(s: State) -> Vec<PrFilter> { s.filters_of(s.status) }
 priv fn State.filters_of(s: State, status: PrStatus) -> Vec<PrFilter> { [f for f in s.prefs.prFilters if is_useful(f, status)] }
 /// How many filters narrow the list on screen.
-pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prAuthor is .Some(_) { 1 } else { 0 }) + (if s.prefs.prReviewer is .Some(_) { 1 } else { 0 }) + (if s.chosen_tags().is_empty() { 0 } else { 1 }) }
+pub fn State.narrowing(s: State) -> u64 { s.filters().len() + (if s.prefs.prAuthor is .Some(_) || !s.prefs.prNotAuthors.is_empty() { 1 } else { 0 }) + (if s.prefs.prReviewer is .Some(_) || !s.prefs.prNotReviewers.is_empty() { 1 } else { 0 }) + (if s.chosen_tags().is_empty() && s.excluded_tags().is_empty() { 0 } else { 1 }) }
 
-pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prAuthor: .None, prReviewer: .None, prTags: [], ..prefs.clone() } }
+pub fn cleared(prefs: Prefs) -> Prefs { Prefs { prFilters: [], prAuthor: .None, prReviewer: .None, prTags: [], prNotAuthors: [], prNotReviewers: [], prNotTags: [], ..prefs.clone() } }
 
 pub fn toggled(filters: Vec<PrFilter>, f: PrFilter) -> Vec<PrFilter> {
     let other: PrFilter = match f { .ready => .drafts, .drafts => .ready, _ => f }
@@ -47,10 +47,9 @@ priv fn State.passes(s: State, pr: PrSummary, f: PrFilter) -> bool {
     }
 }
 
-/// Whether the list can go by tags. Those of closed ones are not known, and a server older than the app says nothing of them.
+/// Whether the server says what the tags of a status are: one older than the app is silent about some.
 priv fn State.knows_tags(s: State, status: PrStatus) -> bool {
-    if !(status is .active) { return false }
-    let .Some(page) = s.active.value else { return true }
+    let .Some(page) = (if status is .active { s.active.value.clone() } else { s.page().value.clone() }) else { return true }
     for pr in page.prs { if pr.tags is .Some(_) { return true } }
     page.prs.is_empty()
 }
@@ -60,20 +59,32 @@ pub fn has_tag(tags: Vec<str>, tag: str) -> bool {
     false
 }
 
+pub fn without_tag(tags: Vec<str>, tag: str) -> Vec<str> { [t.clone() for t in tags if fold(t) != fold(tag)] }
 pub fn toggled_tag(tags: Vec<str>, tag: str) -> Vec<str> {
-    let rest = [t.clone() for t in tags if fold(t) != fold(tag)]
+    let rest = without_tag(tags, tag)
     if rest.len() == tags.len() { rest.push(tag.clone()) }
     rest
 }
 
-/// The chosen tags that narrow the list on screen.
+pub fn has_person(people: Vec<Person>, id: str) -> bool { people.find_index({ p => p.id == id }) is .Some(_) }
+pub fn without_person(people: Vec<Person>, id: str) -> Vec<Person> { [p.clone() for p in people if p.id != id] }
+pub fn toggled_person(people: Vec<Person>, who: Person) -> Vec<Person> {
+    let rest = without_person(people, who.id)
+    if rest.len() == people.len() { rest.push(who.clone()) }
+    rest
+}
+
+/// The chosen tags that narrow the list on screen. A closed pull request may lack some of its own, so choosing one there would hide those that have it.
 pub fn State.chosen_tags(s: State) -> Vec<str> { s.chosen_tags_of(s.status) }
-priv fn State.chosen_tags_of(s: State, status: PrStatus) -> Vec<str> { if s.knows_tags(status) { s.prefs.prTags.clone() } else { [] } }
+priv fn State.chosen_tags_of(s: State, status: PrStatus) -> Vec<str> { if status is .active && s.knows_tags(status) { s.prefs.prTags.clone() } else { [] } }
+pub fn State.excluded_tags(s: State) -> Vec<str> { s.excluded_tags_of(s.status) }
+priv fn State.excluded_tags_of(s: State, status: PrStatus) -> Vec<str> { if s.knows_tags(status) { s.prefs.prNotTags.clone() } else { [] } }
 
 /// Every tag to choose from, once however it is written, and none where they are not known.
 pub fn State.tags(s: State) -> Vec<str> {
     if !s.knows_tags(s.status) { return [] }
-    let all = s.prefs.prTags.clone()
+    let all = s.chosen_tags()
+    for t in s.prefs.prNotTags { all.push(t.clone()) }
     for pr in s.known_prs() { for t in pr.tags ?? [] { all.push(t.clone()) } }
     distinct_tags(all)
 }
@@ -113,8 +124,14 @@ priv fn State.fits_of(s: State, pr: PrSummary, status: PrStatus) -> bool {
     for f in s.filters_of(status) { if !s.passes(pr, f) { return false } }
     let tags = s.chosen_tags_of(status)
     if !tags.is_empty() && (pr.tags ?? []).find_index({ t => has_tag(tags, t) }) is .None { return false }
+    let unwanted = s.excluded_tags_of(status)
+    for t in pr.tags ?? [] { if has_tag(unwanted, t) { return false } }
+    if has_person(s.prefs.prNotAuthors, pr.author.id) { return false }
+    for who in s.prefs.prNotReviewers { if s.reviews(who, pr) { return false } }
     if s.prefs.prAuthor is .Some(author) { if pr.author.id != author.id { return false } }
-    let .Some(who) = s.prefs.prReviewer else { return true }
+    if s.prefs.prReviewer is .Some(who) { s.reviews(who, pr) } else { true }
+}
+priv fn State.reviews(s: State, who: Person, pr: PrSummary) -> bool {
     if who.id == s.me().id && pr.group is .review { return true }
     for r in pr.reviewers { if r.id == who.id { return true } }
     false
@@ -131,6 +148,7 @@ priv fn State.known_prs(s: State) -> Vec<PrSummary> {
 /// Everyone to choose from as a reviewer, the user first.
 pub fn State.reviewers(s: State) -> Vec<Person> {
     let found: Vec<Person> = if s.prefs.prReviewer is .Some(who) { [who.clone()] } else { [] }
+    for who in s.prefs.prNotReviewers { found.push(who.clone()) }
     for pr in s.known_prs() { for r in pr.reviewers { found.push(Person { id: r.id.clone(), name: r.name.clone() }) } }
     s.me_first(found)
 }
@@ -138,6 +156,7 @@ pub fn State.reviewers(s: State) -> Vec<Person> {
 /// Everyone to choose from as an author, the user first.
 pub fn State.authors(s: State) -> Vec<Person> {
     let found: Vec<Person> = if s.prefs.prAuthor is .Some(who) { [who.clone()] } else { [] }
+    for who in s.prefs.prNotAuthors { found.push(who.clone()) }
     for pr in s.known_prs() { found.push(pr.author.clone()) }
     s.me_first(found)
 }

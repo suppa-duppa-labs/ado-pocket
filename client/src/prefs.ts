@@ -34,6 +34,9 @@ export type SpacePrefs = {
   prAuthor: Person | null;
   prReviewer: Person | null;
   prTags: string[];
+  prNotAuthors: Person[];
+  prNotReviewers: Person[];
+  prNotTags: string[];
   prOrder: 'newest' | 'activity';
   runsView: 'deployments' | 'all' | 'environments';
   collapsed: string[];
@@ -74,6 +77,9 @@ const spaceDefaults: SpacePrefs = {
   prAuthor: null,
   prReviewer: null,
   prTags: [],
+  prNotAuthors: [],
+  prNotReviewers: [],
+  prNotTags: [],
   prOrder: 'newest',
   runsView: 'deployments',
   collapsed: [],

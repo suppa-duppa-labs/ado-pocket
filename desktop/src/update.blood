@@ -208,6 +208,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .OpenMenu { at, menu } => s.menu = .Some(menu_of(s, at, menu))
         .CloseMenu => s.menu = .None
         .Choose { at } => choose(mut s, at)
+        .Exclude { at } => exclude(mut s, at)
         .Open { sheet } => { s.menu = .None; s.pin = .None; if sheet is .Settings { s.orders.push(.ReadLinks) }; prepare(mut s, sheet); s.sheets.push(sheet.clone()) }
         .Swap { sheet } => { let _ = s.sheets.try_pop(); s.sheets.push(sheet.clone()) }
         .Close => s.shut()
@@ -733,10 +734,27 @@ priv fn choose(mut s: State, at: u64) {
     if item is .Do { msg, off, .. } {
         if off { return }
         let next = msg.clone()
-        if menu.stays is .Once { s.menu = .None }
+        if menu.stays is .Once | .Authors | .Reviewers { s.menu = .None }
         handle(mut s, move next)
-        if s.menu is .Some(now) { let at = now.at; match now.stays { .Filters => s.menu = .Some(menu_of(s, at, .Filters)), .Tags => s.menu = .Some(menu_of(s, at, .Tags)), .BoardFilters => s.menu = .Some(menu_of(s, at, .BoardFilters)), .BoardPeople => s.menu = .Some(menu_of(s, at, .BoardPeople)), .BoardTags => s.menu = .Some(menu_of(s, at, .BoardTags)), .Once | .Repos => {} } }
+        redraw_menu(mut s)
     }
+}
+
+priv fn exclude(mut s: State, at: u64) {
+    let .Some(menu) = s.menu else { return }
+    let .Some(item) = menu.items.get_view(at) else { return }
+    if item is .Do { exclusion: .Some(x), .. } {
+        let next = x.msg.clone()
+        handle(mut s, move next)
+        redraw_menu(mut s)
+    }
+}
+
+priv fn redraw_menu(mut s: State) {
+    let .Some(now) = s.menu else { return }
+    let kind: MenuKind = match now.stays { .Filters => .Filters, .Authors => .Authors, .Reviewers => .Reviewers, .Tags => .Tags, .BoardFilters => .BoardFilters, .BoardPeople => .BoardPeople, .BoardTags => .BoardTags, .Once | .Repos => return }
+    let at = now.at
+    s.menu = .Some(menu_of(s, at, kind))
 }
 
 /// Whether what is written in `area` is a comment on a ticket, new or edited.

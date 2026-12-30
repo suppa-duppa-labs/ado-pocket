@@ -47,18 +47,20 @@ test('reads the tags at the start of a title, and no other brackets', () => {
     expect([title, titleTags(title)]).toEqual([title, [...tags]]);
 });
 
-test('lists the tags of the title and those of Azure DevOps without asking for them, and none for a closed one', async () => {
+test('lists the tags of the title and those of Azure DevOps without asking for them, also of a closed one', async () => {
   ado.state.refused = /\/labels$/;
   add(9101, '[S1] Round the tax', ['bug']);
   add(9102, 'Keep the basket', []);
   add(9103, '[S1] Print the invoice', ['bug'], { status: 'completed', closedDate: new Date().toISOString() });
+  add(9105, '[S1] Send the invoice', [], { status: 'completed', closedDate: new Date().toISOString() });
   await watcher.refresh();
   expect(await tagsIn('/prs', 9101)).toEqual(['S1', 'bug']);
   expect(await tagsIn('/prs', 9102)).toEqual([]);
-  expect(await tagsIn('/prs?status=completed', 9103)).toBeNull();
+  expect(await tagsIn('/prs?status=completed', 9103)).toEqual(['S1', 'bug']);
+  expect(await tagsIn('/prs?status=completed', 9105)).toEqual(['S1']);
   await search.refresh();
   expect(await tagsIn('/prs/search?q=round', 9101)).toEqual(['S1', 'bug']);
-  expect(await tagsIn('/prs/search?q=invoice', 9103)).toBeNull();
+  expect(await tagsIn('/prs/search?q=invoice', 9103)).toEqual(['S1', 'bug']);
 });
 
 test('a tag that is added or removed is on the list by the time that is done', async () => {

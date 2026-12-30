@@ -35,13 +35,13 @@ export type LineTotal = { additions: number; deletions: number };
 /**
  * `canPublish` is true for an open draft that this person may edit. `activeAt` is when someone last pushed,
  * commented or voted, and is null where the comments were not read. `tags` are those of the title and those
- * of Azure DevOps, and is null for a closed one, whose latter are not known.
+ * of Azure DevOps, of which a closed one may lack the latter.
  */
 export type ListedPr = PrSummary & {
   lines: LineTotal | null;
   canPublish: boolean;
   activeAt: string | null;
-  tags: string[] | null;
+  tags: string[];
 };
 /** `complete` is false while pull requests that match may still be missing. */
 export type FoundPrs = { prs: ListedPr[]; more: boolean; complete: boolean; project: string };

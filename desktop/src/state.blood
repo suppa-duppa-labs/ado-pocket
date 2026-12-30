@@ -31,6 +31,9 @@ pub struct Room {
     pub prAuthor: Option<Person> = .None
     pub prReviewer: Option<Person> = .None
     pub prTags: Vec<str> = []
+    pub prNotAuthors: Vec<Person> = []
+    pub prNotReviewers: Vec<Person> = []
+    pub prNotTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
@@ -66,6 +69,9 @@ pub struct Prefs {
     pub prAuthor: Option<Person> = .None
     pub prReviewer: Option<Person> = .None
     pub prTags: Vec<str> = []
+    pub prNotAuthors: Vec<Person> = []
+    pub prNotReviewers: Vec<Person> = []
+    pub prNotTags: Vec<str> = []
     pub prOrder: PrOrder = .newest
     pub collapsed: Vec<str> = []
     pub runsView: RunsView = .deployments
@@ -331,8 +337,14 @@ pub struct Adding {
 }
 
 pub enum Item {
-    Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false, icon: str = "", space: Option<Space> = .None, who: Option<Person> = .None, end: str = "" }
+    Do { label: str, msg: Msg, checked: Option<bool> = .None, danger: bool = false, off: bool = false, icon: str = "", space: Option<Space> = .None, who: Option<Person> = .None, end: str = "", exclusion: Option<Exclusion> = .None }
     Line
+}
+/// Leaves out what a menu row stands for. With `only`, that is all the row does.
+pub struct Exclusion {
+    pub on: bool
+    pub msg: Msg
+    pub only: bool = false
 }
 pub struct Menu {
     pub at: ui.Rect
@@ -342,7 +354,7 @@ pub struct Menu {
     pub row: str = ""
 }
 @derive(Copy, Eq, Show)
-pub enum MenuOf { Once, Repos, Filters, Tags, BoardFilters, BoardPeople, BoardTags }
+pub enum MenuOf { Once, Repos, Filters, Authors, Reviewers, Tags, BoardFilters, BoardPeople, BoardTags }
 
 pub enum Sheet {
     Settings
@@ -668,6 +680,7 @@ pub enum Msg {
     OpenMenu { at: ui.Rect, menu: MenuKind }
     CloseMenu
     Choose { at: u64 }
+    Exclude { at: u64 }
     Open { sheet: Sheet }
     Swap { sheet: Sheet }
     Close
