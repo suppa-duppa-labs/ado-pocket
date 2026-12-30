@@ -40,8 +40,11 @@ pub enum Joined { Working, Waiting, Lost }
 pub struct Clicks { pub id: str, pub part: str, pub joined: Joined }
 
 /// Shows how to put the extension in, until there are more connections than the `had` it began with.
+/// It then says so until `leaves`, which is as long as native/mac.m keeps its window.
 @derive(Eq)
-pub struct Guiding { pub id: str, pub had: u64 }
+pub struct Guiding { pub id: str, pub had: u64, pub leaves: Option<i64> = .None }
+
+priv const GUIDE_STAYS: i64 = 3_000
 
 /// What this Mac says: the browsers it has with 1 behind those that run, and the browser of every connection.
 pub struct Seen { pub browsers: str = "", pub joined: str = "" }
@@ -134,8 +137,9 @@ pub fn read_browsers(mut s: State, p: Places, seen: Seen) needs { std.sys.Fs } {
         .None => .None
     }
     let .Some(g) = s.guiding.clone() else { return }
+    if g.leaves is .Some(at) { if s.clock.now >= at { s.guiding = .None }; return }
     if count_of(seen.joined, g.id) <= g.had { return }
-    s.guiding = .None
+    s.guiding = .Some(Guiding { leaves: .Some(s.clock.now + GUIDE_STAYS), ..g.clone() })
     if browser_of(g.id) is .Some(b) { s.orders.push(.GuideDone { text: "Links clicked in ${if b.part == "Space" { "this Space" } else { b.name.clone() }} open here now" }) }
 }
 

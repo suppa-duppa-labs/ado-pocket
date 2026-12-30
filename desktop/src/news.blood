@@ -68,7 +68,7 @@ priv fn State.is_at_rest(s: State) -> bool {
     if !(s.phase is .In) || !s.focused || s.active.value is .None || s.clock.now - s.touched < QUIET_FOR { return false }
     if s.is_mid_way() || s.has_begun_here() || s.filtering || s.finding || s.has_selection() { return false }
     if s.menu is .Some(_) || s.carry is .Some(_) || !s.edge.is_empty() { return false }
-    if s.guiding is .Some(_) || s.link is .Some(_) || s.seeks is .Some(_) || s.is_led() { return false }
+    if !(s.linking is .Not) || s.guiding is .Some(_) || s.link is .Some(_) || s.seeks is .Some(_) || s.is_led() { return false }
     for t in s.toasts { if t.acts() { return false } }
     !(s.upgrade is .Installing { .. } | .Installed { .. })
 }

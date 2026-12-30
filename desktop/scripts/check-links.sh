@@ -84,7 +84,7 @@ begins() {
 # Runs a script of the stage beside this one, after opening the settings.
 plays() {
   { printf 'entrance {"signedIn":true,"signIn":null,"needsSetup":false,"pushKey":"","manages":true,"spaces":[{"id":"a","name":"Web Shop","label":"Web Shop","account":"sam","organization":"acme","project":"Web Shop","projectId":null,"home":true,"fixed":false,"hue":1,"azure":"ok","waiting":0}],"accounts":[]}\nsettings\n'; cat; } > "$work/script"
-  CFFIXED_USER_HOME=$work/me HOME=$work/me ADO_POCKET_LINKED=1 ADO_POCKET_PERSON=$work/me ADO_POCKET_HOME=$kept ADO_POCKET_HELPER=$helper \
+  CFFIXED_USER_HOME=$work/me HOME=$work/me ADO_POCKET_LINKED=1 ADO_POCKET_PERSON=$work/me ADO_POCKET_HOME=$kept ADO_POCKET_HELPER=$helper ADO_POCKET_WEB=$work/web \
     DYLD_INSERT_LIBRARIES=$work/links-check.dylib out/stage http://127.0.0.1:9 token "$work/script" &
   playing=$!
 }
@@ -201,3 +201,33 @@ touch "$work/finicky"
 within says "$work/heard-Chrome" acme
 ends
 says "$work/heard-Chrome" removed || fail 'the extension stayed'
+
+begins 'What is new waits for the guide' $CREST
+mkdir -p "$work/web/news"
+printf '[{"id":"one-switch","apps":["mac"],"title":"Links open here","text":"Turn it on in the settings."}]' > "$work/web/news/news.json"
+printf 4 > "$APPS/answers-in"
+export ADO_POCKET_TOLD=no
+plays <<S
+list {"prs":[]}
+$turn
+key 27
+wait 3000
+news hidden
+until $work/guided
+wait 2500
+news hidden
+shot $pictures/guided.png
+until $work/connected
+wait 1500
+news hidden
+wait 4000
+news shown
+shot $pictures/news.png
+S
+within says "$APPS/asked" "$page"
+touch "$work/guided"
+within test -f "$pictures/guided.png"
+connects Crest
+within says "$kept/browsers.json" "\"worked\":[\"$CREST\"]"
+touch "$work/connected"
+ends

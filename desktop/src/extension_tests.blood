@@ -52,7 +52,13 @@ test "the switch leads to the extension of the browser that Finicky passes links
         assert asked_to(mut s).is_empty() && s.guiding is .Some(_)
         let joined = Seen { joined: CREST_ID.clone(), ..seen.clone() }
         read_browsers(mut s, here(), joined)
-        assert asked_to(mut s) == ["done Links clicked in this Space open here now"] && s.guiding is .None && counts(s, CREST_ID, .Working)
+        assert asked_to(mut s) == ["done Links clicked in this Space open here now"] && counts(s, CREST_ID, .Working)
+        s.clock.now += 2_000
+        read_browsers(mut s, here(), joined)
+        assert asked_to(mut s).is_empty() && s.guiding is .Some(_)
+        s.clock.now += 1_000
+        read_browsers(mut s, here(), joined)
+        assert s.guiding is .None
         join_browser(mut s, here(), joined, false)
         assert asked_to(mut s).is_empty() && s.guiding is .None
     }
@@ -72,9 +78,9 @@ test "leaving the guide halfway keeps it at hand, and another Space needs a conn
         join_browser(mut again, here(), one, true)
         assert asked_to(mut again) == ["com.pauldavis.crest /me/pocket/ADO Pocket extension"]
         read_browsers(mut again, here(), one)
-        assert again.guiding is .Some(_)
+        assert asked_to(mut again).is_empty()
         read_browsers(mut again, here(), Seen { joined: "$CREST_ID\n$CREST_ID", ..seen.clone() })
-        assert again.guiding is .None
+        assert asked_to(mut again) == ["done Links clicked in this Space open here now"]
     }
 }
 

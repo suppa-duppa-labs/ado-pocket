@@ -46,8 +46,12 @@ static NSString *chosen(void) { return [NSString stringWithContentsOfFile:in_app
 - (void)setDefaultApplicationAtURL:(NSURL *)app toOpenURLsWithScheme:(NSString *)scheme completionHandler:(void (^)(NSError *))done {
     NSString *ident = [NSBundle bundleWithURL:app].bundleIdentifier;
     note([NSString stringWithFormat:@"%@ %@", scheme, ident]);
-    [ident writeToFile:in_apps(@"default") atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    done(nil);
+    // macOS asks the person first.
+    double answers_in = [NSString stringWithContentsOfFile:in_apps(@"answers-in") encoding:NSUTF8StringEncoding error:nil].doubleValue;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(answers_in * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [ident writeToFile:in_apps(@"default") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        done(nil);
+    });
 }
 - (void)openURLs:(NSArray<NSURL *> *)urls withApplicationAtURL:(NSURL *)app configuration:(NSWorkspaceOpenConfiguration *)how completionHandler:(void (^)(NSRunningApplication *, NSError *))done {
     NSString *ident = [NSBundle bundleWithURL:app].bundleIdentifier, *url = urls.firstObject.absoluteString;
