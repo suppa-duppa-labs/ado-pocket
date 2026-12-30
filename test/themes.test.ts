@@ -33,6 +33,9 @@ for (const { name, light, dark } of themes) {
     for (const [ink, under] of readable) {
       for (const on of under) expectContrast(palette, ink, on, 4.5);
     }
-    for (const on of paper) expectContrast(palette, 'faint', on, 3);
+    for (const on of paper) {
+      expectContrast(palette, 'faint', on, 3);
+      expectContrast(palette, 'merged', on, 3);
+    }
   });
 }
