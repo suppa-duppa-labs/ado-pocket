@@ -24,9 +24,11 @@ const microsoft = createFakeMicrosoft(join(root, 'microsoft'), `http://127.0.0.1
 const timeline = await fetch(`${ado.url}/Web%20Shop/_apis/build/builds/9002/timeline`, {
   headers: { authorization: 'Bearer fake' },
 });
-const { records } = (await timeline.json()) as { records: { id: string; log: { id: number } | null }[] };
-const step = records.find((r) => r.log);
-if (!step) throw new Error('Run 9002 has no log');
+const { records } = (await timeline.json()) as {
+  records: { id: string; result: string | null; log: { id: number } | null }[];
+};
+const step = records.find((r) => r.result === 'failed' && r.log);
+if (!step) throw new Error('Run 9002 has no failed step with a log');
 
 const env = {
   ...microsoft.env,
