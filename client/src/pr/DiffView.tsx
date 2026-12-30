@@ -1,5 +1,14 @@
 import { FoldDownIcon, FoldUpIcon, PlusIcon, UnfoldIcon, XIcon } from '@primer/octicons-react';
-import { memo, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {
   ChangedFile,
   DiffLine,
@@ -20,6 +29,7 @@ import { Bones, Failure } from '../ui/bits';
 import { usePhone, useTouch } from '../ui/hooks';
 import { dismissSheet, Sheet } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
+import { useBrought } from './bring';
 import { ImageDiff } from './ImageDiff';
 import { SelectedText } from './SelectedText';
 import { Tokens } from './Tokens';
@@ -201,30 +211,43 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
     return keys;
   }, [blocks]);
 
-  const { notes, orphans } = useMemo(() => {
+  const { notes, orphans, here } = useMemo(() => {
     const placed: Notes = new Map();
+    const found: Thread[] = [];
     const lost: Thread[] = [];
     const slot = (key: string) => {
       const found = placed.get(key) ?? { threads: [], drafts: [] };
       placed.set(key, found);
       return found;
     };
-    const here = (path: string | undefined) =>
+    const isHere = (path: string | undefined) =>
       path === file.path || (path !== undefined && path === file.oldPath);
     for (const t of pr.threads) {
-      if (!here(t.anchor?.path)) continue;
+      if (!isHere(t.anchor?.path)) continue;
+      found.push(t);
       const a = t.anchor;
       const key = a && 'side' in a ? `${a.side}:${a.end}` : '';
       if (a && 'side' in a && sides[a.side] && visible.has(key)) slot(key).threads.push(t);
       else lost.push(t);
     }
     for (const d of drafts ?? []) {
-      if (here(d.anchor?.path) && d.anchor && 'side' in d.anchor) {
+      if (isHere(d.anchor?.path) && d.anchor && 'side' in d.anchor) {
         slot(`${d.anchor.side}:${d.anchor.end}`).drafts.push(d);
       }
     }
-    return { notes: placed, orphans: lost };
+    return { notes: placed, orphans: lost, here: found };
   }, [pr.threads, drafts, visible, file, sides.left, sides.right]);
+  const chunkOf = useCallback(
+    ({ anchor }: Thread) => {
+      if (!anchor || !('side' in anchor)) return null;
+      const at = blocks
+        .filter((b) => 'lines' in b)
+        .findIndex((b) => b.lines.some((l) => (anchor.side === 'left' ? l.o : l.n) === anchor.end));
+      return body.current?.querySelectorAll('.chunk')[at];
+    },
+    [blocks],
+  );
+  useBrought(scroller, here, chunkOf);
 
   const expand = async (gap: Gap, from: number, to: number) => {
     if (!file.newSha) return;

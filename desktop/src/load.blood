@@ -130,7 +130,7 @@ pub fn State.load_files(mut s: State) {
 pub fn diff_key(set: FileSet, f: ChangedFile, ignore: bool) -> str { "${set.base}..${set.head}:${f.path}:${f.newSha ?? ""}:$ignore" }
 
 pub fn PrView.file_at(p: PrView) -> Option<u64> {
-    let .Some(path) = p.file else { return .None }
+    let .Some(path) = p.path() else { return .None }
     let .Some(set) = p.files.value else { return .None }
     for i in 0..set.files.len() { if set.files[i].path == path { return .Some(i) } }
     .None
@@ -181,11 +181,17 @@ pub fn State.load_people(mut s: State, query: str) {
     s.net.ask(.People { query: q.clone() }, "GET", "/api/people?q=${encode(q)}")
 }
 
-pub fn snippet_of(p: PrView, t: Thread) -> Option<(str, str)> {
+/// `talks` for a thread in the conversation, which knows the lines of all changes also while a commit is open.
+pub fn snippet_of(p: PrView, t: Thread, talks: bool = false) -> Option<(str, str)> {
+    let .Some(d) = p.detail.value else { return .None }
+    if talks && p.apart { if p.whole is .Some(set) { return snippet_in(d, set, t) } }
+    let .Some(set) = p.files.value else { return .None }
+    snippet_in(d, set, t)
+}
+
+priv fn snippet_in(d: PrDetail, set: FileSet, t: Thread) -> Option<(str, str)> {
     let .Some(a) = t.anchor else { return .None }
     let .Some(side) = a.side else { return .None }
-    let .Some(d) = p.detail.value else { return .None }
-    let .Some(set) = p.files.value else { return .None }
     for f in set.files {
         if f.path != a.path && (f.oldPath ?? "") != a.path { continue }
         let .Some(sha) = (if side is .left { f.oldSha.clone() } else { f.newSha.clone() }) else { return .None }

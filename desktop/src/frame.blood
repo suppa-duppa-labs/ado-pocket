@@ -222,6 +222,9 @@ priv fn columns(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
         if has {
             let from = if shows { list + 1.0 } else { 0.0 }
             handle_at(mut v, "resize-b", from + side - 3.0, { x => .Change { prefs: Prefs { filesWidth: std.f32.round(std.num.clamp(x - from, 240.0, 520.0)).to_u32(), ..s.prefs.clone() } } })
+            let across = v.width()
+            let beside = s.beside(look)
+            if beside > 0.0 { handle_at(mut v, "resize-c", across - beside - 3.0, { x => .Change { prefs: Prefs { talkWidth: std.f32.round(std.num.clamp(across - x, LEAST_TALK, WIDEST_TALK)).to_u32(), ..s.prefs.clone() } } }) }
         }
     }
 }

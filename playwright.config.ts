@@ -23,6 +23,7 @@ export default defineConfig({
         'selecting.spec.ts',
         'spaces.spec.ts',
         'links.spec.ts',
+        'wide.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },

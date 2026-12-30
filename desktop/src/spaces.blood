@@ -127,6 +127,7 @@ priv fn lend(mut from: State, mut to: State) {
     std.mem.swap(mut from.system_dark, mut to.system_dark)
     std.mem.swap(mut from.live, mut to.live)
     std.mem.swap(mut from.focused, mut to.focused)
+    std.mem.swap(mut from.apart, mut to.apart)
     std.mem.swap(mut from.over_list, mut to.over_list)
     std.mem.swap(mut from.permission, mut to.permission)
     std.mem.swap(mut from.asked, mut to.asked)

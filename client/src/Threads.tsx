@@ -16,6 +16,7 @@ import { useFold } from './folds';
 import { ago, fullDate, plural, splitPath, threadLabel } from './format';
 import { Markdown } from './Markdown';
 import { newId } from './plain';
+import { bringThread } from './pr/bring';
 import { changeBelow } from './pr/still';
 import { Tokens } from './pr/Tokens';
 import { everything, paths } from './router';
@@ -186,7 +187,7 @@ export function ThreadCard({ pr, thread, showPlace = false, inAllChanges = false
             </span>
           )}
         </button>
-        {place && !inAllChanges && <ShowInChanges pr={pr} path={place.path} />}
+        {place && !inAllChanges && <ShowInChanges pr={pr} thread={thread.id} path={place.path} />}
       </header>
       {wasOpen.current && body}
     </article>
@@ -205,7 +206,7 @@ function useAnchored(pr: PrDetail, path: string) {
   return useFiles(pr, everything).data?.files.find((f) => f.path === path || f.oldPath === path);
 }
 
-function ShowInChanges({ pr, path }: { pr: PrDetail; path: string }) {
+function ShowInChanges({ pr, thread, path }: { pr: PrDetail; thread: Thread['id']; path: string }) {
   const { navigate } = useSpace().navigation;
   const file = useAnchored(pr, path);
   return (
@@ -214,7 +215,10 @@ function ShowInChanges({ pr, path }: { pr: PrDetail; path: string }) {
       className="icon-button"
       aria-label="Show in changes"
       title="Show in changes"
-      onClick={() => navigate(paths.file(pr.id, file?.path ?? path))}
+      onClick={(e) => {
+        navigate(paths.file(pr.id, file?.path ?? path));
+        if (e.currentTarget.closest('[data-beside]')) bringThread(thread);
+      }}
     >
       <FileDiffIcon />
     </button>

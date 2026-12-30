@@ -16,7 +16,13 @@ pub struct Fitting {
     priv frames: u64 = 0
     /// The part of a ticket or a pull request to bring to the top, or into view for the conflicts.
     pub reach: str = ""
-    priv ticket: TicketFit = TicketFit {}
+    priv ticket: PageFit = PageFit {}
+    priv talk: PageFit = PageFit {}
+    /// The pull request whose conversation `talk` is about.
+    priv talk_of: u64 = 0
+    /// What was selected before the conversation moved, and whether that took it off the screen.
+    priv chosen: Option<Selection> = .None
+    priv is_away: bool = false
     priv row: str = ""
 }
 
@@ -28,7 +34,7 @@ pub const LIST: str = "page:list"
 /// start of `name` is the same one after the comments went beside the ticket or back below it, when `id` is gone.
 priv struct Held { id: ui.Id, name: str, down: u64, share: f32, under: Option<f32> }
 
-priv struct TicketFit {
+priv struct PageFit {
     held: Vec<Held> = []
     writing: str = ""
     /// Where both pages were left. While nobody scrolls, `held` stays what it is, so dragging there and back ends where it began.
@@ -113,6 +119,52 @@ pub fn fit_ticket(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
     w.session.invalidate()
     r.restore_slot(at, move w)
     r.wake_now()
+}
+
+/// Puts the conversation next to the changes or takes it back, whichever the room is for, and gives it the width
+/// asked for. What is read and written in it stays where it is.
+pub fn fit_beside(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost } {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return }
+    let taken = r.take_slot(at)
+    let .Some(w) = move taken else { return }
+    let of: u64 = match s.pr { .Some(p) => if s.section is .prs { p.id } else { 0 }, .None => 0 }
+    let drawn = of > 0 && match look.spots.lookup_str(STORY) { .Some(id) => node_of(w.session.scene, id) is .Some(_), .None => false }
+    let wide = s.talk_room(w.session.scene.slab.v.vw)
+    let changed = false
+    if g.fit.talk.waits {
+        if w.session.scene.frames != g.fit.talk.frames {
+            g.fit.talk.waits = false
+            if drawn && g.fit.talk_of == of {
+                hold(mut w.session.scene, look, g.fit.talk.held)
+                g.fit.talk.left = left_at(w.session.scene, look)
+            }
+            if g.fit.chosen is .Some(c) {
+                if node_of(w.session.scene, ui.Id { bits: c.home }) is .None { g.fit.is_away = true }
+                else {
+                    if g.fit.is_away && s.selection is .None && s.typing().is_empty() { s.selection = .Some(c.clone()); look.lent = true }
+                    g.fit.chosen = .None
+                    g.fit.is_away = false
+                }
+            }
+            changed = true
+        }
+    } else if look.beside != wide {
+        let writing = if row_of(s.typing()).is_empty() { "" } else { s.typing() }
+        if drawn && (g.fit.talk_of != of || g.fit.talk.left != left_at(w.session.scene, look) || g.fit.talk.writing != writing) {
+            g.fit.talk.held = held_in(w.session.scene, look, writing)
+            g.fit.talk.writing = writing
+            g.fit.talk_of = of
+        }
+        if (wide > 0.0) != s.apart { if s.selection is .Some(c) { g.fit.chosen = .Some(Selection { held: false, ..c.clone() }); g.fit.is_away = false } }
+        look.beside = wide
+        s.sit_beside(wide > 0.0)
+        g.fit.talk.waits = true
+        g.fit.talk.frames = w.session.scene.frames
+        changed = true
+    }
+    if changed { w.session.invalidate() }
+    r.restore_slot(at, move w)
+    if changed { r.wake_now() }
 }
 
 pub fn show_row(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, look: Look, mut g: Rig) needs { ui.WindowHost } {

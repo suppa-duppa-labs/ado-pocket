@@ -35,6 +35,8 @@ pub fn PrView.place_threads(mut p: PrView, reading: bool) {
     for t in d.threads { if !t.comments.is_empty() && p.places.lookup(t.id) is .None { p.places.insert(t.id, last_said(t)) } }
 }
 
+pub fn PrView.is_talking(p: PrView) -> bool { p.apart || p.file is .None && p.reading is .None && p.run is .None }
+
 pub fn talk_in_order(p: PrView, d: PrDetail, newest: bool) -> Vec<Talk> {
     let dated: Vec<(str, Talk)> = []
     for i in 0..d.threads.len() {
@@ -60,6 +62,7 @@ pub fn threads_in_order(p: PrView, d: PrDetail, newest: bool) -> Vec<u64> {
 priv fn talk_rows(mut look: Look, s: State, p: PrView, d: PrDetail, wide: f32) -> Vec<TalkRow> needs { Mac } {
     let out: Vec<TalkRow> = []
     let top: f32 = 0.0
+    look.talks = true
     for x in talk_in_order(p, d, s.prefs.newestFirst) {
         let row = match x {
             .Box => TalkRow { key: "new", top, tall: composer_height(mut look, s, "general:${d.id}", wide) }
@@ -67,7 +70,7 @@ priv fn talk_rows(mut look: Look, s: State, p: PrView, d: PrDetail, wide: f32) -
             .Thread { at } => {
                 let t = d.threads[at]
                 let area = "reply:${d.id}:${t.id}"
-                let reply: f32 = if s.writes(area) && thread_open(p, t) { composer_height(mut look, s, area, wide - 2.0) } else { 0.0 }
+                let reply: f32 = if look.writes(s, area) && thread_open(p, t) { composer_height(mut look, s, area, wide - 2.0) } else { 0.0 }
                 TalkRow { key: "thread${t.id}", top, tall: thread_height(mut look, s, p, d, t, wide, !(t.anchor is .None)), reply }
             }
             .Event { at } => TalkRow { key: "event${d.timeline[at].id}", top, tall: EVENT }
@@ -75,6 +78,7 @@ priv fn talk_rows(mut look: Look, s: State, p: PrView, d: PrDetail, wide: f32) -
         top += row.tall + TALK_GAP
         out.push(move row)
     }
+    look.talks = false
     out
 }
 
@@ -87,6 +91,7 @@ pub fn draw_talk(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
     look.talk.made = move made
     look.talk.wide = wide
     look.talk.drawn = talk_rows(mut look, s, p, d, wide)
+    look.talks = true
     v.col("timeline", ui.Box { w: .Fill, h: .Hug, gap: TALK_GAP }) { mut v =>
         for x in talk_in_order(p, d, s.prefs.newestFirst) {
             match x {
@@ -97,6 +102,7 @@ pub fn draw_talk(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: Pr
             }
         }
     }
+    look.talks = false
 }
 
 pub fn draw_spare(mut look: Look, mut v: ui.View<Msg>) {
@@ -181,16 +187,16 @@ priv fn hold_head(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut look: Lo
 
 /// Runs between two frames, so what is above can come, go or fold without a frame in which the rest has moved.
 pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look) needs { ui.WindowHost, Mac } {
-    let id: u64 = match s.pr { .Some(p) => if s.section is .prs && p.file is .None && p.reading is .None && p.run is .None { p.id } else { 0 }, .None => 0 }
+    let id: u64 = match s.pr { .Some(p) => if s.section is .prs && p.is_talking() { p.id } else { 0 }, .None => 0 }
     let ticket: Option<Ticket> = match s.ticket { .Some(t) => if s.section is .board { t.detail.value.clone() } else { .None }, .None => .None }
     let name = match ticket { .Some(d) => "ticket${d.id}", .None => if id == 0 { "" } else { "$id" } }
     let list = look.spots.lookup_str("talk-list")
     let column = look.spots.lookup_str("talk")
-    let turned = look.talk.turns != s.turns
+    let turned = look.talk.turns != s.turns && (s.turned_in_talk || !s.apart)
     look.talk.turns = s.turns
     if id != 0 && look.talk.made == s.talk_made(name, look.talk.wide) { if list is .Some(l) { if column is .Some(c) { hold_head(mut r, s, mut look, l, c, turned) } } }
-    if !s.prefs.newestFirst { s.reveal = .None }
-    if !s.prefs.newestFirst || name.is_empty() || list is .None || column is .None || look.talk.made != s.talk_made(name, look.talk.wide) { s.scrolled = false; return }
+    if !s.prefs.newestFirst && !(s.apart && s.reveal is .Some(Reveal { middle: true, .. })) { s.reveal = .None }
+    if !s.prefs.newestFirst && s.reveal is .None || name.is_empty() || list is .None || column is .None || look.talk.made != s.talk_made(name, look.talk.wide) { s.scrolled = false; return }
     let now: Vec<TalkRow> = []
     if ticket is .Some(d) { now = ticket_rows(mut look, s, d, look.talk.wide) } else if s.pr is .Some(p) { if p.detail.value is .Some(d) { now = talk_rows(mut look, s, p, d, look.talk.wide) } }
     let same = look.talk.held_for == look.talk.made
@@ -215,7 +221,7 @@ pub fn hold_talk(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look:
         let over = px >= frame.x && px < frame.x + frame.w && py >= frame.y && py < frame.y + frame.h
         let eye = from + (if over && from + py - frame.y >= 0.0 { py - frame.y } else { frame.h / 2.0 })
         let reads = y > 0.0 && eye >= 0.0
-        let by: f32 = if same && !turned { shift_of(was, now, s.typing(), from, frame.h, if reads { .Some(eye) } else { .None }) + (if reads { above } else { 0.0 }) } else { 0.0 }
+        let by: f32 = if same && !turned && s.prefs.newestFirst { shift_of(was, now, s.typing(), from, frame.h, if reads { .Some(eye) } else { .None }) + (if reads { above } else { 0.0 }) } else { 0.0 }
         let to = std.num.max(y + by, 0.0)
         let most = to
         if by == 0.0 { if s.reveal is .Some(x) { if x.pr == id {

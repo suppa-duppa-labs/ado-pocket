@@ -57,6 +57,13 @@ priv fn State.test_pictures(s: State) -> Vec<Shown> {
     [Shown { url: open.0.picture(p), name: p.name.clone() } for p in x.pictures]
 }
 
+priv fn PrView.pictures(p: PrView, d: PrDetail, newest: bool) -> Vec<Shown> {
+    let all: Vec<Shown> = []
+    pictures_in(read_markdown(d.description, ""), "", 0, mut all)
+    for i in threads_in_order(p, d, newest) { for c in d.threads[i].comments { pictures_in(read_markdown(c.content, ""), "", 0, mut all) } }
+    all
+}
+
 pub fn open_gallery(mut s: State, url: str) {
     let all: Vec<Shown> = []
     let file = false
@@ -66,13 +73,16 @@ pub fn open_gallery(mut s: State, url: str) {
         for c in in_order(d.comments, s.prefs.newestFirst) { pictures_in(read_markdown(c.content, ""), "", 0, mut all) }
     } } } else if s.pr is .Some(p) { if p.detail.value is .Some(d) {
         if p.reading is .Some(_) {
-        } else if p.file is .Some(path) {
+        } else if p.path() is .Some(path) {
             if p.files.value is .Some(set) { for f in set.files { if f.path == path { all = versions_of(d, f); file = true } } }
         } else {
-            pictures_in(read_markdown(d.description, ""), "", 0, mut all)
-            for i in threads_in_order(p, d, s.prefs.newestFirst) { for c in d.threads[i].comments { pictures_in(read_markdown(c.content, ""), "", 0, mut all) } }
+            all = p.pictures(d, s.prefs.newestFirst)
         }
     } }
+    if s.apart && all.find_index({ x => x.url == url }) is .None { if s.section is .prs { if s.pr is .Some(p) { if p.detail.value is .Some(d) {
+        all = p.pictures(d, s.prefs.newestFirst)
+        file = false
+    } } } }
     let at = all.find_index({ x => x.url == url })
     if at is .None { all = [Shown { url: url.clone() }] }
     let compare = file && all.len() > 1

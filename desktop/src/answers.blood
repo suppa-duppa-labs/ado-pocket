@@ -246,6 +246,7 @@ priv fn files_came(mut s: State, pr: u64, compare: Compare, status: i32, body: [
             let shown = p.shown(prefs)
             p.file = match p.files.value { .Some(set) => if shown.is_empty() { .None } else { .Some(set.files[shown[0]].path.clone()) }, .None => .None }
         }
+        if compare.is_whole() { p.whole = p.files.value.clone() }
         p.reveal()
         p.marks += 1
     })
@@ -314,7 +315,7 @@ priv fn State.shows(s: State, address: str) -> bool {
     if parts.len() < 3 { return false }
     let end = parts[2].find("?") ?? parts[2].len()
     let id = std.text.parse_u64(parts[2][0..end]) ?? 0
-    if parts[1] == "pr" { s.section is .prs && s.shows_pr(id) && s.shown_run() is .None } else { s.shown_run() == .Some(id) }
+    if parts[1] == "pr" { s.section is .prs && s.shows_pr(id) && (s.apart || s.shown_run() is .None) } else { s.shown_run() == .Some(id) }
 }
 
 priv fn pr_of(path: str) -> u64 {

@@ -88,10 +88,14 @@ type Entry = {
   across?: boolean;
   /** Where a text was left by one of its links. */
   left?: Left;
+  beside?: string;
   arrived?: boolean;
 } | null;
 export type Left = { key: string; place: unknown };
-/** `arrived` when the page was opened by an address, as from a link or a notification. */
+/**
+ * `arrived` when the page was opened by an address, as from a link or a notification. `beside` is the file of the
+ * same pull request that was open before, which stays on screen where its conversation has a column of its own.
+ */
 type Snapshot = {
   path: string;
   route: Route;
@@ -99,6 +103,7 @@ type Snapshot = {
   animate: boolean;
   link?: string;
   arrived: boolean;
+  beside?: string;
 };
 export type Navigation = ReturnType<typeof createNavigation>;
 
@@ -161,15 +166,21 @@ function createNavigation(base: string) {
   };
   const at = (path: string, entry: Entry, animate: boolean): Snapshot => {
     const route = parsePath(path);
-    const { trail = parents(route), link, arrived = entry === null } = entry ?? {};
-    return { path, route, trail, animate, link, arrived };
+    const { trail = parents(route), link, arrived = entry === null, beside } = entry ?? {};
+    return { path, route, trail, animate, link, arrived, beside };
   };
   let snapshot = isShown() ? at(inside(), history.state as Entry, false) : at('/', {}, false);
 
   function rewrite(to: string, trail: string[], arrived: boolean) {
     if (isShown()) history.replaceState({ ...(history.state as Entry), trail, arrived }, '', base + to);
-    snapshot = at(to, { trail, link: snapshot.link, arrived }, false);
+    snapshot = at(to, { trail, link: snapshot.link, arrived, beside: snapshot.beside }, false);
     for (const fn of listeners) fn();
+  }
+
+  function besideOf(to: string): string | undefined {
+    const { route, path, beside } = snapshot;
+    if (parsePath(to).pr !== route.pr) return undefined;
+    return route.file === null ? beside : path;
   }
 
   function trailTo(to: string, over: boolean): string[] {
@@ -193,13 +204,14 @@ function createNavigation(base: string) {
       return;
     }
     const trail = trailTo(to, over);
+    const beside = besideOf(to);
     if (!isShown()) {
-      snapshot = at(to, { trail, link, arrived }, false);
+      snapshot = at(to, { trail, link, arrived, beside }, false);
       for (const fn of listeners) fn();
       return;
     }
     const from = replace ? (history.state as Entry)?.from : snapshot.path;
-    const entry: Entry = { from, trail, link, arrived };
+    const entry: Entry = { from, trail, link, arrived, beside };
     if (replace) history.replaceState(entry, '', base + to);
     else history.pushState(entry, '', base + to);
     publish(animate);
@@ -235,8 +247,8 @@ function createNavigation(base: string) {
     /** Puts the space on screen, where it was left. */
     show({ replace = false, link }: Pick<How, 'replace' | 'link'> = {}) {
       if (isShown()) return;
-      const { trail, arrived } = snapshot;
-      const entry: Entry = { trail, link, across: link !== undefined, arrived };
+      const { trail, arrived, beside } = snapshot;
+      const entry: Entry = { trail, link, across: link !== undefined, arrived, beside };
       if (replace) history.replaceState(entry, '', base + snapshot.path);
       else history.pushState(entry, '', base + snapshot.path);
       publish(false);

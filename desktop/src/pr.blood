@@ -33,7 +33,7 @@ pub fn draw_files(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) need
     let files: u64 = match p.files.value { .Some(set) => set.files.len(), .None => 0 }
     tabs(mut look, mut v, "side-tabs", [("Changes", files, .Side { to: .changes }), ("Commits", d.commits.len(), .Side { to: .commits }), ("Pipelines", 0, .Side { to: .pipelines })], match p.tab { .changes => 0, .commits => 1, .pipelines => 2 }, wide)
     rule(look, mut v, "side-tabs-line")
-    conversation_row(look, mut v, p, d)
+    if !s.apart { conversation_row(look, mut v, p, d) }
     match p.tab {
         .changes => file_rows(mut look, mut v, s, p, d, wide),
         .commits => v.scroll("commits${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v => for c in d.commits { commit_row(mut look, mut v, s, p, c, wide) } },
@@ -172,7 +172,7 @@ priv fn folder_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, 
 }
 
 priv fn leaf_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f: ChangedFile, i: u64, wide: f32, depth: u64, step: f32) needs { Mac } {
-    let on = p.file == .Some(f.path.clone())
+    let on = p.path() == .Some(f.path.clone())
     let ink = look.inks(on)
     let notes = notes_on(d, f)
     let name = split_path(f.path).1
@@ -198,7 +198,7 @@ priv fn leaf_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f:
 }
 
 priv fn file_row(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, f: ChangedFile, i: u64, wide: f32) needs { Mac } {
-    let on = p.file == .Some(f.path.clone())
+    let on = p.path() == .Some(f.path.clone())
     let ink = look.inks(on)
     let notes = notes_on(d, f)
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(29.0), gap: 5.0, align: .Center, pad: inset(7.0, 0.0, 11.0, 0.0), style: v.style(row_style(look, on)) }) { mut v =>
@@ -277,8 +277,31 @@ priv fn review_box(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: 
     }
 }
 
+/// Whether there is something to show next to the conversation, or in its place.
+priv fn PrView.has_work(p: PrView) -> bool {
+    p.run is .Some(_) || p.reading is .Some(_) || p.file_at() is .Some(_) || p.apart && p.files.value is .None && p.files.why.is_empty()
+}
+
+/// The width of the conversation in the pull request on screen, 0 unless it is next to something.
+pub fn State.beside(s: State, look: Look) -> f32 {
+    let .Some(p) = s.pr else { return 0.0 }
+    if s.section is .prs && p.detail.value is .Some(_) && p.has_work() { look.beside } else { 0.0 }
+}
+
 pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(p) = s.pr else { return }
+    let beside = s.beside(look)
+    let works = p.has_work() || p.detail.value is .None
+    v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if works { v.col("work", ui.Box { w: .Fixed(wide - beside), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => draw_work(mut look, mut v, s, p, wide - beside) } }
+        if beside > 0.0 { v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
+        if beside > 0.0 || !works { v.col("talk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if p.detail.value is .Some(d) { draw_conversation(mut look, mut v, s, p, d, if works { beside - 1.0 } else { wide }) }
+        } }
+    }
+}
+
+priv fn draw_work(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, wide: f32) needs { Mac } {
     if p.run is .Some(r) { draw_run(mut look, mut v, s, r, wide); return }
     let .Some(d) = p.detail.value else {
         if p.detail.why.is_empty() { bones(look, mut v, "bones", 12) } else { failure(look, mut v, "why", p.detail.why, p.link) }
@@ -286,10 +309,15 @@ pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs {
     }
     if p.reading is .Some(r) { draw_code(mut look, mut v, s, p, d, r, wide); return }
     if p.file_at() is .Some(at) { if p.files.value is .Some(set) { draw_diff(mut look, mut v, s, p, d, set, at, wide); return } }
+    bones(look, mut v, "bones", 16)
+}
+
+priv fn draw_conversation(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
     let two = wide >= 900.0
     let room = std.num.min(wide - 2.0 * INSET, PAGE_WIDE)
     let main = if two { room - SIDE - 36.0 } else { room }
     look.spots.insert("talk-list", v.scope_id().child("conversation${p.id}"))
+    look.spots.insert(STORY.clone(), v.scope_id().child("conversation${p.id}"))
     v.scroll("conversation${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("page", ui.Box { w: .Fill, h: .Hug, gap: 36.0, pad: inset(INSET, 20.0, 20.0, 48.0) }) { mut v =>
             v.col("main", ui.Box { w: .Fixed(main), h: .Hug }) { mut v =>

@@ -2132,6 +2132,76 @@ test "a run opened from outside is shown beside its pull request, which stays un
     assert stopped_at(s) == "prs 5 reads whole" && s.shown_run() is .None
 }
 
+priv fn beside_talk(id: u64) -> State {
+    let s = in_files(id)
+    s.sit_beside(true)
+    s.net.out = []
+    s
+}
+
+priv fn file_shown(s: State) -> str { match s.pr { .Some(p) => match p.file_at() { .Some(at) => match p.files.value { .Some(set) => set.files[at].path.clone(), .None => "" }, .None => "" }, .None => "" } }
+
+test "next to the conversation the first file shows without being a place of its own, and the keys go on from it" {
+    let s = in_files(5)
+    assert file_shown(s) == ""
+    s.sit_beside(true)
+    assert file_shown(s) == "a" && stopped_at(s) == "prs 5"
+    let stops = s.trail.back.len()
+    goes(mut s, [.OpenFile { path: "a" }])
+    assert stopped_at(s) == "prs 5 a" && s.trail.back.len() == stops
+    goes(mut s, [.Step { down: true }])
+    assert file_shown(s) == "b"
+}
+
+test "the conversation leaves the file next to it where it is, also after the window was narrow" {
+    let s = beside_talk(5)
+    goes(mut s, [.OpenFile { path: "c" }, .Conversation])
+    assert file_shown(s) == "c" && stopped_at(s) == "prs 5"
+    s.sit_beside(false)
+    assert file_shown(s) == ""
+    s.sit_beside(true)
+    assert file_shown(s) == "c"
+}
+
+test "a link to a comment on a line scrolls the conversation and keeps the file next to it" {
+    let line = "{\"id\":7,\"status\":\"active\",\"anchor\":{\"path\":\"a\",\"side\":\"right\",\"start\":3,\"end\":3},\"comments\":[{\"id\":1,\"author\":$ANA,\"content\":\"Why\",\"createdAt\":\"2026-12-01T10:00:00Z\",\"edited\":false,\"likes\":[],\"mine\":false}]}"
+    for wide in [true, false] {
+        let s = in_files(5)
+        came(mut s, .Pr { id: 5 }, 200, talk(5, line))
+        s.sit_beside(wide)
+        goes(mut s, [.OpenFile { path: "c" }, .OpenPath { path: "/pr/5?thread=7" }])
+        came(mut s, .Pr { id: 5 }, 200, talk(5, line))
+        assert file_shown(s) == (if wide { "c" } else { "a" })
+        assert (s.reveal is .Some(x) && x.thread == 7) == wide
+    }
+}
+
+test "a reply stays in the one of both places it was opened in" {
+    let s = beside_talk(5)
+    let look = Look.new(palette_of("github", true))
+    let area = "reply:5:7"
+    goes(mut s, [.Write { area: area.clone(), first: "", talk: true }])
+    look.talks = true
+    assert look.writes(s, area)
+    look.talks = false
+    assert !look.writes(s, area)
+    goes(mut s, [.Write { area: area.clone(), first: "" }])
+    assert look.writes(s, area)
+    s.sit_beside(false)
+    look.talks = true
+    assert look.writes(s, area)
+}
+
+test "the conversation gets its own column only where the changes keep enough room" {
+    let s = signed_in()
+    assert s.talk_room(1440.0) == 0.0
+    assert s.talk_room(2100.0) == 440.0
+    s.prefs.listOpen = false
+    assert s.talk_room(1440.0) == 429.0
+    s.prefs.talkWidth = 760
+    assert s.talk_room(3000.0) == 760.0
+}
+
 test "text selected in the log of a run is copied beside its pull request too" {
     let step = Step { id: "x", name: "Test", log: .Some(7), errors: [], state: .failed }
     let stage = Stage { ref: "a", name: "Build", state: .failed, attempt: 1, jobs: [Job { id: "j", name: "Job", steps: [step], state: .failed }] }
