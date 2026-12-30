@@ -22,9 +22,15 @@ export function applySize(next: number) {
 
 type Hold = () => void;
 
-const isStuck = (el: Element) => {
+/** Whether it is not where the page is scrolled to: it stays in sight, or it is `data-aside`, which another width puts there. */
+export const isStuck = (el: Element) => {
   const { position, top } = getComputedStyle(el);
-  return (position === 'sticky' && top !== 'auto') || position === 'absolute' || position === 'fixed';
+  return (
+    (position === 'sticky' && top !== 'auto') ||
+    position === 'absolute' ||
+    position === 'fixed' ||
+    el.hasAttribute('data-aside')
+  );
 };
 
 /** The smallest thing at the top edge of the scroller. */

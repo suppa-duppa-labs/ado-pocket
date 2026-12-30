@@ -22,7 +22,8 @@ export type Prefs = {
   listOpen: boolean;
   listWidth: number;
   filesWidth: number;
-  talkWidth: number;
+  /** Not `talkWidth`: up to 0.20.1 that was saved as `UNDRAGGED_TALK` for everyone, dragged or not. */
+  talkAsked: number | null;
   talkSide: TalkSide;
   ticketWidth: number | null;
   askedAboutNotifications: boolean;
@@ -61,7 +62,7 @@ const defaults: Prefs = {
   listOpen: true,
   listWidth: 280,
   filesWidth: 310,
-  talkWidth: 440,
+  talkAsked: null,
   talkSide: 'left',
   ticketWidth: null,
   askedAboutNotifications: false,
@@ -94,7 +95,13 @@ function read(text: string | null): Record<string, unknown> {
 const pick = <T extends object>(known: T, saved: Record<string, unknown>): T =>
   Object.fromEntries(Object.entries(known).map(([k, v]) => [k, saved[k] ?? v])) as T;
 
-let prefs = pick(defaults, read(localStorage.getItem(KEY)));
+const UNDRAGGED_TALK = 440;
+function readPrefs(): Prefs {
+  const { talkWidth, ...saved } = read(localStorage.getItem(KEY));
+  return pick(defaults, { ...(talkWidth !== UNDRAGGED_TALK && { talkAsked: talkWidth }), ...saved });
+}
+
+let prefs = readPrefs();
 applySize(prefs.size);
 const listeners = new Set<() => void>();
 

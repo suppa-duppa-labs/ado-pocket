@@ -1,6 +1,15 @@
 namespace pocket
 
 priv const SIDE: f32 = 260.0
+/// The narrowest conversation next to the changes that has room for a column beside the description.
+priv const LEAST_WITH_SIDE: f32 = 557.0
+/// The room for the name of a section in front of what it holds.
+priv const SECTION_NAME: f32 = 82.0
+priv const ADD: f32 = 28.0
+
+/// Sections stand under each other with a heading, in a slim column of their own, or as lines above the description.
+@derive(Copy)
+priv enum Form { list, side, line }
 
 pub fn check_icon(mut v: ui.View<Msg>, key: str, state: CheckState, ink: Inks) {
     match state {
@@ -315,23 +324,53 @@ priv fn draw_work(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, wide
     bones(look, mut v, "bones", 16)
 }
 
-priv fn draw_conversation(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
-    let two = wide >= 900.0
+/// The widths of the conversation, the gap and the column beside it, which is 0 without the room for one. `apart` is
+/// a conversation next to the changes.
+pub fn talk_columns(wide: f32, apart: bool) -> (f32, f32, f32) {
     let room = std.num.min(wide - 2.0 * INSET, PAGE_WIDE)
-    let main = if two { room - SIDE - 36.0 } else { room }
-    look.spots.insert("talk-list", v.scope_id().child("conversation${p.id}"))
-    look.spots.insert(STORY.clone(), v.scope_id().child("conversation${p.id}"))
-    v.scroll("conversation${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.row("page", ui.Box { w: .Fill, h: .Hug, gap: 36.0, pad: inset(INSET, 20.0, 20.0, 48.0) }) { mut v =>
-            v.col("main", ui.Box { w: .Fixed(main), h: .Hug }) { mut v =>
-                head(mut look, mut v, s, p, d, main)
-                if !two { v.spacer("details-gap", .Fill, .Fixed(8.0)); details(mut look, mut v, s, p, d, main) }
-                v.spacer("timeline-gap", .Fill, .Fixed(18.0))
-                draw_talk(mut look, mut v, s, p, d, main)
+    if wide < (if apart { LEAST_WITH_SIDE } else { 900.0 }) { return (room, 0.0, 0.0) }
+    let (side, gap) = if apart { (std.f32.round(std.num.clamp(wide * 0.28, 172.0, 250.0)), 24.0f32) } else { (SIDE, 36.0f32) }
+    (room - side - gap, gap, side)
+}
+
+priv fn draw_conversation(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    let apart = s.apart
+    let (main, gap, side) = talk_columns(wide, apart)
+    let two = side > 0.0
+    v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let list = v.scope_id().child("conversation${p.id}")
+        look.spots.insert("talk-list", list)
+        look.spots.insert(STORY.clone(), list)
+        v.scroll("conversation${p.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("page", ui.Box { w: .Fill, h: .Hug, gap, pad: inset(INSET, 20.0, 20.0, 48.0) }) { mut v =>
+                v.col("main", ui.Box { w: .Fixed(main), h: .Hug }) { mut v =>
+                    head(mut look, mut v, s, p, d, main)
+                    if apart {
+                        look.anchors.push(("sections", v.scope_id().child("sections")))
+                        v.col("sections", ui.Box { w: .Fixed(main), h: .Hug }) { mut v =>
+                            checks(mut look, mut v, d, main, .line)
+                            pipelines(mut look, mut v, p, main, .line)
+                            if !two { additions(mut look, mut v, d, main, .line) }
+                        }
+                        v.spacer("sections-gap", .Fill, .Fixed(14.0))
+                    }
+                    if !d.description.is_empty() { let _ = draw_text(mut look, mut v, "description", with_names(d.description, d.mentions, true), main) }
+                    if !apart && !two { v.spacer("details-gap", .Fill, .Fixed(8.0)); details(mut look, mut v, p, d, main) }
+                    v.spacer("timeline-gap", .Fill, .Fixed(18.0))
+                    draw_talk(mut look, mut v, s, p, d, main)
+                }
+                if !apart && two { v.col("side", ui.Box { w: .Fixed(side), h: .Hug }) { mut v => details(mut look, mut v, p, d, side) } }
             }
-            if two { v.col("side", ui.Box { w: .Fixed(SIDE), h: .Hug }) { mut v => details(mut look, mut v, s, p, d, SIDE) } }
+            draw_spare(mut look, mut v)
         }
-        draw_spare(mut look, mut v)
+        if apart && two {
+            let left = INSET + main + gap
+            v.row("beside", ui.Box { w: .Fill, h: .Fill, pad: inset(left, 0.0, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                v.scroll("additions${p.id}", ui.Box { w: .Fixed(wide - left), h: .Fill }) { mut v =>
+                    v.col("page", ui.Box { w: .Fixed(side), h: .Hug, pad: inset(0.0, 14.0, 0.0, 20.0) }) { mut v => additions(mut look, mut v, d, side, .side) }
+                }
+            }
+        }
     }
 }
 
@@ -383,110 +422,198 @@ priv fn head(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDeta
         notice(q, mut v, "merge-error", { mut v => readable(mut look, mut v, "what", why, why, regular(BODY), q.text, wide - 51.0) })
         v.spacer("error-gap", .Fill, .Fixed(14.0))
     }
-    if !d.description.is_empty() { let _ = draw_text(mut look, mut v, "description", with_names(d.description, d.mentions, true), wide) }
 }
 
-pub fn section_head(look: Look, mut v: ui.View<Msg>, title: str, wide: f32, add: Option<Msg>) {
-    v.spacer("$title-gap", .Fill, .Fixed(14.0))
-    rule(look, mut v, "$title-line")
+pub fn section_head(look: Look, mut v: ui.View<Msg>, title: str, wide: f32, add: Option<Msg>, first: bool = false) {
+    if !first {
+        v.spacer("$title-gap", .Fill, .Fixed(14.0))
+        rule(look, mut v, "$title-line")
+    }
     v.row("$title-head", ui.Box { w: .Fixed(wide), h: .Fixed(36.0), align: .Center }) { mut v =>
         fit(mut v, "title", title, semibold(SMALL), look.p.muted)
         if add is .Some(msg) { icon_button(look, mut v, "add", "plus", "Add to $title", msg.clone(), 24.0) }
     }
 }
 
-priv fn merge_row(look: Look, mut v: ui.View<Msg>, d: PrDetail, row: ui.Box) {
-    let .Some(state) = d.mergeState else { return }
+/// What fits next to each other in `room`.
+pub fn lines_of(widths: [f32], room: f32, gap: f32) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let x: f32 = 0.0
+    for i in 0..widths.len() {
+        if out.is_empty() || x + widths[i] > room { out.push([]); x = 0.0 }
+        let last = out.len() - 1
+        out[last].push(i)
+        x += widths[i] + gap
+    }
+    out
+}
+
+priv fn Form.room(form: Form, wide: f32) -> f32 { if form is .line { wide - SECTION_NAME - ADD } else { wide } }
+
+priv fn Form.row(form: Form, w: f32) -> ui.Box {
+    match form {
+        .list => ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center },
+        .side => ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(0.0, 1.0) },
+        .line => ui.Box { w: .Fixed(w), h: .Fixed(24.0), gap: 8.0, align: .Center }
+    }
+}
+
+priv fn section(mut look: Look, mut v: ui.View<Msg>, form: Form, title: str, wide: f32, add: Option<Msg>, widths: [f32], gap: f32, each: |mut Look, mut ui.View<Msg>, u64| -> ()) needs { Mac } {
+    let lines = lines_of(widths, form.room(wide), gap)
+    let inline = form is .line
+    if !inline { section_head(look, mut v, title, wide, add, form is .side && title == "Reviewers") }
+    v.row("$title-rows", ui.Box { w: .Fixed(wide), h: .Hug, pad: ui.Insets.xy(0.0, if inline { 2.0 } else { 0.0 }) }) { mut v =>
+        if inline { v.row("name", ui.Box { w: .Fixed(SECTION_NAME), h: .Fixed(24.0), align: .Center }) { mut v => fit(mut v, "title", title, semibold(SMALL), look.p.muted) } }
+        v.col("rows", ui.Box { w: .Fixed(form.room(wide)), h: .Hug }) { mut v =>
+            for i in 0..lines.len() { v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap }) { mut v => for at in lines[i] { each(mut look, mut v, at) } } }
+        }
+        if inline { if add is .Some(msg) { v.spacer("gap", .Fill, .Fixed(1.0)); icon_button(look, mut v, "add", "plus", "Add to $title", msg.clone(), 24.0) } }
+    }
+}
+
+/// Keeps what stands beside a name of several lines at its first one.
+priv fn on_line(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) { v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 8.0, align: .Center }) { mut v => body(mut v) } }
+
+priv fn named(mut look: Look, mut v: ui.View<Msg>, form: Form, text: str, ink: ui.Color, room: f32, most: u64, press: Option<Msg>) needs { Mac } {
+    let font = regular(BODY)
+    let row = if form is .side { ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, 4.0, 0.0, 2.0) } } else { ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center } }
+    v.row("name", row) { mut v =>
+        if press is .Some(msg) { v.on_click(msg.clone()) }
+        if form is .side { wrap(mut v, "text", look.widths.clamp(text, font, room, most), font, ink) } else { fit(mut v, "text", look.widths.cut(text, font, room), font, ink) }
+    }
+}
+
+priv fn checks(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, wide: f32, form: Form) needs { Mac } {
+    if !(d.status is .active) || d.mergeState is .None && d.checks.is_empty() { return }
+    let merge = match d.mergeState { .Some(.clean) => "No conflicts", .Some(.conflicts) => "Conflicts", .Some(.checking) => "Checking for conflicts", .Some(.unknown) => "Could not check for conflicts", .None => "" }
+    let order: Vec<Option<u64>> = []
+    if d.conflicts && !merge.is_empty() { order.push(.None) }
+    for i in 0..d.checks.len() { order.push(.Some(i)) }
+    if !d.conflicts && !merge.is_empty() { order.push(.None) }
+    let widths = [form.wide(match at {
+        .Some(i) => look.widths.of(d.checks[i].name, regular(BODY)) + 25.0 + d.checks[i].again_wide(),
+        .None => look.widths.of(merge, regular(BODY)) + 25.0,
+    }, wide) for at in order]
+    section(mut look, mut v, form, "Checks", wide, .None, widths, 14.0) { mut look, mut v, i =>
+        match order[i] { .Some(at) => check_row(mut look, mut v, d.id, d.checks[at], form, widths[i]), .None => merge_row(mut look, mut v, d, merge, form, widths[i]) }
+    }
+}
+
+priv fn Check.again_wide(c: Check) -> f32 { if c.canRequeue && !(c.state is .running) { 32.0 } else { 0.0 } }
+
+priv fn merge_row(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, text: str, form: Form, wide: f32) needs { Mac } {
     let ink = look.inks()
-    v.row("merge", row) { mut v =>
-        match state {
-            .clean => check_icon(mut v, "icon", .passed, ink),
-            .conflicts => check_icon(mut v, "icon", .failed, ink),
-            .checking => check_icon(mut v, "icon", .running, ink),
-            .unknown => symbol(mut v, "icon", "alert", 14.0, ink.warn),
+    let clash = d.mergeState is .Some(.conflicts)
+    v.row("merge", form.row(wide)) { mut v =>
+        match d.mergeState {
+            .Some(.conflicts) => check_icon(mut v, "icon", .failed, ink),
+            .Some(.checking) => check_icon(mut v, "icon", .running, ink),
+            .Some(.unknown) => symbol(mut v, "icon", "alert", 14.0, ink.warn),
+            _ => check_icon(mut v, "icon", .passed, ink),
         }
-        let text = match state { .clean => "No conflicts", .conflicts => "Conflicts", .checking => "Checking for conflicts", .unknown => "Could not check for conflicts" }
-        v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-            if state is .conflicts { v.on_click(.ShowConflicts) }
-            fit(mut v, "text", text, regular(BODY), if state is .conflicts { look.p.link } else { look.p.text })
-        }
+        named(mut look, mut v, form, text, if clash { look.p.link } else { look.p.text }, wide - 24.0, 1, if clash { .Some(.ShowConflicts) } else { .None })
     }
 }
 
-priv fn details(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
-    let q = look.p
-    let open = d.status is .active
-    let row = ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }
-    if open && (d.mergeState is .Some(_) || !d.checks.is_empty()) {
-        section_head(look, mut v, "Checks", wide, .None)
-        v.col("Checks-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v =>
-            if d.conflicts { merge_row(look, mut v, d, row) }
-            for c in d.checks { v.row("check${c.id}", row) { mut v =>
-                check_icon(mut v, "icon", c.state, look.inks())
-                v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                    if c.run is .Some(run) { v.on_click(.OpenRun { id: run }) } else if c.url is .Some(url) { v.on_click(.Do { order: .Browse { url: url.clone() } }) }
-                    fit(mut v, "text", c.name, regular(BODY), if c.run is .None && c.url is .None { q.text } else { q.link })
-                }
-                if c.canRequeue && !(c.state is .running) { icon_button(look, mut v, "again", "sync", "Run ${c.name} again", .Call { call: Call { method: "POST", path: "/api/prs/${d.id}/checks/${c.id}/requeue" } }, 24.0) }
-            } }
-            if !d.conflicts { merge_row(look, mut v, d, row) }
-        }
+priv fn check_row(mut look: Look, mut v: ui.View<Msg>, pr: u64, c: Check, form: Form, wide: f32) needs { Mac } {
+    let press: Option<Msg> = if c.run is .Some(run) { .Some(.OpenRun { id: run }) } else if c.url is .Some(url) { .Some(.Do { order: .Browse { url: url.clone() } }) } else { .None }
+    v.row("check${c.id}", form.row(wide)) { mut v =>
+        check_icon(mut v, "icon", c.state, look.inks())
+        named(mut look, mut v, form, c.name, if press is .None { look.p.text } else { look.p.link }, wide - 24.0 - c.again_wide(), 1, press)
+        if c.again_wide() > 0.0 { icon_button(look, mut v, "again", "sync", "Run ${c.name} again", .Call { call: Call { method: "POST", path: "/api/prs/$pr/checks/${c.id}/requeue" } }, 24.0) }
     }
+}
+
+priv fn Form.wide(form: Form, w: f32, wide: f32) -> f32 { if form is .line { std.num.min(std.f32.ceil(w), form.room(wide)) } else { wide } }
+
+priv fn pipelines(mut look: Look, mut v: ui.View<Msg>, p: PrView, wide: f32, form: Form) needs { Mac } {
     let runs = p.runs.value ?? []
-    if !runs.is_empty() {
-        section_head(look, mut v, "Pipelines", wide, .None)
-        v.col("Pipelines-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in runs {
-            v.row("run${r.id}", row) { mut v =>
-                run_icon(mut v, "icon", r.state, 14.0, look.inks())
-                v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                    v.on_click(.OpenRun { id: r.id })
-                    fit(mut v, "text", r.pipeline.name, regular(BODY), q.link)
-                }
-                stage_icons(mut v, r.stages, look.inks())
-            }
-        } }
+    if runs.is_empty() { return }
+    let widths = [form.wide(look.widths.of(r.pipeline.name, regular(BODY)) + 25.0 + stages_wide(r), wide) for r in runs]
+    section(mut look, mut v, form, "Pipelines", wide, .None, widths, 14.0) { mut look, mut v, i => pipeline_row(mut look, mut v, runs[i], form, widths[i]) }
+}
+
+priv fn stages_wide(r: RunSummary) -> f32 { if r.stages.len() < 2 { 0.0 } else { r.stages.len().to_f32() * 13.0 + 8.0 } }
+
+priv fn pipeline_row(mut look: Look, mut v: ui.View<Msg>, r: RunSummary, form: Form, wide: f32) needs { Mac } {
+    v.row("run${r.id}", form.row(wide)) { mut v =>
+        run_icon(mut v, "icon", r.state, 14.0, look.inks())
+        named(mut look, mut v, form, r.pipeline.name, look.p.link, wide - 24.0 - stages_wide(r), 1, .Some(.OpenRun { id: r.id }))
+        stage_icons(mut v, r.stages, look.inks())
     }
-    section_head(look, mut v, "Reviewers", wide, if open && d.canEdit { .Some(.Open { sheet: .People { of: .Reviewer { pr: d.id } } }) } else { .None })
-    v.col("Reviewers-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for r in d.reviewers {
-        v.row("person${r.id}", ui.Box { h: .Fixed(32.0), ..row }) { mut v =>
-            avatar(mut look, mut v, "who", Person { id: r.id.clone(), name: r.name.clone() }, 20.0)
-            fit(mut v, "name", r.name, regular(BODY), q.text)
-            if r.required { tag(look, mut v, "required", "Required") }
+}
+
+priv fn reviewers(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, wide: f32, form: Form) needs { Mac } {
+    let edits = d.status is .active && d.canEdit
+    let add: Option<Msg> = if edits { .Some(.Open { sheet: .People { of: .Reviewer { pr: d.id } } }) } else { .None }
+    let required = if form is .side { 0.0f32 } else if form is .line { look.widths.of("Required", regular(SMALL)) + 8.0 } else { look.widths.of("Required", medium(SMALL)) + 22.0 }
+    let extra = [51.0 + (if edits { 32.0 } else { 0.0 }) + (if r.required { required } else { 0.0 }) for r in d.reviewers]
+    let widths = [form.wide(look.widths.of(d.reviewers[i].name, regular(BODY)) + 1.0 + extra[i], wide) for i in 0..extra.len()]
+    section(mut look, mut v, form, "Reviewers", wide, add, widths, 14.0) { mut look, mut v, i => reviewer_row(mut look, mut v, d.reviewers[i], edits, form, widths[i], widths[i] - extra[i]) }
+}
+
+priv fn reviewer_row(mut look: Look, mut v: ui.View<Msg>, r: Reviewer, edits: bool, form: Form, wide: f32, room: f32) needs { Mac } {
+    let q = look.p
+    let row = form.row(wide)
+    if form is .list { row.h = .Fixed(32.0) }
+    v.row("person${r.id}", row) { mut v =>
+        on_line(mut v, "face") { mut v => avatar(mut look, mut v, "who", Person { id: r.id.clone(), name: r.name.clone() }, 20.0) }
+        v.col("person", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            named(mut look, mut v, form, r.name, q.text, room, 2, .None)
+            if r.required && form is .side { say(mut v, "required", "Required", regular(SMALL), q.muted) }
+        }
+        on_line(mut v, "end") { mut v =>
+            if r.required { match form { .list => tag(look, mut v, "required", "Required"), .line => say(mut v, "required", "Required", regular(SMALL), q.muted), .side => {} } }
             vote_icon(mut v, "vote", r.vote, look.inks())
-            if open && d.canEdit { menu_button(look, mut v, "more", "kebab-horizontal", r.name, .Reviewer { person: r.clone() }, 24.0) }
+            if edits { menu_button(look, mut v, "more", "kebab-horizontal", r.name, .Reviewer { person: r.clone() }, 24.0) }
         }
-    } }
-    section_head(look, mut v, "Work items", wide, if d.canEdit { .Some(.Open { sheet: .LinkItem { pr: d.id } }) } else { .None })
-    v.col("Work items-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => for w in d.workItems {
-        v.row("item${w.id}", row) { mut v =>
-            v.row("name", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                v.on_click(.Follow { url: w.url.clone() })
-                fit(mut v, "text", "#${w.id} ${w.title}", regular(BODY), q.link)
-            }
-            if d.canEdit { icon_button(look, mut v, "drop", "x", "Unlink ${w.id}", .Call { call: Call { method: "DELETE", path: "/api/prs/${d.id}/work-items/${w.id}" } }, 24.0) }
-        }
-    } }
-    let lines: Vec<Vec<str>> = []
-    let x = wide
-    for name in d.labels {
-        let w = look.widths.of(name, medium(SMALL)) + 42.0
-        if lines.is_empty() || x + w > wide { lines.push([]); x = 0.0 }
-        let last = lines.len() - 1
-        lines[last].push(name.clone())
-        x += w + 6.0
     }
-    section_head(look, mut v, "Tags", wide, if d.canEdit { .Some(.Open { sheet: .AddTag { pr: d.id } }) } else { .None })
-    v.col("Tags-rows", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v => label_rows(look, mut v, d, lines) }
 }
 
-priv fn label_rows(look: Look, mut v: ui.View<Msg>, d: PrDetail, lines: [Vec<str>]) {
-    for i in 0..lines.len() { v.row_at("labels", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v => for name in lines[i] { label_chip(look, mut v, d, name) } } }
+priv fn work_items(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, wide: f32, form: Form) needs { Mac } {
+    let widths = [form.room(wide) for _w in d.workItems]
+    section(mut look, mut v, form, "Work items", wide, if d.canEdit { .Some(.Open { sheet: .LinkItem { pr: d.id } }) } else { .None }, widths, 0.0) { mut look, mut v, i => work_item_row(mut look, mut v, d, i, form, widths[i]) }
 }
 
-priv fn label_chip(look: Look, mut v: ui.View<Msg>, d: PrDetail, name: str) {
+priv fn work_item_row(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, i: u64, form: Form, wide: f32) needs { Mac } {
+    let w = d.workItems[i]
+    v.row("item${w.id}", form.row(wide)) { mut v =>
+        named(mut look, mut v, form, "#${w.id} ${w.title}", look.p.link, wide - (if d.canEdit { 32.0 } else { 0.0 }), 3, .Some(.Follow { url: w.url.clone() }))
+        if d.canEdit { icon_button(look, mut v, "drop", "x", "Unlink ${w.id}", .Call { call: Call { method: "DELETE", path: "/api/prs/${d.id}/work-items/${w.id}" } }, 24.0) }
+    }
+}
+
+priv fn tags(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, wide: f32, form: Form) needs { Mac } {
+    let room = form.room(wide)
+    let extra = if d.canEdit { 32.0f32 } else { 18.0 }
+    let names = [look.widths.cut(name, medium(SMALL), room - extra) for name in d.labels]
+    let widths = [std.num.min(look.widths.of(name, medium(SMALL)) + extra, room) for name in names]
+    let tall: f32 = if form is .list { 28.0 } else { 26.0 }
+    section(mut look, mut v, form, "Tags", wide, if d.canEdit { .Some(.Open { sheet: .AddTag { pr: d.id } }) } else { .None }, widths, 6.0) { mut look, mut v, i => tag_at(look, mut v, d, i, names[i], tall) }
+}
+
+priv fn tag_at(look: Look, mut v: ui.View<Msg>, d: PrDetail, i: u64, shown: str, tall: f32) {
+    v.row("tag-${d.labels[i]}", ui.Box { w: .Hug, h: .Fixed(tall), align: .Center }) { mut v => label_chip(look, mut v, d, d.labels[i], shown) }
+}
+
+priv fn additions(mut look: Look, mut v: ui.View<Msg>, d: PrDetail, wide: f32, form: Form) needs { Mac } {
+    reviewers(mut look, mut v, d, wide, form)
+    tags(mut look, mut v, d, wide, form)
+    work_items(mut look, mut v, d, wide, form)
+}
+
+priv fn details(mut look: Look, mut v: ui.View<Msg>, p: PrView, d: PrDetail, wide: f32) needs { Mac } {
+    checks(mut look, mut v, d, wide, .list)
+    pipelines(mut look, mut v, p, wide, .list)
+    reviewers(mut look, mut v, d, wide, .list)
+    work_items(mut look, mut v, d, wide, .list)
+    tags(mut look, mut v, d, wide, .list)
+}
+
+priv fn label_chip(look: Look, mut v: ui.View<Msg>, d: PrDetail, name: str, shown: str) {
     let q = look.p
     v.row("label-$name", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 2.0, align: .Center, pad: inset(9.0, 0.0, if d.canEdit { 3.0 } else { 9.0 }, 0.0), style: v.style(ui.Style { bg: .Some(q.button), corners: .Capsule }) }) { mut v =>
-        say(mut v, "text", name, medium(SMALL), q.text)
+        say(mut v, "text", shown, medium(SMALL), q.text)
         if d.canEdit { icon_button(look, mut v, "drop", "x", "Remove $name", .Call { call: Call { method: "DELETE", path: "/api/prs/${d.id}/labels/${encode(name)}" } }, 18.0) }
     }
 }

@@ -87,7 +87,10 @@ pub struct Prefs {
     pub listOpen: bool = true
     pub listWidth: u32 = 280
     pub filesWidth: u32 = 310
+    /// Up to 0.20.1 this was saved as `UNDRAGGED_TALK` for everyone, dragged or not. `talkAsked` replaces it.
     pub talkWidth: u32 = 440
+    /// 0 until it is dragged.
+    pub talkAsked: u32 = 0
     pub talkSide: Side = .left
     /// 0 until it is dragged.
     pub ticketWidth: u32 = 0

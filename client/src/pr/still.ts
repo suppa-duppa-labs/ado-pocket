@@ -35,12 +35,13 @@ export function changeBelow(head: Element, change: () => void) {
  * Keeps what someone reads or writes in a list of comments where it is on screen while something around it comes,
  * goes or changes its height, which Safari does not do by itself. At the very top only a field is held, so news
  * shows there. The function it returns tells whether someone is in the middle of the list, which can also scroll by
- * itself. Another `size` starts it afresh, because `keepingPlaces` holds what is on screen then.
+ * itself. Another `layout`, which names the text size and what is where, starts it afresh: `keepingPlaces` holds what is
+ * on screen when the size changes, and other parts are around the list when they moved.
  */
 export function useStill(
   root: RefObject<HTMLElement | null>,
   on: boolean,
-  size: number,
+  layout: string,
   { list, items }: Talk = TIMELINE,
 ) {
   const reading = useRef<() => boolean>(() => false);
@@ -134,7 +135,7 @@ export function useStill(
       quiet.abort();
       observer.disconnect();
     };
-  }, [root, on, size, list, items]);
+  }, [root, on, layout, list, items]);
   // Before the effects that scroll to another comment, or what came above it would move them on from there.
   useLayoutEffect(() => settle.current());
   return reading;

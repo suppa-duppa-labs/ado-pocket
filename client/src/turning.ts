@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import type { Navigation } from './router';
 import { onNavigation } from './router';
-import { firstShown, holdWhile } from './size';
+import { firstShown, holdWhile, isStuck, scaled } from './size';
 import { useSpace } from './space';
 import { isPhone } from './ui/hooks';
 
@@ -50,7 +50,7 @@ export function takeKept<T>(kept: Kept, key: string): T | undefined {
 type Spot = { mark: string | null; path: number[] };
 type Place = (Spot & ({ passed: number; letter: number | null } | { written: true })) | 'end' | null;
 
-const MARKS = ['data-ticket', 'data-thread', 'data-comment', 'data-at', 'href'];
+const MARKS = ['data-ticket', 'data-thread', 'data-comment', 'data-part', 'data-at', 'href'];
 
 function markOf(el: Element, root: Element): { mark: string; marked: Element } | null {
   for (let at: Element | null = el; at && at !== root; at = at.parentElement) {
@@ -139,6 +139,7 @@ function goTo(place: Place, root: Element, scroller: Element) {
     el = next;
   }
   if (!el || el === root) return;
+  for (let at: Element | null = el; at && at !== root; at = at.parentElement) if (isStuck(at)) return;
   if ('written' in place) {
     el.scrollIntoView({ block: 'nearest' });
     return;
@@ -165,10 +166,16 @@ export function leavePlace(el: Element, { leave }: Navigation) {
 type Move = () => void;
 
 /**
- * Keeps what is at the top of the scroller around `root` there when the phone is turned, in both layouts.
+ * Keeps what is at the top of the scroller around `root` there when the phone is turned, in both layouts, and with
+ * `dragged` also when anything else than the text size changes its width.
  * A move to another place goes through the ref it returns, or a turn just before would undo it.
  */
-export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, ready = true) {
+export function useKeptPlace(
+  key: string,
+  root: RefObject<HTMLElement | null>,
+  ready = true,
+  dragged = false,
+) {
   const { kept, navigation } = useSpace();
   const [onPhone] = useState(isPhone);
   const mover = useRef((move: Move) => move());
@@ -184,6 +191,7 @@ export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, r
     let due = place !== null;
     let { clientWidth: width } = scroller;
     let { innerWidth: across } = window;
+    let size = scaled(1);
     let settled = 0;
     let holding = false;
     let release = () => {};
@@ -204,9 +212,10 @@ export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, r
     };
     const observer = new ResizeObserver(() => {
       if (scroller.clientWidth === width) return;
-      const turned = width > 0 && window.innerWidth !== across;
+      const turned = width > 0 && (window.innerWidth !== across || (dragged && scaled(1) === size));
       width = scroller.clientWidth;
       across = window.innerWidth;
+      size = scaled(1);
       if (width > 0 && place && (due || turned)) hold();
     });
     if (due && width > 0) hold();
@@ -244,6 +253,6 @@ export function useKeptPlace(key: string, root: RefObject<HTMLElement | null>, r
       window.clearTimeout(settled);
       if (place && isPhone() !== onPhone) kept.set(key, { onPhone, held: { current: place } });
     };
-  }, [kept, navigation, key, onPhone, root, ready]);
+  }, [kept, navigation, key, onPhone, root, ready, dragged]);
   return mover;
 }

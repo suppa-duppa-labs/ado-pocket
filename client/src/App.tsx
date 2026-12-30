@@ -735,26 +735,30 @@ function ReadingScreen({ id, reading, here }: { id: number; reading: Reading; he
 const COLUMNS = {
   listWidth: { least: 270, most: 560 },
   filesWidth: { least: 270, most: 560 },
-  talkWidth: { least: 360, most: 760 },
+  talkAsked: { least: 360, most: 960 },
 };
+const USUAL_TALK = 640;
 
 /** `side` is where the column is of what its edge is dragged into. */
 function useResize(name: keyof typeof COLUMNS, side: TalkSide = 'left') {
   const { least, most } = COLUMNS[name];
   const grows = side === 'left' ? 1 : -1;
   const prefs = usePrefs();
-  const [width, setWidth] = useState(Math.max(least, prefs[name]));
+  const [width, setWidth] = useState(Math.max(least, prefs[name] ?? USUAL_TALK));
   const latest = useRef(width);
   const hold = (column: HTMLElement) => {
     const share = scaled(1);
     const shown = column.getBoundingClientRect().width / share;
-    const initial = Math.min(latest.current, shown);
+    const before = latest.current;
+    const initial = Math.min(before, shown);
     return {
       moved: (by: number) => {
         latest.current = Math.min(most, Math.max(least, initial + (grows * by) / share));
         setWidth(latest.current);
       },
-      ended: () => setPrefs({ [name]: latest.current }),
+      ended: () => {
+        if (latest.current !== before) setPrefs({ [name]: latest.current });
+      },
     };
   };
   return {
@@ -907,7 +911,7 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const [peek, setPeek] = useState(false);
   const list = useResize('listWidth');
   const side = useResize('filesWidth');
-  const talk = useResize('talkWidth', talkSide);
+  const talk = useResize('talkAsked', talkSide);
   const prQuery = usePr(route.pr);
   const runQuery = useRun(under.run);
   const pr = prQuery.data;
@@ -1016,7 +1020,14 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
       onPointerDown={() => setPeek(false)}
     >
       {besides && talk.handle}
-      <TalkPane pr={pr} thread={route.thread} isShown={onTalk} onDialog={onDialog} onNew={onNew} />
+      <TalkPane
+        pr={pr}
+        thread={route.thread}
+        isShown={onTalk}
+        isWide={isWide}
+        onDialog={onDialog}
+        onNew={onNew}
+      />
     </section>
   );
 
@@ -1334,9 +1345,10 @@ type TalkProps = Pick<ShellProps, 'onDialog' | 'onNew'> & {
   pr: PrDetail;
   thread: number | null;
   isShown: boolean;
+  isWide: boolean;
 };
 
-function TalkPane({ pr, thread, isShown, onDialog, onNew }: TalkProps) {
+function TalkPane({ pr, thread, isShown, isWide, onDialog, onNew }: TalkProps) {
   useSeen(isShown ? pr : undefined);
   return (
     <div className="scroll">
@@ -1348,7 +1360,7 @@ function TalkPane({ pr, thread, isShown, onDialog, onNew }: TalkProps) {
           onNewFrom={(source, title) => onNew({ repoId: pr.repo.id, source, title, target: pr.target })}
         />
       </div>
-      <Conversation pr={pr} focus={thread} />
+      <Conversation pr={pr} focus={thread} isWide={isWide} />
     </div>
   );
 }

@@ -98,3 +98,15 @@ test('adds a tag that exists, and a new one by its name', async ({ app }) => {
   await add('design', 'Needs design');
   await expect(tags.getByText('Needs design')).toBeVisible();
 });
+
+test('a list that is still closing leaves the one opened after it alone', async ({ app }) => {
+  const page = await app.open('/pr/104');
+  await page.getByLabel('Add to tags').click();
+  await field(page).fill('hotfix');
+  await expect(page.getByRole('option', { selected: true })).toBeVisible();
+  await field(page).press('Enter');
+  await expect(page.locator('dialog.closing')).toHaveCount(1);
+  await page.getByLabel('Add to work items').evaluate((el: HTMLElement) => el.click());
+  await page.waitForTimeout(600);
+  await expect(page.getByRole('dialog', { name: 'Link work item' })).toBeVisible();
+});
