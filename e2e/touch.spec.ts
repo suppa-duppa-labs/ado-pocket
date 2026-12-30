@@ -259,10 +259,20 @@ test('a held card comes loose, makes room where it goes and lands there', async 
   const card = cardOf(page, 4331);
   const at = await middle(card);
   const before = await card.boundingBox();
+  const heldFor = await page.evaluateHandle(() => {
+    const lifted = { after: 0 };
+    let pressed = 0;
+    addEventListener('pointerdown', (e) => (pressed = e.timeStamp), { capture: true, once: true });
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.card-air')) return;
+      lifted.after = performance.now() - pressed;
+      observer.disconnect();
+    }).observe(document.body, { childList: true, subtree: true });
+    return lifted;
+  });
   await touch.down(at);
-  await page.waitForTimeout(250);
-  await expect(page.locator('.card-air')).toHaveCount(0);
   await expect(page.locator('.card-air')).toBeVisible();
+  expect(await heldFor.evaluate((lifted) => lifted.after)).toBeGreaterThan(250);
   const lifted = await page.locator('.card-air').boundingBox();
   expect([lifted?.x, lifted?.y]).toEqual([before?.x, before?.y]);
   const other = await middle(cardOf(page, 4333));
