@@ -4,7 +4,7 @@ type Drag = { moved: (by: number) => void; ended: () => void };
 
 type Props = { onHold: (column: HTMLElement) => Drag | null; onDoubleClick?: () => void };
 
-/** The edge of a column with its grip. `onHold` begins a drag, which tells how far it is from where it began. */
+/** The edge of a column, to drag. `onHold` begins a drag, which tells how far it is from where it began. */
 export function Edge({ onHold, onDoubleClick }: Props) {
   const [held, setHeld] = useState(false);
   const start = (e: PointerEvent<HTMLElement>) => {
