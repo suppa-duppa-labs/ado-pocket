@@ -26,17 +26,34 @@ priv fn gives(mut t: Painted, e: ui.Input) needs { Mac } {
     paint(mut t)
 }
 
-/// Where everything this wide and at least this tall begins, from left to right.
-priv fn uprights(t: Painted, wide: f32, least: f32, most: f32) -> Vec<f32> {
+priv fn is_seen(q: ui.engine.QuadInst) -> bool { std.simd.f16x4.to_array(q.fill)[3].to_f32() > 0.0 }
+
+/// Where each upright line of this width begins that is painted, from left to right.
+priv fn painted(t: Painted, wide: f32) -> Vec<f32> {
     let all: Vec<f32> = []
-    for r in t.w.slab.laid.target { if r.w == wide && r.h >= least && r.h <= most && !all.contains(r.x) { all.push(r.x) } }
+    for q in t.sh.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        if at[2] == wide && at[3] >= 400.0 && is_seen(q) && !all.contains(at[0]) { all.push(at[0]) }
+    }
     all.sort()
     all
 }
-priv fn grips(t: Painted) -> Vec<f32> { uprights(t, 4.0, 36.0, 36.0) }
-priv fn lines(t: Painted) -> Vec<f32> { uprights(t, 1.0, 400.0, TALL) }
+priv fn lines(t: Painted) -> Vec<f32> { painted(t, 1.0) }
+priv fn lit(t: Painted) -> Vec<f32> { painted(t, 2.0) }
 
-test "every edge that can be dragged has a grip on its line, and no other line has one" {
+/// What is painted within the edge whose line is at `x`, besides that line.
+priv fn marks(t: Painted, x: f32) -> u64 {
+    let n = 0u64
+    for q in t.sh.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        if at[0] >= x - 2.0 && at[0] + at[2] <= x + 8.0 && at[2] != 1.0 && is_seen(q) { n += 1 }
+    }
+    n
+}
+
+priv const MIDDLE: f32 = TALL / 2.0
+
+test "nothing but its line marks an edge until the pointer is over it, and no other line lights" {
     provide { Mac } {
         for side in [Side.left, Side.right] {
             let s = beside_talk(5)
@@ -45,42 +62,59 @@ test "every edge that can be dragged has a grip on its line, and no other line h
             let talk = t.look.beside
             assert talk > 0.0
             let files = 280.0 + 1.0 + 310.0
-            assert grips(t) == if side is .left { [280.0, 280.0 + talk, files + talk] } else { [280.0, files, 2100.0 - talk] }
-            for x in grips(t) { assert lines(t).contains(x) }
+            let edges: Vec<f32> = if side is .left { [280.0, 280.0 + talk, files + talk] } else { [280.0, files, 2100.0 - talk] }
+            assert lit(t).is_empty()
+            for x in edges { assert lines(t).contains(x) && marks(t, x) == 0 }
+            for x in edges {
+                gives(mut t, .Move { x: x + 1.0, y: MIDDLE })
+                assert lit(t) == [x] && pointer_of(t.w, t.s, t.look) is .ResizeEW
+            }
+            gives(mut t, .Move { x: 100.0, y: MIDDLE })
+            assert lit(t).is_empty()
         }
-        let board = shown(with_board(), 1440.0)
-        assert grips(board).is_empty()
-        let ticket = shown(talking(""), 1440.0)
-        assert grips(ticket) == [1440.0 - 634.0 - 1.0] && lines(ticket).contains(1440.0 - 634.0 - 1.0)
-        assert grips(shown(talking(""), 1000.0)).is_empty()
+        let s = with_board()
+        comes(mut s, .Board { path: "/api/board" }, 200, a_board("t1", a_card(11, "Round the totals", ANA)).replace("\"columns\":[", "\"columns\":[{\"id\":\"c0\",\"name\":\"Ideas\",\"groups\":[],\"more\":false},{\"id\":\"c2\",\"name\":\"Done\",\"groups\":[],\"more\":false},"))
+        let board = shown(move s, 1440.0)
+        assert lines(board).len() > 1
+        for x in lines(board) {
+            gives(mut board, .Move { x, y: MIDDLE })
+            assert lit(board).is_empty() && !(pointer_of(board.w, board.s, board.look) is .ResizeEW)
+        }
+        let alone = shown(talking(""), 1000.0)
+        for x in lines(alone) {
+            gives(mut alone, .Move { x, y: MIDDLE })
+            assert lit(alone).is_empty() && !(pointer_of(alone.w, alone.s, alone.look) is .ResizeEW)
+        }
     }
 }
 
-test "an edge is dragged by its grip, and the pointer shows it from before the press until after it" {
+test "an edge stays lit and keeps the pointer from before the press until after it" {
     provide { Mac } {
         let t = shown(beside_talk(5), 2100.0)
-        let y = grip_middle(t)
         assert pointer_of(t.w, t.s, t.look) is .Default
-        gives(mut t, .Move { x: 281.0, y })
+        gives(mut t, .Move { x: 281.0, y: MIDDLE })
         assert pointer_of(t.w, t.s, t.look) is .ResizeEW
-        gives(mut t, .Down { x: 281.0, y })
-        gives(mut t, .Move { x: 321.0, y })
-        assert t.s.prefs.listWidth == 320 && grips(t)[0] == 320.0
-        gives(mut t, .Move { x: 900.0, y })
-        assert t.s.prefs.listWidth == 440 && pointer_of(t.w, t.s, t.look) is .ResizeEW
-        gives(mut t, .Up { x: 900.0, y })
-        gives(mut t, .Move { x: 901.0, y })
-        assert t.s.edge.is_empty() && pointer_of(t.w, t.s, t.look) is .Default
+        gives(mut t, .Down { x: 281.0, y: MIDDLE })
+        gives(mut t, .Move { x: 321.0, y: MIDDLE })
+        assert t.s.prefs.listWidth == 320 && lit(t) == [320.0]
+        gives(mut t, .Move { x: 900.0, y: MIDDLE })
+        assert t.s.prefs.listWidth == 440 && lit(t) == [440.0] && pointer_of(t.w, t.s, t.look) is .ResizeEW
+        gives(mut t, .Up { x: 900.0, y: MIDDLE })
+        gives(mut t, .Move { x: 901.0, y: MIDDLE })
+        assert t.s.edge.is_empty() && lit(t).is_empty() && pointer_of(t.w, t.s, t.look) is .Default
     }
 }
 
-test "a ticket is dragged by its grip" {
+test "a ticket is dragged by its edge, which nothing marks before" {
     provide { Mac } {
         let t = shown(talking(""), 1440.0)
-        let (x, y) = (grips(t)[0] + 1.0, grip_middle(t))
-        gives(mut t, .Down { x, y })
-        gives(mut t, .Move { x: x - 100.0, y })
-        gives(mut t, .Up { x: x - 100.0, y })
+        let line = 1440.0 - 634.0 - 1.0
+        assert lines(t).contains(line) && marks(t, line) == 0 && lit(t).is_empty()
+        gives(mut t, .Move { x: line + 1.0, y: MIDDLE })
+        assert lit(t) == [line]
+        gives(mut t, .Down { x: line + 1.0, y: MIDDLE })
+        gives(mut t, .Move { x: line - 99.0, y: MIDDLE })
+        gives(mut t, .Up { x: line - 99.0, y: MIDDLE })
         assert t.s.prefs.ticketWidth == 734
     }
 }
@@ -91,16 +125,10 @@ test "an edge begins where the scroll bar before it ends, and is as wide on the 
             let s = beside_talk(5)
             s.prefs.size = size
             let t = shown(move s, 2100.0)
-            let y = grip_middle(t)
             for (at, over) in [(277.0f32, false), (278.5, true), (277.5 + 10.0 / t.s.zoom(), true), (278.5 + 10.0 / t.s.zoom(), false)] {
-                gives(mut t, .Move { x: at, y })
+                gives(mut t, .Move { x: at, y: MIDDLE })
                 assert pointer_of(t.w, t.s, t.look) is .ResizeEW == over
             }
         }
     }
-}
-
-priv fn grip_middle(t: Painted) -> f32 {
-    for r in t.w.slab.laid.target { if r.w == 4.0 && r.h == 36.0 { return r.y + r.h / 2.0 } }
-    0.0
 }

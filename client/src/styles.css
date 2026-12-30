@@ -844,27 +844,14 @@ a.button {
   user-select: none;
   -webkit-user-select: none;
 }
-.resizer::before,
-.resizer::after {
+.resizer::before {
   content: "";
   position: absolute;
-  left: 2px;
+  inset: 0 auto 0 2px;
+  width: 2px;
   transition: background-color 0.12s var(--ease);
 }
-.resizer::before {
-  inset-block: 0;
-  width: 2px;
-}
-.resizer::after {
-  top: calc(50% - 18px);
-  width: 4px;
-  height: 36px;
-  border-radius: 2px;
-  background: var(--faint);
-  box-shadow: 1px 0 var(--bg);
-}
-.resizer:is(:hover, [data-held])::before,
-.resizer:is(:hover, [data-held])::after {
+.resizer:is(:hover, [data-held])::before {
   background: var(--accent);
 }
 [data-resizing] * {

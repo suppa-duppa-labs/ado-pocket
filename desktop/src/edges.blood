@@ -4,8 +4,6 @@ namespace pocket
 priv const BEFORE: f32 = 2.0
 /// The width of an edge in points of the screen, at every size.
 priv const GRAB: f32 = 10.0
-priv const GRIP_WIDE: f32 = 4.0
-priv const GRIP_TALL: f32 = 36.0
 
 /// The edge of a column, to drag, with its line at `x`. `moved` gets where the line is dragged to.
 pub fn draw_edge(mut look: Look, mut v: ui.View<Msg>, s: State, key: str, x: f32, moved: |f32| -> Msg, twice: Option<Msg> = .None, from: f32 = 0.0) {
@@ -14,16 +12,9 @@ pub fn draw_edge(mut look: Look, mut v: ui.View<Msg>, s: State, key: str, x: f32
     let start = x - BEFORE
     let held = s.edge == key
     v.row(key, ui.Box { w: .Fixed(start + wide), h: .Fill, pad: inset(start, 0.0, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
-        v.stack("grab", ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
+        v.row("grab", ui.Box { w: .Fixed(wide), h: .Fill, pad: inset(BEFORE, 0.0, 0.0, 0.0) }) { mut v =>
             look.edges.insert(key.clone(), v.scope_id())
-            v.row("along", ui.Box { w: .Fill, h: .Fill, pad: inset(BEFORE, 0.0, 0.0, 0.0) }) { mut v =>
-                v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if held { p.accent } else { clear() }), hover_bg: .Some(p.accent), inherit_hover: true }) })
-            }
-            v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: inset(BEFORE, 0.0, 0.0, 0.0) }) { mut v =>
-                v.row("around", ui.Box { w: .Fixed(GRIP_WIDE + 1.0), h: .Fixed(GRIP_TALL), pad: inset(0.0, 0.0, 1.0, 0.0), style: v.style(ui.Style { bg: .Some(p.bg), radius: 2.0 }) }) { mut v =>
-                    v.rect("grip", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(if held { p.accent } else { p.faint }), hover_bg: .Some(p.accent), inherit_hover: true, radius: 2.0 }) })
-                }
-            }
+            v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if held { p.accent } else { clear() }), hover_bg: .Some(p.accent), inherit_hover: true }) })
         }
         v.on_drag { e => match e.kind { .Move => if e.x != e.start_x { .Some(moved(e.rect.x + BEFORE + e.x - e.start_x)) } else { .None }, .Start => .Some(.Pressing { on: true, from, edge: key.clone() }), _ => .Some(.Pressing { on: false }) } }
         if twice is .Some(msg) { v.on_input { move e => match e.kind { .Down { button: .Left, clicks: 2 } => .Send(msg.clone()), _ => .Pass } } }
