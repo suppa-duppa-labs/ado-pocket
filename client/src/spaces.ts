@@ -70,7 +70,7 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
     queryClient,
     persister: createAsyncStoragePersister({ storage: storage.cache, throttleTime: 2000 }),
     maxAge: 7 * DAY,
-    buster: '13',
+    buster: '14',
     dehydrateOptions: {
       shouldDehydrateQuery: (query) =>
         query.state.status === 'success' &&

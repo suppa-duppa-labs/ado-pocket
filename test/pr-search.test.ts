@@ -225,6 +225,40 @@ test('forgets everything when it belongs to another project', async () => {
   }
 });
 
+test('goes on by when each was closed, and keeps to an author', async () => {
+  const many = 120;
+  const authors = [ana, lee, me];
+  for (let i = 0; i < many; i++) {
+    ado.addPr({
+      pullRequestId: 1000 + i,
+      title: `Routine change ${i}`,
+      createdBy: authors[i % 3] ?? ana,
+      status: i % 2 ? 'completed' : 'abandoned',
+      creationDate: hoursAgo(5000 - i),
+      closedDate: hoursAgo(1 + ((i * 7) % many)),
+    });
+  }
+  const { find, search } = open('search-closed');
+  await search.refresh();
+  const all = async (more: Record<string, string> = {}) => {
+    const seen: FoundPrs['prs'] = [];
+    let page = await find('routine', more);
+    for (;;) {
+      seen.push(...page.prs);
+      if (!page.more) return seen;
+      page = await find('routine', { ...more, before: `${seen.at(-1)?.id}` });
+    }
+  };
+  const seen = await all();
+  expect(new Set(seen.map((p) => p.id)).size).toBe(many);
+  const dates = seen.map((p) => Date.parse(p.closedAt ?? ''));
+  expect(dates).toEqual([...dates].sort((a, b) => b - a));
+  expect((await all({ author: lee.id })).map((p) => p.id)).toEqual(
+    seen.filter((p) => p.author.id === lee.id).map((p) => p.id),
+  );
+  expect(ids(await find('1000', { author: lee.id }))).toEqual([]);
+});
+
 test('leaves what is mine marked as mine', async () => {
   const { find, search } = open('search-mine');
   await search.refresh();

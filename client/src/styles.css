@@ -3643,6 +3643,10 @@ select:focus-visible {
   width: 16px;
   flex: none;
 }
+.menu-icon {
+  display: flex;
+  flex: none;
+}
 .menu-end {
   display: flex;
   align-items: center;

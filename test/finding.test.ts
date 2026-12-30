@@ -48,6 +48,17 @@ test('an answer to an earlier text shows only what still fits', () => {
   ).toEqual([]);
 });
 
+test('what was closed last comes first, whoever wrote it and whatever its number', () => {
+  const closed = [
+    pr(30, 'Order', { status: 'completed', closedAt: '2026-12-10T10:00:00Z' }),
+    pr(20, 'Order', { status: 'completed', closedAt: '2026-12-12T10:00:00Z', group: 'mine' }),
+    pr(10, 'Order', { status: 'completed', closedAt: '2026-12-11T10:00:00Z', group: 'review' }),
+  ];
+  expect(ids(findIn({ ...search, text: 'order', loaded: closed.slice(0, 1), found: closed }))).toEqual([
+    20, 10, 30,
+  ]);
+});
+
 test('the pull request of the number that was typed comes first', () => {
   const numbers = [pr(1012, 'New'), pr(120, 'Old'), pr(12, 'Oldest')];
   expect(ids(findIn({ ...search, text: '12', loaded: [], found: numbers }))).toEqual([12, 1012, 120]);

@@ -745,7 +745,7 @@ priv fn settle_search(mut s: State) { let search = s.searches; handle(mut s, .Se
 
 priv fn finding(text: str) -> State {
     let s = signed_in()
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_pr(9, "Página de búsqueda", "active", ",\"lines\":{\"additions\":1,\"deletions\":2}")},${a_pr(8, "Orders", "active")}]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_pr(9, "Página de búsqueda", "active", ",\"lines\":{\"additions\":1,\"deletions\":2}")},${a_pr(8, "Orders", "active")}]}")
     s.net.out = []
     handle(mut s, .Type { name: "prs", text: text.clone() })
     settle_search(mut s)
@@ -768,7 +768,7 @@ priv fn mixed(active: str = "11") -> str {
 
 priv fn with_mixed() -> State {
     let s = signed_in()
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, mixed())
+    comes(mut s, .Prs { status: .active }, 200, mixed())
     s
 }
 
@@ -811,12 +811,12 @@ test "a reviewer is chosen from those on the list, and filters apply to a search
     assert shown_ids(s) == [2]
     handle(mut s, .Status { to: .completed })
     handle(mut s, .OpenMenu { at: AT, menu: .Filters })
-    assert offered(s) == ["All pull requests", "Reviewer: Ana Torres"]
+    assert offered(s) == ["All pull requests", "Author…", "Reviewer: Ana Torres"]
 }
 
 priv fn with_tags() -> State {
     let s = signed_in()
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_pr(4, "Order 4", "active", ",\"tags\":[\"BUG\",\"S10\"]")},${a_pr(3, "Order 3", "active", ",\"tags\":[\"bug\"]")},${a_pr(2, "Order 2", "active", ",\"tags\":[\"S2\"]")},${a_pr(1, "Order 1", "active", ",\"tags\":[]")}]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_pr(4, "Order 4", "active", ",\"tags\":[\"BUG\",\"S10\"]")},${a_pr(3, "Order 3", "active", ",\"tags\":[\"bug\"]")},${a_pr(2, "Order 2", "active", ",\"tags\":[\"S2\"]")},${a_pr(1, "Order 1", "active", ",\"tags\":[]")}]}")
     handle(mut s, .OpenMenu { at: AT, menu: .Filters })
     s
 }
@@ -848,7 +848,7 @@ test "tags are no filter for closed pull requests, or with a server older than t
     assert s.narrowing() == 1
     handle(mut s, .Status { to: .completed })
     handle(mut s, .OpenMenu { at: AT, menu: .Filters })
-    assert s.narrowing() == 0 && offered(s) == ["All pull requests", "Reviewer…"]
+    assert s.narrowing() == 0 && offered(s) == ["All pull requests", "Author…", "Reviewer…"]
     let old = with_mixed()
     old.prefs.prTags = ["bug"]
     handle(mut old, .OpenMenu { at: AT, menu: .Filters })
@@ -872,7 +872,7 @@ test "the order by activity waits while the pointer is over the list, and shows 
     s.prefs.prOrder = .activity
     assert ordered(s) == [1, 4, 3, 2]
     handle(mut s, .OverList { on: true })
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, mixed("01"))
+    comes(mut s, .Prs { status: .active }, 200, mixed("01"))
     assert ordered(s) == [1, 4, 3, 2] && s.row_time(s.shown_prs()[3]) == "2026-12-11T10:00:00Z"
     handle(mut s, .OverList { on: false })
     assert ordered(s) == [4, 3, 2, 1] && s.row_time(s.shown_prs()[3]) == "2026-12-01T10:00:00Z"
@@ -881,6 +881,90 @@ test "the order by activity waits while the pointer is over the list, and shows 
     handle(mut s, .OverList { on: true })
     handle(mut s, .Change { prefs: Prefs { listOpen: false, ..s.prefs.clone() } })
     assert !s.over_list
+}
+
+priv const LEE: str = "{\"id\":\"lee\",\"name\":\"Lee Park\"}"
+
+/// A completed pull request, closed on that day of December.
+priv fn closed_pr(id: u64, by: str, group: str, day: str, status: str = "completed") -> str { a_pr(id, "Order $id", status, ",\"closedAt\":\"2026-12-${day}T10:00:00Z\"").replace("\"author\":$ANA", "\"author\":$by").replace("\"group\":\"other\"", "\"group\":\"$group\"") }
+
+priv fn with_closed(status: PrStatus = .completed) -> State {
+    let s = signed_in()
+    let name = status_id(status)
+    handle(mut s, .Status { to: status })
+    comes(mut s, .Prs { status }, 200, "{\"prs\":[${closed_pr(5, LEE, "other", "20", name)},${closed_pr(9, SAM, "mine", "19", name)},${closed_pr(7, ANA, "review", "18", name)},${closed_pr(8, SAM, "mine", "17", name)}],\"more\":true}")
+    s.net.out = []
+    s
+}
+
+test "closed pull requests are one list by when they were closed, and older ones follow below" {
+    for status in [PrStatus.completed, PrStatus.abandoned] {
+        let s = with_closed(status)
+        let name = status_id(status)
+        s.prefs.prOrder = .activity
+        assert shown_ids(s) == [5, 9, 7, 8] && s.row_time(s.shown_prs()[0]) == "2026-12-20T10:00:00Z"
+        handle(mut s, .OpenPr { id: 7 })
+        handle(mut s, .More)
+        assert asked(s, "/api/prs?status=$name&before=${encode("2026-12-17T10:00:00Z")}&beforeId=8")
+        comes(mut s, .Prs { status, after: 8 }, 200, "{\"prs\":[${closed_pr(12, ANA, "other", "16", name)},${closed_pr(2, LEE, "other", "15", name)}],\"more\":false}")
+        assert shown_ids(s) == [5, 9, 7, 8, 12, 2] && s.shows_pr(7)
+        comes(mut s, .Prs { status, after: 8 }, 200, "{\"prs\":[${closed_pr(1, ANA, "other", "14", name)}],\"more\":false}")
+        assert shown_ids(s).len() == 6
+    }
+}
+
+test "a search goes by when each was closed as well" {
+    let s = with_closed()
+    handle(mut s, .Type { name: "prs", text: "order" })
+    settle_search(mut s)
+    comes(mut s, .Find { query: s.search(), more: false }, 200, "{\"prs\":[${closed_pr(3, LEE, "other", "21")},${closed_pr(5, LEE, "other", "20")}],\"more\":true,\"complete\":true}")
+    assert shown_ids(s) == [3, 5, 9, 7, 8]
+    comes(mut s, .Find { query: s.search(), more: true }, 200, "{\"prs\":[${closed_pr(11, ANA, "other", "16")}],\"more\":false,\"complete\":true}")
+    comes(mut s, .Find { query: s.search(), more: false }, 200, "{\"prs\":[${closed_pr(4, LEE, "other", "22")},${closed_pr(3, LEE, "other", "21")}],\"more\":true,\"complete\":true}")
+    assert shown_ids(s) == [4, 3, 5, 9, 7, 8, 11]
+}
+
+test "an author is chosen from those on the list, and the server looks for the closed ones" {
+    let s = with_closed()
+    handle(mut s, .OpenMenu { at: AT, menu: .Filters })
+    pick(mut s, "Author…")
+    assert offered(s) == ["Anyone", "Sam Reid", "Ana Torres", "Lee Park"]
+    pick(mut s, "Lee Park")
+    assert s.menu is .None && s.narrowing() == 1 && shown_ids(s) == [5]
+    assert asked(s, "/api/prs?status=completed&author=lee")
+    comes(mut s, .Prs { status: .completed, author: "lee" }, 200, "{\"prs\":[${closed_pr(5, LEE, "other", "20")},${closed_pr(2, LEE, "other", "03")}],\"more\":true}")
+    assert shown_ids(s) == [5, 2]
+    s.net.out = []
+    handle(mut s, .More)
+    assert asked(s, "/api/prs?status=completed&author=lee&before=${encode("2026-12-03T10:00:00Z")}&beforeId=2")
+    comes(mut s, .Prs { status: .completed, author: "lee", after: 2 }, 200, "{\"prs\":[${closed_pr(1, LEE, "other", "02")}],\"more\":false}")
+    assert shown_ids(s) == [5, 2, 1]
+    handle(mut s, .Type { name: "prs", text: "order" })
+    settle_search(mut s)
+    assert asked(s, "/api/prs/search?q=order&repos=&author=lee")
+    handle(mut s, .Type { name: "prs", text: "" })
+
+    handle(mut s, .OpenMenu { at: AT, menu: .Authors })
+    assert offered(s) == ["Anyone", "Sam Reid", "Ana Torres", "Lee Park"]
+    pick(mut s, "Sam Reid")
+    assert shown_ids(s) == [9, 8]
+    comes(mut s, .Prs { status: .completed, author: "lee" }, 200, "{\"prs\":[${closed_pr(5, LEE, "other", "20")}],\"more\":false}")
+    assert shown_ids(s) == [9, 8]
+    handle(mut s, .Undo)
+    assert s.prefs.prAuthor is .Some(who) && who.id == "lee"
+    handle(mut s, .Change { prefs: cleared(s.prefs) })
+    assert shown_ids(s) == [5, 9, 7, 8] && s.narrowing() == 0
+}
+
+test "an author goes together with the other filters of open pull requests" {
+    let s = signed_in()
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_pr(4, "Order 4", "active").replace("\"isDraft\":false", "\"isDraft\":true")},${a_pr(3, "Order 3", "active")},${a_pr(2, "Order 2", "active").replace(ANA, LEE)}]}")
+    s.net.out = []
+    handle(mut s, .OpenMenu { at: AT, menu: .Authors })
+    pick(mut s, "Ana Torres")
+    assert shown_ids(s) == [4, 3] && !asked(s, "/api/prs?status=active&author=ana")
+    s.prefs.prFilters = [.ready]
+    assert shown_ids(s) == [3] && s.narrowing() == 2
 }
 
 test "a server that does not say when pull requests were active is not asked to order by it" {
@@ -1615,7 +1699,7 @@ priv fn drafts_listed(s: State) -> Vec<bool> { [pr.isDraft && pr.canPublish for 
 priv fn with_drafts() -> State {
     let s = showing(8, "\"canEdit\":true,$APPROVED")
     comes(mut s, .Pr { id: 8 }, 200, detail(8, "\"canEdit\":true,$APPROVED").replace("\"isDraft\":false", "\"isDraft\":true"))
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_draft(8)}]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_draft(8)}]}")
     s.ticket = .Some(TicketView { id: 12 })
     comes(mut s, .Ticket { path: s.ticket_path(12) }, 200, a_ticket(12).replace("\"prs\":[]", "\"prs\":[{\"id\":8,\"title\":\"Orders\",\"status\":\"active\",\"isDraft\":true,\"link\":\"l\",\"canPublish\":true}]"))
     s.net.out = []
@@ -1649,7 +1733,7 @@ test "a draft is published from its row at once, once, and whatever older answer
     publish(mut s)
     let sent = published(s)
     assert sent.len() == 1 && sent_body(s, "/api/prs/8") == .Some("{\"isDraft\":false}")
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_draft(8)}]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_draft(8)}]}")
     comes(mut s, .Pr { id: 8 }, 200, detail(8, "\"canEdit\":true,$APPROVED").replace("\"isDraft\":false", "\"isDraft\":true"))
     assert drafts_shown(s) == [false, false, false]
     comes(mut s, .Done { call: sent[0].clone() }, 200, "{\"ok\":true}")
@@ -1673,7 +1757,7 @@ test "a draft that could not be published is one again, with the reason" {
 test "a draft found by a search is published there too" {
     let s = finding("orders")
     comes(mut s, .Find { query: s.search(), more: false }, 200, "{\"prs\":[${a_draft(8)}],\"more\":false,\"complete\":true}")
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[]}")
     assert drafts_listed(s) == [true]
     publish(mut s)
     assert drafts_listed(s) == [false]
@@ -1681,7 +1765,7 @@ test "a draft found by a search is published there too" {
 
 test "a server older than the app says of no draft that it can be published" {
     let s = signed_in()
-    comes(mut s, .Prs { status: .active, skip: 0 }, 200, "{\"prs\":[${a_draft(8, "")}]}")
+    comes(mut s, .Prs { status: .active }, 200, "{\"prs\":[${a_draft(8, "")}]}")
     assert s.shown_prs()[0].isDraft && !s.shown_prs()[0].canPublish
 }
 

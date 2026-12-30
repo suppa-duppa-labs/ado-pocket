@@ -174,7 +174,11 @@ export function MenuRows({ items, onDone }: { items: MenuItem[]; onDone: () => v
             }}
           >
             {checkable && <span className="menu-check">{item.checked && <CheckIcon />}</span>}
-            {item.icon && <span className="menu-icon">{item.icon}</span>}
+            {item.icon && (
+              <span className="menu-icon" aria-hidden>
+                {item.icon}
+              </span>
+            )}
             <span>{item.label}</span>
             {item.end && <span className="menu-end">{item.end}</span>}
           </button>

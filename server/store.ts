@@ -4,6 +4,7 @@ import { keyValues, openDatabase } from './database';
 
 export type Store = ReturnType<typeof openStore>;
 type Followed = 'run' | 'pr';
+const PR_AT = "coalesce(json_extract(pr, '$.closedDate'), json_extract(pr, '$.creationDate'))";
 
 export function openStore(dataDir: string) {
   const db = openDatabase(dataDir);
@@ -21,6 +22,7 @@ export function openStore(dataDir: string) {
       id INTEGER PRIMARY KEY, repo_id TEXT NOT NULL, text TEXT NOT NULL, pr TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS prs_source ON prs (repo_id, json_extract(pr, '$.sourceRefName'));
+    CREATE INDEX IF NOT EXISTS prs_at ON prs (${PR_AT}, id);
     CREATE TABLE IF NOT EXISTS follows (kind TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (kind, id));
   `);
 
@@ -124,16 +126,23 @@ export function openStore(dataDir: string) {
         .all(repoId, sourceRefName)
         .map((r) => JSON.parse(r.pr) as RawPr);
     },
-    findPrs(words: string[], repoIds: string[], before: number, limit: number): RawPr[] {
+    /** Newest first by when each was closed, or made if it is open; `before` is the last one of the page before. */
+    findPrs(
+      words: string[],
+      repoIds: string[],
+      { author = null, before = null }: { author?: string | null; before?: number | null },
+      limit: number,
+    ): RawPr[] {
       return db
-        .query<{ pr: string }, [number, string, string, number]>(
+        .query<{ pr: string }, [number | null, string | null, string, string, number]>(
           `SELECT pr FROM prs
-           WHERE id < ?
-             AND repo_id IN (SELECT value FROM json_each(?))
-             AND NOT EXISTS (SELECT 1 FROM json_each(?) AS word WHERE instr(prs.text, word.value) = 0)
-           ORDER BY id DESC LIMIT ?`,
+           WHERE (?1 IS NULL OR (${PR_AT}, id) < (SELECT ${PR_AT}, id FROM prs WHERE id = ?1))
+             AND (?2 IS NULL OR json_extract(pr, '$.createdBy.id') = ?2)
+             AND repo_id IN (SELECT value FROM json_each(?3))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?4) AS word WHERE instr(prs.text, word.value) = 0)
+           ORDER BY ${PR_AT} DESC, id DESC LIMIT ?5`,
         )
-        .all(before, JSON.stringify(repoIds), JSON.stringify(words), limit)
+        .all(before, author, JSON.stringify(repoIds), JSON.stringify(words), limit)
         .map((r) => JSON.parse(r.pr) as RawPr);
     },
     prTags(): string[] {

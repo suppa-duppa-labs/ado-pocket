@@ -31,6 +31,7 @@ export type Prefs = {
 export type SpacePrefs = {
   repos: string[];
   prFilters: PrFilter[];
+  prAuthor: Person | null;
   prReviewer: Person | null;
   prTags: string[];
   prOrder: 'newest' | 'activity';
@@ -70,6 +71,7 @@ const defaults: Prefs = {
 const spaceDefaults: SpacePrefs = {
   repos: [],
   prFilters: [],
+  prAuthor: null,
   prReviewer: null,
   prTags: [],
   prOrder: 'newest',

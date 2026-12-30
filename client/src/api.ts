@@ -130,12 +130,43 @@ export const usePrs = (status: PrStatus) => {
   });
 };
 
-export const useFoundPrs = (text: string, repos: string[]) => {
+/** The pull requests of a status, or only those of `author`, whom the server looks for among the closed ones. */
+export function useListedPrs(status: PrStatus, author: string | null) {
+  const { call, queryClient } = useSpace();
+  const everyone = usePrs(status);
+  const asks = status !== 'active' && author !== null;
+  const queryKey = asks ? ['prs', status, author] : ['prs', status];
+  const path = `/prs?status=${status}${asks ? `&author=${author}` : ''}`;
+  const theirs = useQuery({
+    queryKey: ['prs', status, author],
+    queryFn: () => call<PrPage>('GET', path),
+    enabled: asks,
+    placeholderData: () => {
+      const loaded = everyone.data?.prs.filter((pr) => pr.author.id === author) ?? [];
+      return everyone.data && loaded.length > 0 ? { ...everyone.data, prs: loaded, more: false } : undefined;
+    },
+    select: usePublished(inPage),
+  });
+  const query = asks ? theirs : everyone;
+  const last = query.data?.prs.at(-1);
+  const loadMore = async () => {
+    if (!last) return;
+    const after = new URLSearchParams({ before: last.closedAt ?? last.createdAt, beforeId: `${last.id}` });
+    const page = await call<PrPage>('GET', `${path}&${after}`);
+    queryClient.setQueryData<PrPage>(queryKey, (now) =>
+      now?.prs.at(-1)?.id === last.id ? { ...page, prs: [...now.prs, ...page.prs] } : now,
+    );
+  };
+  return { query, everyone, loadMore };
+}
+
+export const useFoundPrs = (text: string, repos: string[], author: string | null) => {
   const call = useCall();
   return useInfiniteQuery({
-    queryKey: ['found', text, [...repos].sort().join(',')],
+    queryKey: ['found', text, [...repos].sort().join(','), author],
     queryFn: ({ pageParam }) => {
       const query = new URLSearchParams({ q: text, repos: repos.join(',') });
+      if (author) query.set('author', author);
       if (pageParam) query.set('before', `${pageParam}`);
       return call<FoundPrs>('GET', `/prs/search?${query}`);
     },

@@ -23,15 +23,32 @@ pub fn read<T: std.Json>(status: i32, body: [u8]) -> Option<T> {
 
 pub fn status_id(s: PrStatus) -> str { match s { .active => "active", .completed => "completed", .abandoned => "abandoned" } }
 
-pub fn State.load_prs(mut s: State, status: PrStatus, skip: u64 = 0) {
-    let more = if skip > 0 { "&skip=$skip" } else { "" }
-    s.net.ask(.Prs { status, skip }, "GET", "/api/prs?status=${status_id(status)}$more")
+priv fn State.prs_path(s: State, status: PrStatus) -> str {
+    let author = s.asked_author(status)
+    "/api/prs?status=${status_id(status)}${if author.is_empty() { "" } else { "&author=${encode(author)}" }}"
+}
+pub fn State.load_prs(mut s: State, status: PrStatus) {
+    let author = s.asked_author(status)
+    if !author.is_empty() && s.written_by != written_key(status, author) { s.written = unloaded<PrPage>(); s.written_by = written_key(status, author) }
+    let path = s.prs_path(status)
+    s.net.ask(.Prs { status, author }, "GET", path)
+}
+
+pub fn State.older_path(s: State, last: PrSummary) -> str { "${s.prs_path(s.status)}&before=${encode(last.dated())}&beforeId=${last.id}" }
+pub fn State.load_older(mut s: State) {
+    let .Some(page) = s.page().value else { return }
+    if page.prs.is_empty() { return }
+    let last = page.prs[page.prs.len() - 1].clone()
+    let (status, path) = (s.status, s.older_path(last))
+    let author = s.asked_author(status)
+    s.net.ask(.Prs { status, author, after: last.id }, "GET", path)
 }
 
 pub fn State.search(s: State) -> str {
     let repos = ""
     for r in s.prefs.repos { if !repos.is_empty() { repos.push(",") }; repos.push(r) }
-    "q=${encode(s.text("prs").trim())}&repos=${encode(repos)}"
+    let author = match s.prefs.prAuthor { .Some(who) => "&author=${encode(who.id)}", .None => "" }
+    "q=${encode(s.text("prs").trim())}&repos=${encode(repos)}$author"
 }
 
 pub fn State.is_searching(s: State) -> bool { !s.text("prs").trim().is_empty() }

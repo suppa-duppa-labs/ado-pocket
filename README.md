@@ -15,8 +15,9 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
   <img src="docs/phone-run.png" width="24%" alt="A production deployment waiting for approval">
 </p>
 
-- Pull requests in three groups: to review, mine and other.
-- Filters that hide drafts or show only what is approved, failing, discussed, unread, tagged or reviewed by someone, and an order by latest activity.
+- Open pull requests in three groups: to review, mine and other.
+  Completed and abandoned ones are one list of everybody's, the last one closed first.
+- Filters that hide drafts or show only what is approved, failing, discussed, unread, tagged, or written or reviewed by someone, and an order by latest activity.
 - A menu on every pull request in a list, with a long press or a right click, to copy or share its link, or to publish a draft.
 - ⌘⇧C, or Ctrl+Shift+C on Windows and Linux, copies the link of the open pull request, ticket or run.
 - ⌘Z and ⌘⇧Z, or Ctrl+Z and Ctrl+Shift+Z, undo and redo what you did, step by step: moved tickets, viewed files, filters, what you follow, and the title, description, draft state, reviewers, tags and work items of a pull request.

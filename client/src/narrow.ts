@@ -2,7 +2,12 @@ import { distinctTags, fold } from '../../shared/search';
 import type { ListedPr, Person, PrStatus } from '../../shared/types';
 
 export type PrFilter = 'ready' | 'drafts' | 'approved' | 'problems' | 'comments' | 'unread';
-export type Narrowed = { filters: PrFilter[]; reviewer: Person | null; tags: string[] };
+export type Narrowed = {
+  filters: PrFilter[];
+  author: Person | null;
+  reviewer: Person | null;
+  tags: string[];
+};
 
 const tests: Record<PrFilter, (pr: ListedPr) => boolean> = {
   ready: (pr) => !pr.isDraft,
@@ -38,7 +43,7 @@ const reviews = (person: Person, pr: ListedPr, me: Person) =>
 /** `open` is the pull request on screen, which stays among the unread ones while it is read. */
 export function narrowed(
   prs: ListedPr[],
-  { filters, reviewer, tags }: Narrowed,
+  { filters, author, reviewer, tags }: Narrowed,
   { me, open }: { me: Person; open: number | null },
 ) {
   const fits = (pr: ListedPr, filter: PrFilter) =>
@@ -47,6 +52,7 @@ export function narrowed(
   return prs.filter(
     (pr) =>
       filters.every((f) => fits(pr, f)) &&
+      (!author || pr.author.id === author.id) &&
       (!reviewer || reviews(reviewer, pr, me)) &&
       (wanted.size === 0 || pr.tags?.some((tag) => wanted.has(fold(tag)))),
   );
@@ -60,6 +66,13 @@ export function reviewersOf(prs: ListedPr[], me: Person, chosen: Person | null):
     chosen ? [chosen] : [],
   );
 }
+
+export const authorsOf = (prs: ListedPr[], me: Person, chosen: Person | null): Person[] =>
+  peopleIn(
+    prs.map((pr) => pr.author),
+    me,
+    chosen ? [chosen] : [],
+  );
 
 export function peopleIn(found: Person[], me: Person, chosen: Person[]): Person[] {
   const all = new Map([...chosen, ...found].map(({ id, name }) => [id, { id, name }]));

@@ -199,6 +199,7 @@ export function meaningOf(
 const FILTERS = [
   'repos',
   'prFilters',
+  'prAuthor',
   'prReviewer',
   'prTags',
   'boardMine',

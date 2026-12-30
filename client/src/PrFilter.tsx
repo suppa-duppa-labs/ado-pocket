@@ -3,6 +3,7 @@ import { chosenLabel, type FilterItem, FilterMenu, tagList } from './FilterMenu'
 import { hasTag, type PrFilter, toggled, usefulFor } from './narrow';
 import { type SpacePrefs, useSpacePrefs } from './prefs';
 import { useSpace } from './space';
+import { Avatar } from './ui/bits';
 
 const groups: { id: PrFilter; label: string }[][] = [
   [
@@ -21,19 +22,24 @@ const orders: { id: SpacePrefs['prOrder']; label: string }[] = [
   { id: 'activity', label: 'Latest activity first' },
 ];
 
-export const cleared = { prFilters: [], prReviewer: null, prTags: [] };
+export const cleared = { prFilters: [], prAuthor: null, prReviewer: null, prTags: [] };
 
 type Props = {
   status: PrStatus;
+  authors: Person[];
   reviewers: Person[];
   tags: string[];
 };
 
-export function PrFilterMenu({ status, reviewers, tags }: Props) {
+export function PrFilterMenu({ status, authors, reviewers, tags }: Props) {
   const { prefs } = useSpace();
-  const { prFilters, prReviewer, prTags, prOrder } = useSpacePrefs();
+  const { prFilters, prAuthor, prReviewer, prTags, prOrder } = useSpacePrefs();
   const chosen = tags.filter((tag) => hasTag(prTags, tag));
-  const on = usefulFor(status, prFilters).length + (prReviewer ? 1 : 0) + (chosen.length > 0 ? 1 : 0);
+  const on =
+    usefulFor(status, prFilters).length +
+    (prAuthor ? 1 : 0) +
+    (prReviewer ? 1 : 0) +
+    (chosen.length > 0 ? 1 : 0);
   const items: FilterItem[] = [
     { label: 'All pull requests', checked: on === 0, onSelect: () => prefs.set(cleared) },
     ...groups.flatMap((group): FilterItem[] => {
@@ -50,6 +56,22 @@ export function PrFilterMenu({ status, reviewers, tags }: Props) {
       ];
     }),
     'divider',
+    {
+      label: prAuthor ? `Author: ${prAuthor.name}` : 'Author…',
+      checked: prAuthor !== null,
+      list: {
+        title: 'Author',
+        name: 'authors',
+        any: { label: 'Anyone', checked: !prAuthor, onSelect: () => prefs.set({ prAuthor: null }) },
+        choices: authors.map((a) => ({
+          key: a.id,
+          label: a.name,
+          icon: <Avatar person={a} size={20} />,
+          checked: a.id === prAuthor?.id,
+          onSelect: () => prefs.set({ prAuthor: a }),
+        })),
+      },
+    },
     {
       label: prReviewer ? `Reviewer: ${prReviewer.name}` : 'Reviewer…',
       checked: prReviewer !== null,
