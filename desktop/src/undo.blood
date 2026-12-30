@@ -1,0 +1,399 @@
+namespace pocket
+
+/// Longer than the time between the repeats of a key that is held, at the usual speed.
+priv const HELD: i64 = 100
+priv const MEANWHILE: str = "This was changed meanwhile, so it was left as it is"
+
+@derive(Eq)
+pub struct Texts { pub title: Option<str> = .None, pub description: Option<str> = .None }
+
+pub enum Deed {
+    Tag { pr: u64, name: str, on: bool }
+    Item { pr: u64, item: u64, on: bool }
+    Reviewer { pr: u64, who: Person, required: bool, on: bool }
+    Required { pr: u64, who: Person, on: bool }
+    Draft { pr: u64, on: bool }
+    Words { pr: u64, was: Texts, now: Texts }
+    /// `run` is false for a pull request.
+    Follow { run: bool, id: u64, on: bool }
+    Viewed { pr: u64, files: Vec<ChangedFile>, on: bool }
+    Filters { was: Room, now: Room }
+    Move { way: Shift }
+    /// Named, because it stays done.
+    Lasts { what: str }
+}
+
+/// `beside` is where the step goes next, between tickets that the board may not show.
+pub struct Shift { pub id: u64, pub team: str, pub level: str, pub was: Place, pub now: Place, pub names: (str, str), pub beside: Beside = Beside {}, pub hold: u64 = 0 }
+
+pub struct Doing { pub n: u64, pub deed: Deed, pub settled: bool = false }
+
+/// The revision at which this app left a ticket. Moves share one until somebody else changes the ticket in between.
+@derive(Copy)
+pub struct Hold { pub n: u64, pub ticket: u64, pub rev: u64 }
+
+/// `stale` once something else was done while the step was on its way.
+pub struct Stepping { pub of: Doing, pub back: bool, pub stale: bool = false }
+
+pub struct Doings {
+    pub past: Vec<Doing> = []
+    pub future: Vec<Doing> = []
+    pub presses: Vec<bool> = []
+    pub step: Option<Stepping> = .None
+    pub pressed_at: Option<i64> = .None
+    pub count: u64 = 0
+    pub holds: Vec<Hold> = []
+    /// Tickets this app changed in another way than by moving them, whose new revision is on its way.
+    pub owning: Vec<u64> = []
+}
+
+@derive(std.Json)
+priv struct Asked {
+    name: Option<str> = .None
+    required: Option<bool> = .None
+    title: Option<str> = .None
+    description: Option<str> = .None
+    isDraft: Option<bool> = .None
+    target: Option<str> = .None
+}
+@derive(std.Json)
+priv struct Revision { rev: u64 }
+
+pub fn Prefs.filters(p: Prefs) -> Room {
+    Room { repos: p.repos.clone(), prFilters: p.prFilters.clone(), prReviewer: p.prReviewer.clone(), prTags: p.prTags.clone(), boardMine: p.boardMine, boardPeople: p.boardPeople.clone(), boardTypes: p.boardTypes.clone(), boardTags: p.boardTags.clone() }
+}
+priv fn Prefs.with_filters(p: Prefs, r: Room) -> Prefs {
+    Prefs { repos: r.repos.clone(), prFilters: r.prFilters.clone(), prReviewer: r.prReviewer.clone(), prTags: r.prTags.clone(), boardMine: r.boardMine, boardPeople: r.boardPeople.clone(), boardTypes: r.boardTypes.clone(), boardTags: r.boardTags.clone(), ..p.clone() }
+}
+
+priv fn State.known_pr(s: State, id: u64) -> Option<PrDetail> {
+    if s.pr is .Some(p) { if p.id == id { return p.detail.value.clone() } }
+    for p in s.kept { if p.id == id { return p.detail.value.clone() } }
+    .None
+}
+
+priv fn State.named(s: State, d: Option<PrDetail>, id: str) -> Person {
+    if d is .Some(x) { for r in x.reviewers { if r.id == id { return Person { id: id.clone(), name: r.name.clone() } } } }
+    let out = Person { id: id.clone(), name: "the reviewer" }
+    s.people.for_each { _, all => for p in all { if p.id == id { out = p.clone() } } }
+    out
+}
+
+/// Azure DevOps drops the votes and the auto-complete of a pull request that becomes a draft.
+priv fn has_votes(d: PrDetail) -> bool { d.autoComplete || d.reviewers.find_index({ r => r.vote != 0 }) is .Some(_) }
+
+/// What a request does: something to go back to, something that lasts, or nothing worth either.
+fn State.deed_of(s: State, call: Call) -> Option<Deed> {
+    let parts = [p.clone() for p in call.path.split("/")]
+    if parts.len() < 3 { return .None }
+    let last = parts[parts.len() - 1].clone()
+    let kind = parts[2].clone()
+    let what = if parts.len() > 4 { parts[4].clone() } else { "" }
+    if kind != "prs" && kind != "runs" && kind != "tickets" && kind != "pipelines" { return .None }
+    if last == "restart-merge" { return .None }
+    if parts.len() == 3 { return .Some(.Lasts { what: "The last action" }) }
+    let id = std.text.parse_u64(parts[3]) ?? 0
+    if what == "follow" { return .Some(.Follow { run: kind == "runs", id, on: call.method == "PUT" }) }
+    if kind == "runs" || kind == "pipelines" || last == "requeue" { return .Some(.Lasts { what: "Pipeline actions" }) }
+    let comments = what == "comments" || what == "drafts" || (what == "threads" && (parts.len() == 5 || (parts.len() > 6 && last != "like")))
+    if comments { return .Some(.Lasts { what: "Comments" }) }
+    if what == "review" { return .Some(.Lasts { what: "Reviews" }) }
+    if what == "complete" || what == "auto-complete" { return .Some(.Lasts { what: "Merging" }) }
+    let asked = try { std.json.decode<Asked>(if call.body.is_empty() { "{}" } else { call.body.clone() })? } catch { std.json.Bad { .. } => Asked {} }
+    let of = if parts.len() > 5 { decode_path(parts[5]) } else { "" }
+    let known = s.known_pr(id)
+    let on = call.method != "DELETE"
+    match what {
+        "labels" => return .Some(.Tag { pr: id, name: if on { (asked.name ?? "").trim().clone() } else { of }, on })
+        "work-items" => return .Some(.Item { pr: id, item: std.text.parse_u64(of) ?? 0, on })
+        "reviewers" => {
+            let who = s.named(known, of)
+            if call.method == "PATCH" { return .Some(.Required { pr: id, who, on: asked.required ?? false }) }
+            if on { return .Some(.Reviewer { pr: id, who, required: asked.required ?? false, on }) }
+            if known is .Some(d) { for r in d.reviewers { if r.id == of && r.vote == 0 { return .Some(.Reviewer { pr: id, who, required: r.required, on }) } } }
+            return .Some(.Lasts { what: "Removing a reviewer who voted" })
+        }
+        _ => {}
+    }
+    if !what.is_empty() || call.method != "PATCH" { return .Some(.Lasts { what: "The last action" }) }
+    if asked.target is .Some(_) { return .Some(.Lasts { what: "Changing the target branch" }) }
+    if asked.isDraft is .Some(draft) {
+        let kept = match known { .Some(d) => !has_votes(d), .None => false }
+        return .Some(if draft && !kept { .Lasts { what: "Converting a reviewed pull request" } } else { .Draft { pr: id, on: draft } })
+    }
+    if known is .Some(d) {
+        let now = Texts { title: asked.title.clone(), description: asked.description.clone() }
+        if now != (Texts {}) { return .Some(.Words { pr: id, was: words_like(now, d), now }) }
+    }
+    .Some(.Lasts { what: "The last action" })
+}
+
+priv fn words_like(like: Texts, d: PrDetail) -> Texts {
+    Texts { title: if like.title is .Some(_) { .Some(d.title.clone()) } else { .None }, description: if like.description is .Some(_) { .Some(d.description.clone()) } else { .None } }
+}
+priv fn bare(t: Option<str>) -> str { (t ?? "").replace("\r\n", "\n").trim().clone() }
+
+/// Takes its place at once, so that a press before the answer means this and nothing older.
+pub fn State.did(mut s: State, move deed: Deed, settled: bool = false) -> u64 {
+    s.doings.count += 1
+    let n = s.doings.count
+    s.doings.future = []
+    s.doings.presses = []
+    edit(mut s.doings.step, { mut x => x.stale = true })
+    s.withdraw()
+    s.doings.past.push(Doing { n, deed: move deed, settled })
+    n
+}
+
+pub fn State.withdraw(mut s: State) { s.toasts.retain({ t => !t.undo }) }
+
+pub fn State.settled(mut s: State, n: u64, ok: bool) {
+    let .Some(at) = s.doings.past.find_index({ x => x.n == n }) else { return }
+    if ok { s.doings.past[at].settled = true } else {
+        if at + 1 == s.doings.past.len() { s.doings.presses = [] }
+        let _ = s.doings.past.try_remove(at)
+    }
+    s.step_on()
+}
+
+pub fn State.offer(mut s: State, text: str, n: u64) {
+    let last = s.doings.past.len()
+    let undo = n != 0 && s.visited.is_empty() && last > 0 && s.doings.past[last - 1].n == n && !(s.doings.past[last - 1].deed is .Lasts { .. })
+    s.say(text)
+    s.toasts[s.toasts.len() - 1].undo = undo
+}
+
+priv fn State.undoes_typing(s: State) -> bool { !s.typing().is_empty() }
+
+pub fn State.can_step(s: State, back: bool) -> bool {
+    if s.undoes_typing() { return true }
+    s.phase is .In && s.sheets.is_empty() && s.menu is .None && !s.filtering && !s.finding && !s.carries() && !(if back { s.doings.past.is_empty() } else { s.doings.future.is_empty() })
+}
+
+pub fn State.step(mut s: State, back: bool) {
+    if !s.can_step(back) { return }
+    if s.undoes_typing() { let name = s.typing(); handle(mut s, .Area { name, edit: if back { .Undo } else { .Redo } }); return }
+    let before = std.mem.replace(mut s.doings.pressed_at, .Some(s.clock.now))
+    if before is .Some(at) { if s.clock.now - at < HELD { return } }
+    s.doings.presses.push(back)
+    s.step_on()
+}
+
+priv fn State.step_on(mut s: State) {
+    while s.doings.step is .None && s.doings.owning.is_empty() && !s.doings.presses.is_empty() {
+        let back = s.doings.presses[0]
+        let from = if back { s.doings.past.len() } else { s.doings.future.len() }
+        if from == 0 { s.doings.presses = []; return }
+        let of = if back { s.doings.past[from - 1].clone() } else { s.doings.future[from - 1].clone() }
+        if !of.settled { return }
+        let _ = s.doings.presses.try_remove(0)
+        s.withdraw()
+        if of.deed is .Lasts { what } {
+            s.doings.presses = []
+            while !s.doings.past.is_empty() && s.doings.past[s.doings.past.len() - 1].deed is .Lasts { .. } { let _ = s.doings.past.try_pop() }
+            s.tell("$what can't be undone", true)
+            return
+        }
+        let _ = if back { s.doings.past.try_pop() } else { s.doings.future.try_pop() }
+        s.doings.step = .Some(Stepping { of, back })
+        s.start_step()
+    }
+}
+
+priv fn Deed.on(d: Deed) -> bool {
+    match d { .Tag { on, .. } | .Item { on, .. } | .Reviewer { on, .. } | .Required { on, .. } | .Draft { on, .. } | .Follow { on, .. } | .Viewed { on, .. } => on, _ => true }
+}
+
+priv fn State.start_step(mut s: State) {
+    let .Some(x) = s.doings.step.clone() else { return }
+    let to = x.of.deed.on() != x.back
+    match x.of.deed {
+        .Tag { pr, .. } | .Item { pr, .. } | .Reviewer { pr, .. } | .Required { pr, .. } | .Draft { pr, .. } | .Words { pr, .. } => s.net.ask(.StepLook { n: x.of.n }, "GET", "/api/prs/$pr?step")
+        .Follow { run, id, .. } => s.net.ask(.StepLook { n: x.of.n }, "GET", if run { "/api/runs/$id?step" } else { "/api/prs/$id/follow?step" })
+        .Viewed { pr, files, .. } => s.net.ask(.Stepped { n: x.of.n }, "PUT", "/api/prs/$pr/viewed", .Json { text: object([("files", std.json.encode<Vec<ChangedFile>>(files)), ("viewed", "$to"), ("was", "${!to}")]) })
+        .Filters { was, now } => { change_prefs(mut s, s.prefs.with_filters(if x.back { was } else { now })); s.end_step() }
+        .Move { way } => {
+            let rev: u64 = 0
+            for h in s.doings.holds { if h.n == way.hold { rev = h.rev } }
+            s.step_move(x.of.n, way, x.back, rev)
+        }
+        .Lasts { .. } => {}
+    }
+}
+
+/// Why the thing is not to be touched, now that it was looked at again. Empty when it is as this app left it.
+priv fn refusal(x: Stepping, status: i32, body: [u8]) -> str {
+    let to = x.of.deed.on() != x.back
+    if x.of.deed is .Follow { .. } { return match read<Following>(status, body) { .Some(f) => if f.following == to { MEANWHILE } else { "" }, .None => problem(status, body) } }
+    let .Some(d) = read<PrDetail>(status, body) else { return problem(status, body) }
+    let as_left = match x.of.deed {
+        .Tag { name, .. } => (d.labels.find_index({ l => l.lower() == name.lower() }) is .Some(_)) != to
+        .Item { item, .. } => (d.workItems.find_index({ w => w.id == item }) is .Some(_)) != to
+        .Reviewer { who, required, .. } => match d.reviewers.find_index({ r => r.id == who.id }) { .Some(at) => !to && d.reviewers[at].required == required && d.reviewers[at].vote == 0, .None => to }
+        .Required { who, .. } => match d.reviewers.find_index({ r => r.id == who.id }) { .Some(at) => d.reviewers[at].required != to, .None => false }
+        .Draft { .. } => d.isDraft != to
+        .Words { was, now, .. } => { let left = if x.back { now } else { was }; let here = words_like(left, d); bare(here.title) == bare(left.title) && bare(here.description) == bare(left.description) }
+        _ => false
+    }
+    if !as_left { return MEANWHILE }
+    if x.of.deed is .Draft { .. } && to && has_votes(d) { "This was reviewed meanwhile, so it stays published" } else { "" }
+}
+
+pub fn step_looked(mut s: State, n: u64, status: i32, body: [u8]) {
+    let .Some(x) = s.doings.step.clone() else { return }
+    if x.of.n != n { return }
+    let why = refusal(x, status, body)
+    if !why.is_empty() { s.fail_step(why, is_passing(status)); return }
+    let to = x.of.deed.on() != x.back
+    let (method, path, text): (str, str, str) = match x.of.deed {
+        .Tag { pr, name, .. } => if to { ("POST", "/api/prs/$pr/labels", object([("name", quoted(name))])) } else { ("DELETE", "/api/prs/$pr/labels/${encode(name)}", "") }
+        .Item { pr, item, .. } => (if to { "PUT" } else { "DELETE" }, "/api/prs/$pr/work-items/$item", "{}")
+        .Reviewer { pr, who, required, .. } => (if to { "PUT" } else { "DELETE" }, "/api/prs/$pr/reviewers/${who.id}", object([("required", "$required")]))
+        .Required { pr, who, .. } => ("PATCH", "/api/prs/$pr/reviewers/${who.id}", object([("required", "$to")]))
+        .Draft { pr, .. } => ("PATCH", "/api/prs/$pr", object([("isDraft", "$to")]))
+        .Words { pr, was, now } => {
+            let texts = if x.back { was } else { now }
+            let change: Vec<(str, str)> = []
+            if texts.title is .Some(t) { change.push(("title", quoted(t))) }
+            if texts.description is .Some(t) { change.push(("description", quoted(t))) }
+            ("PATCH", "/api/prs/$pr", object(change))
+        }
+        .Follow { run, id, .. } => (if to { "PUT" } else { "DELETE" }, "/api/${if run { "runs" } else { "prs" }}/$id/follow", "{}")
+        _ => return
+    }
+    s.net.ask(.Stepped { n }, method, path, if method == "DELETE" { .Empty } else { .Json { text } })
+}
+
+fn is_passing(status: i32) -> bool { status == 0 || status == 408 || status == 429 || status >= 500 }
+
+pub fn step_came(mut s: State, n: u64, status: i32, body: [u8]) {
+    let .Some(x) = s.doings.step.clone() else { return }
+    if x.of.n != n { return }
+    if status != 200 { s.fail_step(problem(status, body), is_passing(status)); return }
+    if x.of.deed is .Item { item, .. } { s.own(item) }
+    if x.of.deed is .Viewed { pr, files, on } { s.show_viewed(pr, [f.path.clone() for f in files], on != x.back) }
+    s.end_step()
+}
+
+priv fn State.look_again(mut s: State, d: Deed) {
+    match d {
+        .Tag { pr, .. } | .Item { pr, .. } | .Reviewer { pr, .. } | .Required { pr, .. } | .Draft { pr, .. } | .Words { pr, .. } => {
+            if s.shows_pr(pr) { s.load_pr(pr) }
+            s.load_prs(.active)
+            s.load_found()
+            s.load_ticket()
+        }
+        .Follow { run, id, .. } => if run { if s.shown_run() == .Some(id) { s.load_run(id) } } else if s.shows_pr(id) { s.load_pr(id) }
+        .Viewed { pr, .. } => if s.shows_pr(pr) { s.load_files() }
+        _ => {}
+    }
+}
+
+priv fn State.tell(mut s: State, text: str, bad: bool = false) {
+    s.toasts.retain({ t => !t.step })
+    s.say(text, bad)
+    s.toasts[s.toasts.len() - 1].step = true
+}
+
+pub fn State.end_step(mut s: State) {
+    let .Some(x) = std.mem.replace(mut s.doings.step, .None) else { return }
+    if x.back { if !x.stale { s.doings.future.push(x.of.clone()) } } else { s.keep_past(x.of) }
+    s.look_again(x.of.deed)
+    s.tell(s.told(x.of.deed, x.back))
+    s.step_on()
+}
+
+pub fn State.fail_step(mut s: State, why: str, again: bool) {
+    let .Some(x) = std.mem.replace(mut s.doings.step, .None) else { return }
+    s.doings.presses = []
+    if again { if x.back { s.keep_past(x.of) } else if !x.stale { s.doings.future.push(x.of.clone()) } }
+    s.look_again(x.of.deed)
+    s.tell(why, true)
+}
+
+priv fn State.keep_past(mut s: State, x: Doing) {
+    let newer: Vec<Doing> = []
+    while !s.doings.past.is_empty() && s.doings.past[s.doings.past.len() - 1].n > x.n { if s.doings.past.try_pop() is .Some(y) { newer.push(y.clone()) } }
+    s.doings.past.push(x.clone())
+    while newer.try_pop() is .Some(y) { s.doings.past.push(y.clone()) }
+}
+
+priv fn State.told(s: State, d: Deed, back: bool) -> str {
+    let to = d.on() != back
+    let (text, pr): (str, u64) = match d {
+        .Tag { pr, name, .. } => ("${if to { "Added" } else { "Removed" }} the tag $name", pr)
+        .Item { pr, item, .. } => ("${if to { "Linked" } else { "Unlinked" }} work item $item", pr)
+        .Reviewer { pr, who, .. } => ("${if to { "Added" } else { "Removed" }} ${who.name}", pr)
+        .Required { pr, who, .. } => ("Made ${who.name} ${if to { "required" } else { "optional" }}", pr)
+        .Draft { pr, .. } => (if to { "Converted to draft" } else { "Published" }, pr)
+        .Words { pr, now, .. } => {
+            let parts: Vec<str> = []
+            if now.title is .Some(_) { parts.push("title") }
+            if now.description is .Some(_) { parts.push("description") }
+            ("${if back { "Put back" } else { "Changed" }} the ${std.text.join(parts, " and ")}", pr)
+        }
+        .Follow { run, id, .. } => {
+            let text = if !to { "No longer following" } else if run { "Following this run" } else { "Following to production" }
+            return if (if run { s.shown_run() == .Some(id) } else { s.shows_pr(id) }) { text } else { "$text (#$id)" }
+        }
+        .Viewed { pr, files, .. } => {
+            let parts = [p.clone() for p in files[0].path.split("/")]
+            ("Marked ${if files.len() == 1 { parts[parts.len() - 1].clone() } else { "${files.len()} files" }} as ${if to { "viewed" } else { "not viewed" }}", pr)
+        }
+        .Filters { .. } => return if back { "Put back the filters" } else { "Changed the filters" }
+        .Move { way } => return if back { "Moved back to ${way.names.0}" } else { "Moved to ${way.names.1}" }
+        .Lasts { .. } => return ""
+    }
+    if s.section is .prs && s.shows_pr(pr) { text } else { "$text (#$pr)" }
+}
+
+fn State.show_viewed(mut s: State, pr: u64, paths: Vec<str>, on: bool) {
+    with_pr(mut s, pr, { mut p => edit(mut p.files.value, { mut set => for f in mut set.files { if paths.contains(f.path) { f.viewed = on } } }) })
+}
+
+pub fn State.did_filter(mut s: State, was: Room) {
+    let now = s.prefs.filters()
+    if now != was { let _ = s.did(.Filters { was: was.clone(), now }, true) }
+}
+
+pub fn State.hold(mut s: State, ticket: u64, sent: u64, rev: u64) -> u64 {
+    if s.doings.holds.find_index({ h => h.ticket == ticket }) is .Some(at) {
+        if s.doings.holds[at].rev == sent { s.doings.holds[at].rev = rev; return s.doings.holds[at].n }
+        let _ = s.doings.holds.try_remove(at)
+    }
+    s.doings.count += 1
+    s.doings.holds.push(Hold { n: s.doings.count, ticket, rev })
+    s.doings.count
+}
+
+fn Doing.learn(mut d: Doing, beside: Beside, hold: u64) {
+    if d.deed is .Move { way } { d.deed = .Move { way: Shift { beside: beside.clone(), hold, ..way.clone() } } }
+}
+
+fn State.moved(mut s: State, m: Made, beside: Beside, hold: u64, unordered: Option<str>) {
+    let steps = m.beside is .Some(_)
+    if steps && unordered is .Some(why) { s.fail_step(why, false); return }
+    let name = ""
+    if steps { edit(mut s.doings.step, { mut x => x.of.learn(beside, hold) }); s.end_step(); return }
+    for d in mut s.doings.past { if d.n == m.doing {
+        if d.deed is .Move { way } { name = way.names.1.clone() }
+        if unordered is .Some(_) { d.deed = .Lasts { what: "That move" } } else { d.learn(beside, hold) }
+    } }
+    if unordered is .Some(why) { s.say(why, true) } else if s.moves.find_index({ x => x.id == m.id && x.n > m.n }) is .None { s.offer("Moved to $name", m.doing) }
+    s.settled(m.doing, true)
+}
+
+/// To be called after this app changed a ticket in another way than by moving it.
+pub fn State.own(mut s: State, ticket: u64) {
+    for h in s.doings.holds { if h.ticket == ticket {
+        if !s.doings.owning.contains(ticket) { s.doings.owning.push(ticket) }
+        s.net.ask(.Owned { ticket, was: h.rev }, "GET", "/api/tickets/$ticket?step")
+        return
+    } }
+}
+
+pub fn owned(mut s: State, ticket: u64, was: u64, status: i32, body: [u8]) {
+    s.doings.owning.retain({ t => t != ticket })
+    if read<Revision>(status, body) is .Some(x) { for h in mut s.doings.holds { if h.ticket == ticket && h.rev == was && x.rev == was + 1 { h.rev = x.rev } } }
+    s.step_on()
+}

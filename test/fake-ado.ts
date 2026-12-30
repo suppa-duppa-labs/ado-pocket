@@ -591,6 +591,10 @@ export function createFakeAdo(root: string, port = 0) {
     if (body.isDraft !== undefined && !body.status && target.status !== 'active')
       return c.json({ message: 'TF401181: The pull request cannot be edited due to its state.' }, 400);
     if (body.status === 'abandoned') target.closedDate = now();
+    if (body.isDraft) {
+      for (const r of target.reviewers) r.vote = 0;
+      target.autoCompleteSetBy = undefined;
+    }
     Object.assign(target, body);
     return c.json(target);
   });
@@ -748,7 +752,7 @@ export function createFakeAdo(root: string, port = 0) {
     if (!boards.tickets.has(n)) return c.json({ message: `TF401232: Work item ${n} does not exist.` }, 404);
     const linked = [...state.workItems].filter(([, items]) => items.includes(n));
     return c.json({
-      rev: 3,
+      rev: boards.revision(n),
       relations: linked.map(([p]) => ({ url: `vstfs:///Git/PullRequestId/${PROJECT}%2F${REPO}%2F${p}` })),
     });
   });
@@ -768,6 +772,7 @@ export function createFakeAdo(root: string, port = 0) {
         );
       }
     }
+    boards.change(n, {});
     return c.json({});
   });
 

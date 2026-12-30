@@ -53,7 +53,7 @@ import { FollowPr, FollowRun } from './Follow';
 import { ago, plural, since } from './format';
 import { Install } from './Install';
 import { refreshLists, SectionTabs, useRepoFilter } from './ListFrame';
-import { useCopyLinkKey } from './link';
+import { useCopyLinkKey, useUndoKeys } from './link';
 import { useLiveUpdates } from './live';
 import { clearNotifications, installed, useNotifications } from './notifications';
 import { myVote, PrList } from './PrList';
@@ -315,6 +315,7 @@ function Workspace({ me }: { me: Person }) {
   }, [besides]);
   const ticket = useTicket(route.item, useSpacePrefs().boardTeam).data;
   useCopyLinkKey((ticket ?? run ?? pr)?.url);
+  useUndoKeys();
   const close = () => setDialog(null);
   return (
     <>

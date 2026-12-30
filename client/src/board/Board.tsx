@@ -215,17 +215,6 @@ export function BoardPane({ me, hidden, selected, tabs, onSettings }: Props) {
   const sprints = team && board && board.sprints.length > 0 && (
     <SprintMenu team={team} sprints={board.sprints} choice={choice} sprint={sprint} />
   );
-  useEffect(() => {
-    if (hidden) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key !== 'z') return;
-      if ((e.target as Element).matches('input, textarea')) return;
-      e.preventDefault();
-      toast.act();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [hidden]);
   const tools = (
     <>
       <Search name="Board" text={text} onText={setText} />

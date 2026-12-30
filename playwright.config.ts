@@ -24,6 +24,7 @@ export default defineConfig({
         'spaces.spec.ts',
         'links.spec.ts',
         'wide.spec.ts',
+        'undo.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },

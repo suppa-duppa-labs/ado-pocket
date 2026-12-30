@@ -155,6 +155,10 @@ pub enum Ask {
     Board { path: str }
     Ticket { path: str }
     Moved { n: u64 }
+    /// The thing that a step of the history is about, looked at again before it is changed.
+    StepLook { n: u64 }
+    Stepped { n: u64 }
+    Owned { ticket: u64, was: u64 }
     Picture { url: str }
     Upload { area: str }
     Feed
@@ -194,6 +198,8 @@ pub struct Call {
     pub body: str = ""
     pub then: Then = .Stay
     pub toast: str = ""
+    /// Its place in the history of the space; 0 for none.
+    pub n: u64 = 0
 }
 
 priv struct Waiting { id: u64, space: str, key: str, ask: Ask }
@@ -355,7 +361,7 @@ pub enum Sheet {
 @derive(Copy, Eq)
 pub enum PeopleFor { Reviewer { pr: u64 }, NewPr }
 
-pub struct Toast { pub text: str, pub bad: bool = false, pub at: i64 = 0, pub undo: bool = false, pub link: str = "" }
+pub struct Toast { pub text: str, pub bad: bool = false, pub at: i64 = 0, pub undo: bool = false, pub step: bool = false, pub link: str = "" }
 pub fn Toast.acts(t: Toast) -> bool { t.undo || !t.link.is_empty() }
 
 @derive(Eq, std.Json)
@@ -475,7 +481,7 @@ pub struct State {
     pub slides: Map<str, Wheel> = std.Map.new<str, Wheel>()
     pub moves: Vec<Made> = []
     pub made: u64 = 0
-    pub undo: Option<Undo> = .None
+    pub doings: Doings = Doings {}
     pub carry: Option<Carry> = .None
     pub over_board: Option<(f32, f32)> = .None
     pub still: bool = false
@@ -703,7 +709,8 @@ pub enum Msg {
     LetGo { to: Option<Place> }
     Haul
     MoveTicket { id: u64, to: Place }
-    UndoMove
+    Undo
+    Redo
     AddReviewer { person: Person }
     TakeChoice { key: str }
     StepChoice { down: bool }

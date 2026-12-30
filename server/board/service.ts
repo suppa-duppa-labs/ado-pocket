@@ -418,6 +418,7 @@ export function createBoards() {
       const holder = assignee(item);
       return {
         ...ticketRef(item, known),
+        rev: item.rev,
         column: column ?? (field(item, 'System.BoardColumn') || null),
         assignee: holder,
         texts,

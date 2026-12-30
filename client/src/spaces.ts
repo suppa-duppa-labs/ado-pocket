@@ -6,11 +6,14 @@ import { createFurther } from './board/further';
 import { createMoves } from './board/moves';
 import { entranceClient, newQueryClient, refreshEntrance } from './entrance';
 import { createFolds } from './folds';
+import { createHistory } from './history';
 import { createSpacePrefs, SPACE_PREFS } from './prefs';
-import { createCall } from './request';
+import { type Call, createCall } from './request';
 import { forgetNavigation, navigationAt } from './router';
 import type { SpaceClient } from './space';
+import { meaningOf, withFilterSteps } from './steps';
 import { forgetCaches, forgetOthers, storageOf } from './storage';
+import { toast } from './ui/Toast';
 
 const DAY = 24 * 3600_000;
 const PLACE = 'place';
@@ -45,8 +48,18 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
   const base = pagesOf(space);
   const storage = storageOf(space);
   const queryClient = newQueryClient();
-  const call = createCall(root, refreshEntrance);
+  const send = createCall(root, refreshEntrance);
   const navigation = navigationAt(base);
+  const history = createHistory(toast);
+  const moves = createMoves(send, queryClient, history);
+  const call: Call = <T>(...[method, path, body, signal]: Parameters<Call>) => {
+    const space = { call: send, queryClient, path: () => navigation.snapshot().path, ownTicket: moves.own };
+    const what = meaningOf(space, method, path, body);
+    const answer = send<T>(method, path, body, signal);
+    const ticket = /\/(?:work-items|tickets)\/(\d+)/.exec(path)?.[1];
+    if (what) history.record(path, what, ticket ? answer.then(() => moves.own(Number(ticket))) : answer);
+    return answer;
+  };
   try {
     const left = JSON.parse(storage.get(PLACE) ?? 'null');
     if (left) navigation.restore(left);
@@ -74,8 +87,9 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
       () => queryClient.invalidateQueries(),
       () => {},
     ),
-    prefs: createSpacePrefs(storage),
-    moves: createMoves(call, queryClient),
+    prefs: withFilterSteps(createSpacePrefs(storage), history),
+    history,
+    moves,
     further: createFurther(),
     kept: new Map(),
     folds: createFolds(),
@@ -83,6 +97,7 @@ export function spaceClient(space: Pick<Space, 'id' | 'home'>): SpaceClient {
   clients.set(id, {
     client,
     close() {
+      history.close();
       unsubscribe();
       storage.close();
       queryClient.clear();

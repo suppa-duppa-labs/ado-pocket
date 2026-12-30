@@ -323,6 +323,14 @@ keys z
 within 10 changes 3
 sleep 1
 picture board-back
+edit() { osascript -e "tell application \"System Events\" to tell process \"ADO Pocket\" to click menu item \"$1\" of menu 1 of menu bar item \"Edit\" of menu bar 1"; }
+edit Redo
+within 10 changes 4
+sleep 1
+edit Undo
+within 10 changes 5
+sleep 1
+picture board-back-again
 press left 340 69
 sleep 1
 picture board-sprints

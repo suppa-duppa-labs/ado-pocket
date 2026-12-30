@@ -25,7 +25,9 @@ export const toast = {
   error: (text: string, action?: Action) => show(text, 'error', action),
   success: (text: string, action?: Action) => show(text, 'success', action),
   dismiss: () => set(null),
-  act: () => message?.action?.onSelect(),
+  withdraw: (action: Action) => {
+    if (message?.action === action) set(null);
+  },
 };
 
 const subscribe = (fn: () => void) => {

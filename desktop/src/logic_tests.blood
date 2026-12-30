@@ -1761,8 +1761,8 @@ test "a moved ticket is in its new place at once, stays there when an older boar
     assert ids(s, "c2") == [4, 1]
     assert s.toasts[0].text == "Moved to Build · Done" && s.toasts[0].undo
     s.net.out = []
-    handle(mut s, .UndoMove)
-    assert ids(s, "c1") == [1, 2, 3] && s.toasts.is_empty() && s.undo is .None
+    handle(mut s, .Undo)
+    assert ids(s, "c1") == [1, 2, 3] && s.toasts.is_empty()
     let .Some(body) = sent_body(s, "/api/tickets/1/move") else { assert false; return }
     assert body.ends_with("\"after\":8,\"before\":9,\"rev\":2}")
     comes(mut s, .Moved { n: 2 }, 200, "{\"rev\":3,\"unordered\":null,\"from\":{\"after\":null,\"before\":null}}")
@@ -1775,7 +1775,7 @@ test "a refused move puts the ticket back and says why" {
     handle(mut s, .MoveTicket { id: 2, to: Place { column: "c2", lane: "fast" } })
     assert ids(s, "c2") == [4, 2]
     comes(mut s, .Moved { n: 1 }, 400, "{\"error\":\"Reason is required\"}")
-    assert ids(s, "c1") == [1, 2, 3] && s.moves.is_empty() && s.undo is .None
+    assert ids(s, "c1") == [1, 2, 3] && s.moves.is_empty() && !s.can_step(true)
     assert s.toasts[0].text == "Reason is required" && s.toasts[0].bad
     assert asked(s, "/api/board")
 }

@@ -92,13 +92,14 @@ test('a column with the same state leaves the state alone', async () => {
 });
 
 test('moves between Doing and Done, and out of Done with the column', async () => {
+  const rev = boards.revision(4321);
   await moved(4321, { column: 'In progress', done: true });
   expect(await idsIn('In progress', 'Default lane · Done')).toEqual([4321, 4323]);
   await moved(4321, { column: 'Testing' });
   expect(written()).toEqual([
-    ['test', '/rev', 3],
+    ['test', '/rev', rev],
     ['add', '/fields/Kanban.Column.Done', true],
-    ['test', '/rev', 4],
+    ['test', '/rev', rev + 1],
     ['add', '/fields/System.State', 'Resolved'],
     ['add', '/fields/Kanban.Column', 'Testing'],
     ['add', '/fields/Kanban.Column.Done', false],

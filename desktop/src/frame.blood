@@ -46,13 +46,14 @@ priv fn keys(look: Look, mut v: ui.View<Msg>, s: State) {
     v.key(.Char('['), cmd, .Travel { forward: false })
     v.key(.Char(']'), cmd, .Travel { forward: true })
     v.key(.Char('s'), ui.Mods { cmd: true, ctrl: true }, .Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } })
-    if s.section is .board && s.undo is .Some(_) && typing.is_empty() && !s.filtering { v.key(.Char('z'), cmd, .UndoMove) }
     let reviews = s.section is .prs && s.pr is .Some(_)
     if reviews { v.key(.Char('f'), cmd, .SearchCode { text: "" }) }
     if !typing.is_empty() || s.filtering || s.finding { return }
     if reviews { v.key(.Char('/'), ui.Mods {}, .SearchCode { text: "" }) }
     if s.has_selection() { v.key(.Char('c'), cmd, .CopySelected) }
     else if s.pr is .Some(p) { if p.pick is .Some(_) && !s.reading() { v.key(.Char('c'), cmd, .CopyLines) } }
+    v.key(.Char('z'), cmd, .Undo)
+    v.key(.Char('z'), ui.Mods { cmd: true, shift: true }, .Redo)
     v.key(.Char('j'), ui.Mods {}, .Step { down: true })
     v.key(.Char('k'), ui.Mods {}, .Step { down: false })
     v.key(.Down, ui.Mods {}, .Step { down: true })
@@ -305,7 +306,7 @@ priv fn toasts(look: Look, mut v: ui.View<Msg>, s: State) {
                 if t.acts() {
                     let label = if t.undo { "Undo" } else { "Open in Azure DevOps" }
                     v.row("act", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), radius: 5.0 }) }) { mut v =>
-                        v.on_click(if t.undo { .UndoMove } else { .Do { order: .Browse { url: t.link.clone() } } })
+                        v.on_click(if t.undo { .Undo } else { .Do { order: .Browse { url: t.link.clone() } } })
                         say(mut v, "label", label, semibold(BODY), p.link)
                     }
                     v.describe(0u8, label)

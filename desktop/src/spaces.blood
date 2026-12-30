@@ -187,8 +187,8 @@ pub fn State.leave_view(mut s: State) {
     s.menu = .None
     s.pin = .None
     s.sheets.retain({ x => !is_of_the_app(x) })
-    s.toasts.retain({ t => !t.undo })
-    s.undo = .None
+    s.withdraw()
+    s.doings.presses = []
     s.filtering = false
     s.areas.for_each_mut { _, mut a => a.focused = false }
 }

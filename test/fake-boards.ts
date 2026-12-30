@@ -1042,6 +1042,7 @@ export function createFakeBoards(o: {
       modifiedDate: at,
     };
     commentsOf(id).push(added);
+    change(id, {});
     return added;
   };
   const talk = '/:project/_apis/wit/workItems/:id/comments';
@@ -1108,6 +1109,7 @@ export function createFakeBoards(o: {
     tickets,
     add,
     change,
+    revision: (id: number) => revOf(tickets.get(id) as Spec),
     commentsOf,
     addComment,
     start(url: string) {

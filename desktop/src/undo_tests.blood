@@ -1,0 +1,233 @@
+namespace pocket
+
+priv fn steps(mut s: State, back: bool) {
+    s.clock.now += 1000
+    s.net.out = []
+    handle(mut s, if back { .Undo } else { .Redo })
+}
+priv fn under_way(s: State) -> u64 { match s.doings.step { .Some(x) => x.of.n, .None => 0 } }
+priv fn wrote(s: State) -> str {
+    for q in s.net.out { if q.ask is .Stepped { .. } | .Moved { .. } { return "${q.method} ${q.path}" } }
+    ""
+}
+priv fn told(s: State) -> str { if s.toasts.is_empty() { "" } else { s.toasts[s.toasts.len() - 1].text.clone() } }
+priv fn does(mut s: State, method: str, path: str, body: str = "", toast: str = "") {
+    let call = Call { method: method.clone(), path: path.clone(), body: body.clone(), toast: toast.clone() }
+    s.net.out = []
+    handle(mut s, .Call { call: call.clone() })
+    let asks = [q.ask.clone() for q in s.net.out if q.ask is .Done { .. }]
+    assert asks.len() == 1
+    comes(mut s, asks[0], 200, "{\"ok\":true}")
+}
+priv fn tagged(labels: str) -> str { detail(5, APPROVED).replace("\"labels\":[]", "\"labels\":[$labels]") }
+priv fn looks(mut s: State, body: str) { comes(mut s, .StepLook { n: under_way(s) }, 200, body) }
+priv fn lands(mut s: State, status: i32 = 200, body: str = "{\"ok\":true}") { comes(mut s, .Stepped { n: under_way(s) }, status, body) }
+
+priv fn is_ticked(s: State) -> bool { match s.pr { .Some(p) => match p.files.value { .Some(set) => set.files[0].viewed, .None => false }, .None => false } }
+priv fn arrives(mut s: State, n: u64, rev: u64, after: u64) { comes(mut s, .Moved { n }, 200, "{\"rev\":$rev,\"unordered\":null,\"from\":{\"after\":$after,\"before\":null}}") }
+
+test "several steps go back and forward again, each after a look at what is there now" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"ui\"}")
+    steps(mut s, true)
+    assert asked(s, "/api/prs/5?step") && wrote(s) == ""
+    looks(mut s, tagged("\"api\",\"ui\""))
+    assert wrote(s) == "DELETE /api/prs/5/labels/ui"
+    lands(mut s)
+    assert told(s) == "Removed the tag ui"
+    steps(mut s, true)
+    looks(mut s, tagged("\"api\""))
+    lands(mut s)
+    assert told(s) == "Removed the tag api" && s.toasts.len() == 1 && !s.can_step(true)
+    steps(mut s, false)
+    looks(mut s, tagged(""))
+    assert wrote(s) == "POST /api/prs/5/labels"
+    lands(mut s)
+    assert told(s) == "Added the tag api" && s.can_step(true) && s.can_step(false)
+    does(mut s, "DELETE", "/api/prs/5/labels/api")
+    assert !s.can_step(false)
+}
+
+test "what somebody else changed since stays, and its step is dropped" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    does(mut s, "PUT", "/api/prs/5/reviewers/ana", "{\"required\":true}")
+    steps(mut s, true)
+    looks(mut s, detail(5, APPROVED).replace("\"reviewers\":[]", "\"reviewers\":[{\"id\":\"ana\",\"name\":\"Ana Torres\",\"vote\":10,\"required\":true,\"team\":false}]"))
+    assert wrote(s) == "" && told(s) == MEANWHILE
+    assert s.can_step(true) && !s.can_step(false)
+    steps(mut s, true)
+    looks(mut s, tagged("\"api\""))
+    assert wrote(s) == "DELETE /api/prs/5/labels/api"
+}
+
+test "a step that fails stays when it may work later, and goes when it was refused" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    steps(mut s, true)
+    looks(mut s, tagged("\"api\""))
+    lands(mut s, 503, "{\"error\":\"Azure DevOps does not answer\"}")
+    assert told(s) == "Azure DevOps does not answer" && s.can_step(true) && !s.can_step(false)
+    steps(mut s, true)
+    looks(mut s, tagged("\"api\""))
+    lands(mut s, 403, "{\"error\":\"You may not do that\"}")
+    assert told(s) == "You may not do that" && !s.can_step(true) && !s.can_step(false)
+}
+
+test "presses wait for each other and for what is still being done, and a held key counts once" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    s.net.out = []
+    handle(mut s, .Call { call: Call { method: "POST", path: "/api/prs/5/labels", body: "{\"name\":\"ui\"}" } })
+    let asks = [q.ask.clone() for q in s.net.out]
+    steps(mut s, true)
+    s.clock.now += 30
+    handle(mut s, .Undo)
+    s.clock.now += 200
+    handle(mut s, .Undo)
+    assert !asked(s, "/api/prs/5?step") && s.doings.presses.len() == 2
+    comes(mut s, asks[0], 200, "{\"ok\":true}")
+    assert asked(s, "/api/prs/5?step") && s.doings.presses.len() == 1
+    looks(mut s, tagged("\"api\",\"ui\""))
+    assert wrote(s) == "DELETE /api/prs/5/labels/ui"
+    s.net.out = []
+    lands(mut s)
+    looks(mut s, tagged("\"api\""))
+    assert wrote(s) == "DELETE /api/prs/5/labels/api"
+    lands(mut s)
+    assert !s.can_step(true) && s.doings.future.len() == 2
+}
+
+test "an action that failed is no step" {
+    let s = showing(5, APPROVED)
+    handle(mut s, .Call { call: Call { method: "POST", path: "/api/prs/5/labels", body: "{\"name\":\"api\"}" } })
+    let asks = [q.ask.clone() for q in s.net.out]
+    steps(mut s, true)
+    comes(mut s, asks[0], 400, "{\"error\":\"No\"}")
+    assert !asked(s, "/api/prs/5?step") && !s.can_step(true) && s.doings.presses.is_empty()
+}
+
+test "what lasts says so once, and only the next press goes on to an older step" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    does(mut s, "POST", "/api/prs/5/review", "{\"vote\":10}")
+    does(mut s, "POST", "/api/prs/5/threads", "{}")
+    steps(mut s, true)
+    assert told(s) == "Comments can't be undone" && s.net.out.is_empty()
+    steps(mut s, true)
+    assert asked(s, "/api/prs/5?step")
+}
+
+test "in a text field both belong to the text" {
+    let s = showing(5, APPROVED)
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    write_in(mut s, "summary:5", "Looks good")
+    s.areas.modify("summary:5", { mut a => a.focused = true })
+    steps(mut s, true)
+    assert s.area("summary:5") == "" && !asked(s, "/api/prs/5?step")
+    steps(mut s, false)
+    assert s.area("summary:5") == "Looks good" && s.doings.past.len() == 1
+}
+
+test "title, description, draft and follow go back to what they were" {
+    let s = showing(5, APPROVED)
+    does(mut s, "PATCH", "/api/prs/5", "{\"title\":\"Totals\",\"description\":\"New\"}")
+    steps(mut s, true)
+    looks(mut s, detail(5, APPROVED).replace("\"title\":\"Values\"", "\"title\":\"Totals\"").replace("\"description\":\"\"", "\"description\":\"New\\r\\n\""))
+    assert sent_body(s, "/api/prs/5") == .Some("{\"title\":\"Values\",\"description\":\"\"}")
+    lands(mut s)
+    assert told(s) == "Put back the title and description"
+
+    does(mut s, "PATCH", "/api/prs/5", "{\"isDraft\":true}", "Converted to draft")
+    assert s.toasts[s.toasts.len() - 1].undo
+    steps(mut s, true)
+    looks(mut s, detail(5, APPROVED).replace("\"isDraft\":false", "\"isDraft\":true"))
+    lands(mut s)
+    assert told(s) == "Published"
+    steps(mut s, false)
+    looks(mut s, detail(5, APPROVED).replace("\"autoComplete\":false", "\"autoComplete\":true"))
+    assert wrote(s) == "" && told(s) == "This was reviewed meanwhile, so it stays published"
+
+    does(mut s, "PUT", "/api/prs/5/follow")
+    steps(mut s, true)
+    assert asked(s, "/api/prs/5/follow?step")
+    looks(mut s, "{\"canFollow\":true,\"following\":true}")
+    assert wrote(s) == "DELETE /api/prs/5/follow"
+    lands(mut s)
+    assert told(s) == "No longer following"
+}
+
+test "ticks go back in the files on screen, and one that failed shows what the server has" {
+    let s = showing(5, APPROVED)
+    comes(mut s, .Files { pr: 5, compare: Compare {} }, 200, CHANGED)
+    handle(mut s, .Viewed { paths: ["src/a.ts"], on: true })
+    let asks = [q.ask.clone() for q in s.net.out if q.ask is .Done { .. }]
+    comes(mut s, asks[asks.len() - 1], 200, "{\"ok\":true}")
+    steps(mut s, true)
+    assert sent_body(s, "/api/prs/5/viewed") is .Some(body) && body.ends_with("\"viewed\":false,\"was\":true}")
+    lands(mut s)
+    assert !is_ticked(s) && told(s) == "Marked a.ts as not viewed"
+}
+
+test "filters go back one change at a time" {
+    let s = with_board()
+    handle(mut s, .Change { prefs: Prefs { boardMine: true, ..s.prefs.clone() } })
+    handle(mut s, .Change { prefs: Prefs { boardTypes: ["Bug"], ..s.prefs.clone() } })
+    handle(mut s, .Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } })
+    steps(mut s, true)
+    assert s.prefs.boardMine && s.prefs.boardTypes.is_empty() && told(s) == "Put back the filters"
+    steps(mut s, true)
+    assert !s.prefs.boardMine
+    steps(mut s, false)
+    steps(mut s, false)
+    assert s.prefs.boardMine && s.prefs.boardTypes == ["Bug"] && !s.can_step(false)
+}
+
+test "a ticket goes back and forth between its neighbours, with the revision this app left" {
+    let s = moving()
+    handle(mut s, .MoveTicket { id: 2, to: Place { column: "c2", lane: "usual", after: .Some(4) } })
+    arrives(mut s, 1, 5, 1)
+    steps(mut s, true)
+    assert ids(s, "c1") == [1, 2, 3]
+    assert sent_body(s, "/api/tickets/2/move") is .Some(back) && back.ends_with("\"after\":1,\"before\":null,\"rev\":5}")
+    arrives(mut s, 2, 7, 4)
+    assert told(s) == "Moved back to New"
+    steps(mut s, false)
+    assert ids(s, "c2") == [4, 2]
+    assert sent_body(s, "/api/tickets/2/move") is .Some(again) && again.ends_with("\"after\":4,\"before\":null,\"rev\":7}")
+    arrives(mut s, 3, 9, 1)
+    assert told(s) == "Moved to Build · Doing"
+
+    s.net.out = []
+    handle(mut s, .Call { call: Call { method: "POST", path: "/api/tickets/2/comments", body: "{}" } })
+    let asks = [q.ask.clone() for q in s.net.out]
+    comes(mut s, asks[0], 200, "{\"ok\":true}")
+    steps(mut s, true)
+    assert told(s) == "Moved to Build · Doing"
+    comes(mut s, .Owned { ticket: 2, was: 9 }, 200, "{\"rev\":10}")
+    assert told(s) == "Comments can't be undone"
+    steps(mut s, true)
+    assert sent_body(s, "/api/tickets/2/move") is .Some(third) && third.ends_with("\"rev\":10}")
+    comes(mut s, .Moved { n: 4 }, 409, "{\"error\":\"Somebody changed it\"}")
+    assert ids(s, "c2") == [4, 2] && told(s) == "Somebody changed it" && !s.can_step(true) && !s.can_step(false)
+}
+
+test "every space has steps of its own, and signing out ends them" {
+    let s = in_two()
+    handle(mut s, .OpenPr { id: 5 })
+    comes(mut s, .Pr { id: 5 }, 200, detail(5, APPROVED))
+    does(mut s, "POST", "/api/prs/5/labels", "{\"name\":\"api\"}")
+    steps(mut s, true)
+    let n = under_way(s)
+    handle(mut s, .GoSpace { id: "b" })
+    assert !s.can_step(true)
+    s.net.out = []
+    comes_to(mut s, "a", .StepLook { n }, 200, tagged("\"api\""))
+    assert sent_to(s, "a", "/api/prs/5/labels/api") && !sent_to(s, "b", "/api/prs/5/labels/api")
+    comes_to(mut s, "a", .Stepped { n }, 200, "{\"ok\":true}")
+    handle(mut s, .GoSpace { id: "a" })
+    assert s.can_step(false)
+    s.leave("You were signed out")
+    for x in s.shelf { assert x.view.doings.future.is_empty() && x.view.doings.past.is_empty() }
+}
