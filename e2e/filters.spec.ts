@@ -45,11 +45,12 @@ test('shows what someone reviews, found by name among many', async ({ app }) => 
   expect(await rows(page).count()).toBeLessThan(6);
 
   await page.getByRole('tab', { name: 'Completed' }).click();
+  await page.getByRole('button', { name: 'Load more' }).click();
   await expect(page.getByText('No pull requests match')).toBeVisible();
   await filters(page).click();
   await expect(page.getByRole('menuitemcheckbox')).toHaveCount(0);
   await page.getByRole('menuitemradio', { name: 'All pull requests' }).click();
-  await expect(rows(page)).toHaveCount(50);
+  await expect(rows(page)).toHaveCount(55);
 });
 
 test('lists the completed ones of everybody together, the last one completed first', async ({ app }) => {
@@ -178,7 +179,7 @@ test('shows what has any of the chosen tags, of the title or of Azure DevOps, an
   await tag('BUG').click();
   await expect(mine(page)).toHaveText('Mine6');
   await page.getByLabel('Filter tags').fill('s1');
-  await expect(page.getByRole('menuitemcheckbox')).toHaveText(['S1', 'S10']);
+  await expect(page.locator('.menu-label')).toHaveText(['S1', 'S10']);
   await tag('S10').click();
   await page.keyboard.press('Escape');
   await expect(mine(page)).toHaveText('Mine10');
@@ -202,6 +203,102 @@ test('shows what has any of the chosen tags, of the title or of Azure DevOps, an
   await page.getByRole('menuitemradio', { name: 'Tags: BUG, S10' }).click();
   await page.getByRole('menuitemradio', { name: 'Any tag' }).click();
   await expect(mine(page)).toHaveText('Mine22');
+});
+
+test('leaves out what has an excluded tag, on every tab and in the search, and says so', async ({ app }) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const tag = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true });
+  const openTags = async (name: string) => {
+    await filters(page).click();
+    await page.getByRole('menuitemradio', { name }).click();
+  };
+  await openTags('Tags…');
+  await tag('Exclude BUG').click();
+  await expect(tag('Exclude BUG')).toBeChecked();
+  await expect(mine(page)).toHaveText('Mine16');
+  await tag('S2').click();
+  await expect(mine(page)).toHaveText('Mine3');
+  await tag('BUG').click();
+  await expect(tag('Exclude BUG')).not.toBeChecked();
+  await expect(tag('BUG')).toBeChecked();
+  await tag('Exclude BUG').click();
+  await expect(tag('BUG')).not.toBeChecked();
+  await expect(mine(page)).toHaveText('Mine3');
+  await tag('S2').click();
+  await tag('Exclude S2').click();
+  await page.keyboard.press('Escape');
+  await expect(filters(page)).toHaveText('1');
+  const left = await rows(page).count();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(left);
+
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await expect(rows(page)).toHaveCount(46);
+  await page.getByLabel('Filter pull requests').fill('screen');
+  await expect(rows(page).first()).toBeVisible();
+  await expect(rows(page).filter({ hasText: '[S2]' })).toHaveCount(0);
+  await page.getByLabel('Filter pull requests').fill('');
+  await openTags('Tags: not BUG, not S2');
+  await expect(tag('S2')).toHaveCount(0);
+  await tag('Exclude S2').click();
+  await expect(rows(page)).toHaveCount(50);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(rows(page)).toHaveCount(46);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(rows(page)).toHaveCount(50);
+  await choose(page, 'All pull requests', 'menuitemradio');
+  await expect(filters(page)).toHaveText('');
+});
+
+test('leaves out people, reached with the keyboard, and still loads more when a whole page is hidden', async ({
+  app,
+}) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const exclude = (name: string) =>
+    page.getByRole('menuitemcheckbox', { name: `Exclude ${name}`, exact: true });
+  await page.getByRole('tab', { name: 'Completed' }).click();
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Author…' }).click();
+  await page.getByRole('menuitemradio', { name: 'Anyone' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect(exclude('Sam Reid')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(exclude('Sam Reid')).toBeChecked();
+  await page.keyboard.press('ArrowDown');
+  await expect(exclude('Ana Torres')).toBeFocused();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('menuitemradio', { name: 'Ana Torres' })).toBeFocused();
+  await expect(rows(page).first()).toContainText('#84');
+  await exclude('Lee Park').click();
+  await page.keyboard.press('Escape');
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.getByText('No pull requests match')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await expect(page.getByText('No pull requests match')).toBeVisible();
+
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Authors: 3 excluded' }).click();
+  await page.getByRole('menuitemradio', { name: 'Lee Park' }).click();
+  await expect(rows(page).first()).toContainText('#84');
+  await filters(page).click();
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Authors: Lee Park, not Sam Reid, not Ana Torres' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Open' }).click();
+  await choose(page, 'All pull requests', 'menuitemradio');
+
+  await filters(page).click();
+  await page.getByRole('menuitemradio', { name: 'Reviewer…' }).click();
+  await exclude('Sam Reid').click();
+  await page.keyboard.press('Escape');
+  await expect(mine(page)).toHaveText('Mine22');
+  await expect(page.getByRole('button', { name: /^To review/ })).toHaveCount(0);
 });
 
 const count = (page: Page, column: string) =>

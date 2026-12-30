@@ -16,13 +16,6 @@ const MANY = 8;
 
 const isList = (item: FilterItem) => item !== 'divider' && 'list' in item;
 
-/** Names what is chosen, as in `Tag: a`, `Tags: a, b` and `3 tags`. */
-export function chosenLabel(chosen: string[], [one, some, many]: [string, string, string]) {
-  if (chosen.length === 0) return `${some}…`;
-  if (chosen.length > 2) return `${chosen.length} ${many}`;
-  return `${chosen.length === 1 ? one : some}: ${chosen.join(', ')}`;
-}
-
 export const tagList = (tags: string[], chosen: string[], onChoose: (tags: string[]) => void): List => ({
   title: 'Tags',
   name: 'tags',

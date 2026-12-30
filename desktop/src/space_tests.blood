@@ -163,6 +163,9 @@ test "each space has its own choices, and appearance is for all" {
     s.prefs.prReviewer = .Some(Person { id: "ana", name: "Ana Torres" })
     s.prefs.prAuthor = .Some(Person { id: "lee", name: "Lee Park" })
     s.prefs.prTags = ["S1"]
+    s.prefs.prNotAuthors = [Person { id: "ana", name: "Ana Torres" }]
+    s.prefs.prNotReviewers = [Person { id: "lee", name: "Lee Park" }]
+    s.prefs.prNotTags = ["S2"]
     s.prefs.prOrder = .activity
     s.prefs.boardTeam = "t2"
     s.prefs.boardPeople = [Person { id: "ana", name: "Ana Torres" }]
@@ -180,6 +183,7 @@ test "each space has its own choices, and appearance is for all" {
     assert filed.opened().repos == ["other"] && filed.opened().theme == "nord"
     handle(mut s, .GoSpace { id: "a" })
     assert s.prefs.repos == ["app"] && s.prefs.prTags == ["S1"] && s.prefs.boardTeam == "t2"
+    assert has_person(s.prefs.prNotAuthors, "ana") && has_person(s.prefs.prNotReviewers, "lee") && s.prefs.prNotTags == ["S2"]
     assert s.narrowing() == 4 && s.prefs.prOrder is .activity && s.board_filter().count() == 3
 }
 

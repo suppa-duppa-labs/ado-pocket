@@ -243,6 +243,30 @@ test.describe('where the system opens taps but left the app where it was', () =>
   });
 });
 
+test('excludes a tag and a person with a tap, and says so in the menu', async ({ app }) => {
+  await app.addMany();
+  const page = await app.open('/');
+  const here = page.locator('.screen[data-place="here"]');
+  const filters = here.getByRole('button', { name: /^Filters/ });
+  const exclude = (name: string) =>
+    page.getByRole('menuitemcheckbox', { name: `Exclude ${name}`, exact: true });
+  await filters.tap();
+  await page.getByRole('menuitemradio', { name: 'Tags…' }).tap();
+  await exclude('BUG').tap();
+  await expect(exclude('BUG')).toBeChecked();
+  const { width = 0, height = 0 } = (await exclude('BUG').boundingBox()) ?? {};
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+  await page.getByRole('button', { name: 'Close' }).tap();
+  await expect(here.getByRole('button', { name: /^Mine/ })).toHaveText('Mine16');
+  await filters.tap();
+  await expect(page.getByRole('menuitemradio', { name: 'Tag: not BUG' })).toBeChecked();
+  await page.getByRole('menuitemradio', { name: 'Author…' }).tap();
+  await exclude('Sam Reid').tap();
+  await page.getByRole('button', { name: 'Close' }).tap();
+  await expect(here.getByRole('button', { name: /^Mine/ })).toHaveCount(0);
+  await expect(filters).toHaveText('2');
+});
+
 test('hides the drafts in two taps and shows what someone reviews, with more to load below', async ({
   app,
 }) => {
@@ -262,7 +286,8 @@ test('hides the drafts in two taps and shows what someone reviews, with more to 
 
   await here.getByRole('tab', { name: 'Completed' }).tap();
   await expect(filters).toHaveText('1');
-  await expect(here.getByText('No pull requests match')).toBeVisible();
+  await expect(here.getByRole('button', { name: 'Load more' })).toBeVisible();
+  await expect(here.getByText('No pull requests match')).toHaveCount(0);
   await here.getByRole('button', { name: 'Load more' }).tap();
   await expect(rows).toHaveText([/Order screen, part 1#20/]);
   await filters.tap();

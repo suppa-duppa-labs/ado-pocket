@@ -48,7 +48,9 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   const [status, setStatus] = useKept<PrStatus>('prs/status', 'active');
   const [text, setText] = useKept('prs/text', '');
   const { prefs } = useSpace();
-  const { repos, collapsed, prFilters, prAuthor, prReviewer, prTags, prOrder } = useSpacePrefs();
+  const spacePrefs = useSpacePrefs();
+  const { repos, collapsed, prOrder, prFilters, prAuthor, prReviewer, prTags } = spacePrefs;
+  const { prNotAuthors, prNotReviewers, prNotTags } = spacePrefs;
   const { query, everyone, loadMore } = useListedPrs(status, prAuthor?.id ?? null);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -75,23 +77,58 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   }, [query.data, open.data, pages, answered, repos, searching, typed]);
   const shown = useMemo(() => {
     const filters = usefulFor(status, prFilters);
-    const how = { filters, author: prAuthor, reviewer: prReviewer, tags: usefulTags(status, prTags) };
+    const how = {
+      filters,
+      author: prAuthor,
+      reviewer: prReviewer,
+      tags: usefulTags(status, prTags),
+      notAuthors: prNotAuthors,
+      notReviewers: prNotReviewers,
+      notTags: prNotTags,
+    };
     return narrowed(all, how, { me, open: selected });
-  }, [all, status, prFilters, prAuthor, prReviewer, prTags, me, selected]);
+  }, [
+    all,
+    status,
+    prFilters,
+    prAuthor,
+    prReviewer,
+    prTags,
+    prNotAuthors,
+    prNotReviewers,
+    prNotTags,
+    me,
+    selected,
+  ]);
   const isNarrowed =
     prAuthor !== null ||
     prReviewer !== null ||
     usefulTags(status, prTags).length > 0 ||
+    prNotAuthors.length + prNotReviewers.length + prNotTags.length > 0 ||
     usefulFor(status, prFilters).length > 0;
   const { authors, reviewers, tags } = useMemo(() => {
     const loaded = [...(open.data?.prs ?? []), ...(everyone.data?.prs ?? []), ...(query.data?.prs ?? [])];
     const known = [...loaded.filter((pr) => inRepos(repos, pr.repo.id)), ...all];
     return {
-      authors: authorsOf(known, me, prAuthor),
-      reviewers: reviewersOf(known, me, prReviewer),
-      tags: usefulTags(status, tagsIn(known, prTags)),
+      authors: authorsOf(known, me, [prAuthor ?? [], prNotAuthors].flat()),
+      reviewers: reviewersOf(known, me, [prReviewer ?? [], prNotReviewers].flat()),
+      tags: tagsIn(known, [...usefulTags(status, prTags), ...prNotTags]),
     };
-  }, [open.data, everyone.data, query.data, all, repos, me, prAuthor, prReviewer, prTags, status]);
+  }, [
+    open.data,
+    everyone.data,
+    query.data,
+    all,
+    repos,
+    me,
+    status,
+    prAuthor,
+    prReviewer,
+    prTags,
+    prNotAuthors,
+    prNotReviewers,
+    prNotTags,
+  ]);
 
   const byActivity = status === 'active' && prOrder === 'activity';
   const { inUse, leave, handlers } = useInUse(covered || hidden);
@@ -125,6 +162,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
   const toggle = (id: Group) =>
     prefs.set({ collapsed: collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id] });
 
+  const hasMore = searching ? answered && found.hasNextPage : query.data?.more;
   const more = async () => {
     setLoadingMore(true);
     try {
@@ -162,7 +200,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
         <Bones rows={12} />
       )}
       {query.isError && !query.data && <Failure error={query.error} onRetry={query.refetch} />}
-      {shown.length === 0 && (searching ? finished : query.data && !query.isPlaceholderData) && (
+      {shown.length === 0 && !hasMore && (searching ? finished : query.data && !query.isPlaceholderData) && (
         <div className="empty">
           <p>{searching || repos.length > 0 || isNarrowed ? 'No pull requests match' : 'No pull requests'}</p>
           {isNarrowed && (
@@ -218,7 +256,7 @@ export function PrList({ me, hidden, covered, selected, onNew, onSettings }: Pro
           <SyncIcon className="spin" /> Searching
         </p>
       )}
-      {(searching ? answered && found.hasNextPage : query.data?.more) && (
+      {hasMore && (
         <button
           type="button"
           className="button wide"

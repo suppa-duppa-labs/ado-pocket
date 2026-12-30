@@ -1,5 +1,6 @@
 import type { Board, Person } from '../../../shared/types';
-import { chosenLabel, type FilterItem, FilterMenu, tagList } from '../FilterMenu';
+import { type FilterItem, FilterMenu, tagList } from '../FilterMenu';
+import { chosenLabel } from '../narrow';
 import { useSpacePrefs } from '../prefs';
 import { useSpace } from '../space';
 import { type Chosen, choicesOn, cleared, countOn, toggledPerson } from './filter';

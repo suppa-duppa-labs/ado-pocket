@@ -126,6 +126,11 @@ test "the menu follows the author of the list, whatever status that shows" {
         goes(mut s, [.Change { prefs: Prefs { prFilters: [.ready], ..s.prefs.clone() } }])
         assert tray_ids(s) == ["104"]
         goes(mut s, [.Change { prefs: cleared(s.prefs) }])
+        goes(mut s, [.Change { prefs: Prefs { prNotAuthors: [sam[0].clone()], prNotTags: ["BUG"], ..s.prefs.clone() } }])
+        assert tray_ids(s) == ["102", "108"]
+        goes(mut s, [.Change { prefs: Prefs { prNotAuthors: [], prNotTags: [], prNotReviewers: [Person { id: "sam", name: "Sam Reid" }], ..s.prefs.clone() } }])
+        assert tray_ids(s) == ["104", "105", "107", "108"]
+        goes(mut s, [.Change { prefs: cleared(s.prefs) }])
     }
 }
 

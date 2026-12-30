@@ -1,4 +1,4 @@
-import { CheckIcon } from '@primer/octicons-react';
+import { CheckIcon, CircleSlashIcon } from '@primer/octicons-react';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -27,8 +27,12 @@ export type MenuItem =
       checked?: boolean;
       staysOpen?: boolean;
       disabled?: boolean;
+      exclusion?: Exclusion;
     }
   | 'divider';
+type Row = Exclude<MenuItem, 'divider'>;
+/** Leaves out what the item stands for. With `only`, that is all the item does. */
+type Exclusion = { on: boolean; onToggle: () => void; only?: boolean };
 
 type Props = {
   title: string;
@@ -157,36 +161,67 @@ export function MenuRows({ items, onDone }: { items: MenuItem[]; onDone: () => v
   const checkable = items.some((i) => i !== 'divider' && i.checked !== undefined);
   return (
     <div className="menu-rows" role="menu" onContextMenu={(e) => e.preventDefault()}>
-      {items.map((item, i) =>
-        item === 'divider' ? (
-          <hr key={i} />
-        ) : (
-          <button
-            key={item.key ?? item.label}
-            type="button"
-            role={checkable ? (item.staysOpen ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
-            aria-checked={checkable ? Boolean(item.checked) : undefined}
-            className={item.danger ? 'danger' : undefined}
-            disabled={item.disabled}
-            onClick={() => {
-              if (!item.staysOpen) onDone();
-              item.onSelect();
-            }}
-          >
-            {checkable && <span className="menu-check">{item.checked && <CheckIcon />}</span>}
-            {item.icon && (
-              <span className="menu-icon" aria-hidden>
-                {item.icon}
-              </span>
-            )}
-            <span>{item.label}</span>
-            {item.end && <span className="menu-end">{item.end}</span>}
-          </button>
-        ),
-      )}
+      {items.map((item, i) => {
+        if (item === 'divider') return <hr key={i} />;
+        const key = item.key ?? item.label;
+        const { exclusion } = item;
+        if (!exclusion) return <MenuButton key={key} item={item} checkable={checkable} onDone={onDone} />;
+        return (
+          <div key={key} className="menu-pair" data-excluded={exclusion.on || undefined}>
+            {!exclusion.only && <MenuButton item={item} checkable={checkable} onDone={onDone} />}
+            <button
+              type="button"
+              className="menu-exclude"
+              role="menuitemcheckbox"
+              aria-checked={exclusion.on}
+              aria-label={`Exclude ${item.label}`}
+              onClick={exclusion.onToggle}
+            >
+              {exclusion.only && (
+                <>
+                  <span className="menu-check" />
+                  <ItemLabel item={item} />
+                </>
+              )}
+              <CircleSlashIcon />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
+
+const ItemLabel = ({ item }: { item: Row }) => (
+  <>
+    {item.icon && (
+      <span className="menu-icon" aria-hidden>
+        {item.icon}
+      </span>
+    )}
+    <span className="menu-label">{item.label}</span>
+  </>
+);
+
+type MenuButtonProps = { item: Row; checkable: boolean; onDone: () => void };
+
+const MenuButton = ({ item, checkable, onDone }: MenuButtonProps) => (
+  <button
+    type="button"
+    role={checkable ? (item.staysOpen ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'}
+    aria-checked={checkable ? Boolean(item.checked) : undefined}
+    className={item.danger ? 'danger' : undefined}
+    disabled={item.disabled}
+    onClick={() => {
+      if (!item.staysOpen) onDone();
+      item.onSelect();
+    }}
+  >
+    {checkable && <span className="menu-check">{item.checked && <CheckIcon />}</span>}
+    <ItemLabel item={item} />
+    {item.end && <span className="menu-end">{item.end}</span>}
+  </button>
+);
 
 type PopoverProps = {
   anchor: HTMLElement | null;
@@ -215,11 +250,26 @@ export function Popover({ anchor, at, align = 'start', onClose, children }: Popo
     return () => el.close();
   }, [anchor, at, align]);
   const step = (e: React.KeyboardEvent) => {
+    const now = document.activeElement as HTMLElement;
+    const pair = now.closest('.menu-pair');
+    if (pair && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      pair
+        .querySelector<HTMLElement>(`:scope > ${e.key === 'ArrowRight' ? ':last-child' : ':first-child'}`)
+        ?.focus();
+      return;
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    const options = [...(box.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])];
-    const at = options.indexOf(document.activeElement as HTMLElement);
-    options.at((at + (e.key === 'ArrowDown' ? 1 : -1)) % options.length)?.focus();
+    const options = [...(box.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])].filter(
+      (option) => !option.previousElementSibling || !option.matches('.menu-exclude'),
+    );
+    const at = options.indexOf(pair ? (pair.firstElementChild as HTMLElement) : now);
+    const next = options.at((at + (e.key === 'ArrowDown' ? 1 : -1)) % options.length);
+    const beside = now.matches('.menu-exclude')
+      ? next?.parentElement?.querySelector<HTMLElement>(':scope > .menu-exclude')
+      : null;
+    (beside ?? next)?.focus();
   };
   return (
     <dialog

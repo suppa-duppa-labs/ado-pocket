@@ -204,7 +204,7 @@ priv fn pr_rows(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs 
         for pr in rest { pr_row(mut look, mut v, s, pr, pr.id == shown, wide) }
     }
     if searching { search_end(look, mut v, s, all.is_empty()); return }
-    if all.is_empty() && page.value is .Some(_) { no_prs(look, mut v, s, if s.prefs.repos.is_empty() && s.narrowing() == 0 { "No pull requests" } else { "No pull requests match" }) }
+    if all.is_empty() && page.value is .Some(known) && !known.more { no_prs(look, mut v, s, if s.prefs.repos.is_empty() && s.narrowing() == 0 { "No pull requests" } else { "No pull requests match" }) }
     if page.value is .Some(prs) { if prs.more && !prs.prs.is_empty() { load_more(look, mut v, s.net.asking(s.older_path(prs.prs[prs.prs.len() - 1]))) } }
 }
 
@@ -230,7 +230,7 @@ priv fn search_end(look: Look, mut v: ui.View<Msg>, s: State, none: bool) {
             say(mut v, "text", "Searching", regular(BODY), look.p.muted)
         }
     }
-    else if answered && none { no_prs(look, mut v, s, "No pull requests match") }
+    else if answered && none && s.found.value is .Some(known) && !known.more { no_prs(look, mut v, s, "No pull requests match") }
     if !answered { return }
     let .Some(f) = s.found.value else { return }
     if f.more && !f.prs.is_empty() { load_more(look, mut v, s.net.asking("/api/prs/search?${s.search()}&before=${f.prs[f.prs.len() - 1].id}")) }

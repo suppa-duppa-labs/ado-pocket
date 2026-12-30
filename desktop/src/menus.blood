@@ -23,11 +23,22 @@ pub fn stage_opens(r: RunView, id: str) -> bool {
     false
 }
 
-/// Names what is chosen, as in `Tag: a`, `Tags: a, b` and `3 tags`.
-priv fn chosen_label(chosen: Vec<str>, one: str, some: str, many: str) -> str {
-    match chosen.len() { 0 => "$some…", 1 => "$one: ${chosen[0]}", 2 => "$some: ${chosen[0]}, ${chosen[1]}", n => "$n $many" }
+/// Names what is chosen, as in `Tag: a`, `Tags: a, not b` and `3 tags, not b`.
+pub fn chosen_label(chosen: Vec<str>, one: str, some: str, many: str, excluded: Vec<str> = []) -> str {
+    let count = chosen.len() + excluded.len()
+    if count == 0 { return "$some…" }
+    let left: Vec<str> = if excluded.len() > 2 { ["${excluded.len()} excluded"] } else { ["not $name" for name in excluded] }
+    let names: Vec<str> = if chosen.len() > 2 { ["${chosen.len()} $many"] } else { chosen.clone() }
+    for x in left { names.push(x.clone()) }
+    let said = std.text.join(names, ", ")
+    if chosen.len() > 2 { said } else { "${if count == 1 { one } else { some }}: $said" }
 }
-priv fn tags_label(chosen: Vec<str>) -> str { chosen_label(chosen, "Tag", "Tags", "tags") }
+priv fn tags_label(chosen: Vec<str>, excluded: Vec<str> = []) -> str { chosen_label(chosen, "Tag", "Tags", "tags", excluded) }
+priv fn people_label(one: str, many: str, shown: Option<Person>, excluded: Vec<Person>) -> str {
+    if shown is .None && excluded.is_empty() { return "$one…" }
+    chosen_label(match shown { .Some(who) => [who.name.clone()], .None => [] }, one, many, many, [who.name.clone() for who in excluded])
+}
+priv fn other_than(shown: Option<Person>, id: str) -> Option<Person> { match shown { .Some(who) => if who.id == id { .None } else { .Some(who.clone()) }, .None => .None } }
 
 pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
     let items: Vec<Item> = []
@@ -48,12 +59,14 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
                 for x in group { items.push(mark(x.1, s.prefs.prFilters.contains(x.0), .Change { prefs: Prefs { prFilters: toggled(s.prefs.prFilters, x.0), ..s.prefs.clone() } })) }
             }
             items.push(.Line)
-            items.push(mark(match s.prefs.prAuthor { .Some(who) => "Author: ${who.name}", .None => "Author…" }, s.prefs.prAuthor is .Some(_), .OpenMenu { at, menu: .Authors }))
-            items.push(mark(match s.prefs.prReviewer { .Some(who) => "Reviewer: ${who.name}", .None => "Reviewer…" }, s.prefs.prReviewer is .Some(_), .OpenMenu { at, menu: .Reviewers }))
+            items.push(mark(people_label("Author", "Authors", s.prefs.prAuthor, s.prefs.prNotAuthors), s.prefs.prAuthor is .Some(_) || !s.prefs.prNotAuthors.is_empty(), .OpenMenu { at, menu: .Authors }))
+            items.push(mark(people_label("Reviewer", "Reviewers", s.prefs.prReviewer, s.prefs.prNotReviewers), s.prefs.prReviewer is .Some(_) || !s.prefs.prNotReviewers.is_empty(), .OpenMenu { at, menu: .Reviewers }))
             let tags = s.tags()
             if !tags.is_empty() {
-                let chosen = [t.clone() for t in tags if has_tag(s.prefs.prTags, t)]
-                items.push(mark(tags_label(chosen), !chosen.is_empty(), .OpenMenu { at, menu: .Tags }))
+                let (wanted, unwanted) = (s.chosen_tags(), s.excluded_tags())
+                let chosen = [t.clone() for t in tags if has_tag(wanted, t)]
+                let excluded = [t.clone() for t in tags if has_tag(unwanted, t)]
+                items.push(mark(tags_label(chosen, excluded), !chosen.is_empty() || !excluded.is_empty(), .OpenMenu { at, menu: .Tags }))
             }
             if s.knows_activity() {
                 items.push(.Line)
@@ -61,22 +74,33 @@ pub fn menu_of(s: State, at: ui.Rect, kind: MenuKind) -> Menu {
             }
         }
         .Authors => {
+            stays = .Authors
             let now = match s.prefs.prAuthor { .Some(who) => who.id.clone(), .None => "" }
-            items.push(mark("Anyone", now.is_empty(), .Change { prefs: Prefs { prAuthor: .None, ..s.prefs.clone() } }))
+            items.push(mark("Anyone", now.is_empty() && s.prefs.prNotAuthors.is_empty(), .Change { prefs: Prefs { prAuthor: .None, prNotAuthors: [], ..s.prefs.clone() } }))
             items.push(.Line)
-            for who in s.authors() { items.push(.Do { label: who.name.clone(), msg: .Change { prefs: Prefs { prAuthor: .Some(who.clone()), ..s.prefs.clone() } }, checked: .Some(who.id == now), who: .Some(who.clone()) }) }
+            for who in s.authors() {
+                let exclusion = Exclusion { on: has_person(s.prefs.prNotAuthors, who.id), msg: .Change { prefs: Prefs { prAuthor: other_than(s.prefs.prAuthor, who.id), prNotAuthors: toggled_person(s.prefs.prNotAuthors, who), ..s.prefs.clone() } } }
+                items.push(.Do { label: who.name.clone(), msg: .Change { prefs: Prefs { prAuthor: .Some(who.clone()), prNotAuthors: without_person(s.prefs.prNotAuthors, who.id), ..s.prefs.clone() } }, checked: .Some(who.id == now), who: .Some(who.clone()), exclusion: .Some(exclusion) })
+            }
         }
         .Reviewers => {
+            stays = .Reviewers
             let now = match s.prefs.prReviewer { .Some(who) => who.id.clone(), .None => "" }
-            items.push(mark("Anyone", now.is_empty(), .Change { prefs: Prefs { prReviewer: .None, ..s.prefs.clone() } }))
+            items.push(mark("Anyone", now.is_empty() && s.prefs.prNotReviewers.is_empty(), .Change { prefs: Prefs { prReviewer: .None, prNotReviewers: [], ..s.prefs.clone() } }))
             items.push(.Line)
-            for who in s.reviewers() { items.push(mark(who.name, who.id == now, .Change { prefs: Prefs { prReviewer: .Some(who.clone()), ..s.prefs.clone() } })) }
+            for who in s.reviewers() {
+                let exclusion = Exclusion { on: has_person(s.prefs.prNotReviewers, who.id), msg: .Change { prefs: Prefs { prReviewer: other_than(s.prefs.prReviewer, who.id), prNotReviewers: toggled_person(s.prefs.prNotReviewers, who), ..s.prefs.clone() } } }
+                items.push(.Do { label: who.name.clone(), msg: .Change { prefs: Prefs { prReviewer: .Some(who.clone()), prNotReviewers: without_person(s.prefs.prNotReviewers, who.id), ..s.prefs.clone() } }, checked: .Some(who.id == now), exclusion: .Some(exclusion) })
+            }
         }
         .Tags => {
             stays = .Tags
-            items.push(mark("Any tag", s.chosen_tags().is_empty(), .Change { prefs: Prefs { prTags: [], ..s.prefs.clone() } }))
+            items.push(mark("Any tag", s.chosen_tags().is_empty() && s.excluded_tags().is_empty(), .Change { prefs: Prefs { prTags: [], prNotTags: [], ..s.prefs.clone() } }))
             items.push(.Line)
-            for tag in s.tags() { items.push(mark(tag, has_tag(s.prefs.prTags, tag), .Change { prefs: Prefs { prTags: toggled_tag(s.prefs.prTags, tag), ..s.prefs.clone() } })) }
+            for tag in s.tags() {
+                let exclusion = Exclusion { on: has_tag(s.prefs.prNotTags, tag), msg: .Change { prefs: Prefs { prTags: without_tag(s.prefs.prTags, tag), prNotTags: toggled_tag(s.prefs.prNotTags, tag), ..s.prefs.clone() } }, only: !(s.status is .active) }
+                items.push(.Do { label: tag.clone(), msg: .Change { prefs: Prefs { prTags: toggled_tag(s.prefs.prTags, tag), prNotTags: without_tag(s.prefs.prNotTags, tag), ..s.prefs.clone() } }, checked: .Some(has_tag(s.chosen_tags(), tag)), exclusion: .Some(exclusion) })
+            }
         }
         .BoardFilters => {
             stays = .BoardFilters

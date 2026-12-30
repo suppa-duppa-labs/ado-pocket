@@ -3647,6 +3647,42 @@ select:focus-visible {
   display: flex;
   flex: none;
 }
+.menu-pair {
+  display: flex;
+}
+.menu-pair button {
+  flex: 1;
+  min-width: 0;
+}
+.menu-pair button + .menu-exclude {
+  flex: none;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+.menu-rows .menu-exclude:only-child {
+  padding-right: 8px;
+}
+.menu-exclude > svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+.menu-pair button + .menu-exclude > svg {
+  margin: 0;
+}
+.menu-exclude:is(:hover, :focus-visible) > svg {
+  color: inherit;
+}
+.menu-pair[data-excluded] .menu-label {
+  text-decoration: line-through;
+}
+.menu-pair[data-excluded] button:not(:hover, :focus-visible) .menu-label {
+  color: var(--muted);
+}
+.menu-pair[data-excluded] .menu-exclude:not(:hover, :focus-visible) > svg {
+  color: var(--bad);
+}
 .menu-end {
   display: flex;
   align-items: center;
@@ -4881,8 +4917,30 @@ select:focus-visible {
     border-radius: 0;
     font-size: var(--text-large);
   }
-  .sheet .menu-rows button + button {
+  .sheet .menu-rows button + button,
+  .sheet .menu-pair + .menu-pair {
     border-top: 1px solid var(--line);
+  }
+  .sheet .menu-pair button + .menu-exclude {
+    width: 56px;
+    padding: 0;
+    border-top: 0;
+  }
+  .sheet .menu-rows .menu-exclude:only-child {
+    padding-right: 18px;
+  }
+  .sheet .menu-exclude > svg {
+    width: 20px;
+    height: 20px;
+  }
+  .sheet .menu-exclude:not(:focus-visible) > svg {
+    color: var(--muted);
+  }
+  .sheet [data-excluded] .menu-exclude:not(:focus-visible) > svg {
+    color: var(--bad);
+  }
+  .menu-exclude > .menu-check {
+    display: none;
   }
   .sheet .menu-rows hr {
     margin: 0;

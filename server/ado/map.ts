@@ -102,8 +102,7 @@ export function titleTags(title: string): string[] {
 }
 
 /** Azure DevOps lists the labels of open pull requests; whether it does for closed ones is not known. */
-export const tagsOf = (pr: RawPr): string[] | null =>
-  pr.status === 'active' ? [...titleTags(pr.title), ...labelNames(pr.labels ?? [])] : null;
+export const tagsOf = (pr: RawPr) => [...titleTags(pr.title), ...labelNames(pr.labels ?? [])];
 
 const threadStatuses: ThreadStatus[] = ['active', 'pending', 'fixed', 'wontFix', 'closed', 'byDesign'];
 

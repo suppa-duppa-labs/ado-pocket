@@ -60,10 +60,10 @@ priv struct Asked {
 priv struct Revision { rev: u64 }
 
 pub fn Prefs.filters(p: Prefs) -> Room {
-    Room { repos: p.repos.clone(), prFilters: p.prFilters.clone(), prAuthor: p.prAuthor.clone(), prReviewer: p.prReviewer.clone(), prTags: p.prTags.clone(), boardMine: p.boardMine, boardPeople: p.boardPeople.clone(), boardTypes: p.boardTypes.clone(), boardTags: p.boardTags.clone() }
+    Room { repos: p.repos.clone(), prFilters: p.prFilters.clone(), prAuthor: p.prAuthor.clone(), prReviewer: p.prReviewer.clone(), prTags: p.prTags.clone(), prNotAuthors: p.prNotAuthors.clone(), prNotReviewers: p.prNotReviewers.clone(), prNotTags: p.prNotTags.clone(), boardMine: p.boardMine, boardPeople: p.boardPeople.clone(), boardTypes: p.boardTypes.clone(), boardTags: p.boardTags.clone() }
 }
 priv fn Prefs.with_filters(p: Prefs, r: Room) -> Prefs {
-    Prefs { repos: r.repos.clone(), prFilters: r.prFilters.clone(), prAuthor: r.prAuthor.clone(), prReviewer: r.prReviewer.clone(), prTags: r.prTags.clone(), boardMine: r.boardMine, boardPeople: r.boardPeople.clone(), boardTypes: r.boardTypes.clone(), boardTags: r.boardTags.clone(), ..p.clone() }
+    Prefs { repos: r.repos.clone(), prFilters: r.prFilters.clone(), prAuthor: r.prAuthor.clone(), prReviewer: r.prReviewer.clone(), prTags: r.prTags.clone(), prNotAuthors: r.prNotAuthors.clone(), prNotReviewers: r.prNotReviewers.clone(), prNotTags: r.prNotTags.clone(), boardMine: r.boardMine, boardPeople: r.boardPeople.clone(), boardTypes: r.boardTypes.clone(), boardTags: r.boardTags.clone(), ..p.clone() }
 }
 
 priv fn State.known_pr(s: State, id: u64) -> Option<PrDetail> {

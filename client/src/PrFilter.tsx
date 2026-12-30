@@ -1,6 +1,18 @@
 import type { Person, PrStatus } from '../../shared/types';
-import { chosenLabel, type FilterItem, FilterMenu, tagList } from './FilterMenu';
-import { hasTag, type PrFilter, toggled, usefulFor } from './narrow';
+import { type FilterItem, FilterMenu } from './FilterMenu';
+import {
+  chosenLabel,
+  hasPerson,
+  hasTag,
+  type PrFilter,
+  toggled,
+  toggledPerson,
+  toggledTag,
+  usefulFor,
+  usefulTags,
+  withoutPerson,
+  withoutTag,
+} from './narrow';
 import { type SpacePrefs, useSpacePrefs } from './prefs';
 import { useSpace } from './space';
 import { Avatar } from './ui/bits';
@@ -22,7 +34,24 @@ const orders: { id: SpacePrefs['prOrder']; label: string }[] = [
   { id: 'activity', label: 'Latest activity first' },
 ];
 
-export const cleared = { prFilters: [], prAuthor: null, prReviewer: null, prTags: [] };
+export const cleared = {
+  prFilters: [],
+  prAuthor: null,
+  prReviewer: null,
+  prTags: [],
+  prNotAuthors: [],
+  prNotReviewers: [],
+  prNotTags: [],
+};
+
+const peopleLabel = ([one, many]: [string, string], shown: Person | null, excluded: Person[]) =>
+  shown || excluded.length > 0
+    ? chosenLabel(
+        shown ? [shown.name] : [],
+        [one, many, many],
+        excluded.map(({ name }) => name),
+      )
+    : `${one}…`;
 
 type Props = {
   status: PrStatus;
@@ -33,13 +62,15 @@ type Props = {
 
 export function PrFilterMenu({ status, authors, reviewers, tags }: Props) {
   const { prefs } = useSpace();
-  const { prFilters, prAuthor, prReviewer, prTags, prOrder } = useSpacePrefs();
-  const chosen = tags.filter((tag) => hasTag(prTags, tag));
+  const { prFilters, prAuthor, prReviewer, prTags, prNotAuthors, prNotReviewers, prNotTags, prOrder } =
+    useSpacePrefs();
+  const chosen = tags.filter((tag) => hasTag(usefulTags(status, prTags), tag));
+  const excluded = tags.filter((tag) => hasTag(prNotTags, tag));
   const on =
     usefulFor(status, prFilters).length +
-    (prAuthor ? 1 : 0) +
-    (prReviewer ? 1 : 0) +
-    (chosen.length > 0 ? 1 : 0);
+    (prAuthor || prNotAuthors.length > 0 ? 1 : 0) +
+    (prReviewer || prNotReviewers.length > 0 ? 1 : 0) +
+    (chosen.length + excluded.length > 0 ? 1 : 0);
   const items: FilterItem[] = [
     { label: 'All pull requests', checked: on === 0, onSelect: () => prefs.set(cleared) },
     ...groups.flatMap((group): FilterItem[] => {
@@ -57,42 +88,87 @@ export function PrFilterMenu({ status, authors, reviewers, tags }: Props) {
     }),
     'divider',
     {
-      label: prAuthor ? `Author: ${prAuthor.name}` : 'Author…',
-      checked: prAuthor !== null,
+      label: peopleLabel(['Author', 'Authors'], prAuthor, prNotAuthors),
+      checked: prAuthor !== null || prNotAuthors.length > 0,
       list: {
         title: 'Author',
         name: 'authors',
-        any: { label: 'Anyone', checked: !prAuthor, onSelect: () => prefs.set({ prAuthor: null }) },
+        any: {
+          label: 'Anyone',
+          checked: !prAuthor && prNotAuthors.length === 0,
+          onSelect: () => prefs.set({ prAuthor: null, prNotAuthors: [] }),
+        },
         choices: authors.map((a) => ({
           key: a.id,
           label: a.name,
           icon: <Avatar person={a} size={20} />,
           checked: a.id === prAuthor?.id,
-          onSelect: () => prefs.set({ prAuthor: a }),
+          onSelect: () => prefs.set({ prAuthor: a, prNotAuthors: withoutPerson(prNotAuthors, a) }),
+          exclusion: {
+            on: hasPerson(prNotAuthors, a),
+            onToggle: () =>
+              prefs.set({
+                prAuthor: a.id === prAuthor?.id ? null : prAuthor,
+                prNotAuthors: toggledPerson(prNotAuthors, a),
+              }),
+          },
         })),
       },
     },
     {
-      label: prReviewer ? `Reviewer: ${prReviewer.name}` : 'Reviewer…',
-      checked: prReviewer !== null,
+      label: peopleLabel(['Reviewer', 'Reviewers'], prReviewer, prNotReviewers),
+      checked: prReviewer !== null || prNotReviewers.length > 0,
       list: {
         title: 'Reviewer',
         name: 'reviewers',
-        any: { label: 'Anyone', checked: !prReviewer, onSelect: () => prefs.set({ prReviewer: null }) },
+        any: {
+          label: 'Anyone',
+          checked: !prReviewer && prNotReviewers.length === 0,
+          onSelect: () => prefs.set({ prReviewer: null, prNotReviewers: [] }),
+        },
         choices: reviewers.map((r) => ({
           key: r.id,
           label: r.name,
           checked: r.id === prReviewer?.id,
-          onSelect: () => prefs.set({ prReviewer: r }),
+          onSelect: () => prefs.set({ prReviewer: r, prNotReviewers: withoutPerson(prNotReviewers, r) }),
+          exclusion: {
+            on: hasPerson(prNotReviewers, r),
+            onToggle: () =>
+              prefs.set({
+                prReviewer: r.id === prReviewer?.id ? null : prReviewer,
+                prNotReviewers: toggledPerson(prNotReviewers, r),
+              }),
+          },
         })),
       },
     },
   ];
   if (tags.length > 0) {
     items.push({
-      label: chosenLabel(chosen, ['Tag', 'Tags', 'tags']),
-      checked: chosen.length > 0,
-      list: tagList(tags, prTags, (prTags) => prefs.set({ prTags })),
+      label: chosenLabel(chosen, ['Tag', 'Tags', 'tags'], excluded),
+      checked: chosen.length + excluded.length > 0,
+      list: {
+        title: 'Tags',
+        name: 'tags',
+        any: {
+          label: 'Any tag',
+          checked: chosen.length + excluded.length === 0,
+          onSelect: () => prefs.set({ prTags: [], prNotTags: [] }),
+        },
+        choices: tags.map((tag) => ({
+          label: tag,
+          checked: hasTag(chosen, tag),
+          staysOpen: true,
+          onSelect: () =>
+            prefs.set({ prTags: toggledTag(prTags, tag), prNotTags: withoutTag(prNotTags, tag) }),
+          exclusion: {
+            on: hasTag(prNotTags, tag),
+            onToggle: () =>
+              prefs.set({ prTags: withoutTag(prTags, tag), prNotTags: toggledTag(prNotTags, tag) }),
+            only: status !== 'active',
+          },
+        })),
+      },
     });
   }
   if (status === 'active') {
