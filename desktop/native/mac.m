@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15, EventErrand = 16, EventStep = 17 };
+enum { EventAnswer = 1, EventPush = 2, EventLive = 3, EventCode = 4, EventLook = 5, EventUpdate = 6, EventEngine = 7, EventLink = 8, EventRightClick = 9, EventResize = 10, EventCopyLink = 11, EventTravel = 12, EventPermission = 13, EventCopy = 14, EventTray = 15, EventErrand = 16, EventStep = 17, EventPress = 18 };
 
 @interface PocketEvent : NSObject {
 @public
@@ -541,6 +541,84 @@ void pocket_stay(void) {
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:keeper andSelector:@selector(quit:reply:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
 }
 
+// `keys` is the modifiers as the toolkit counts them, a colon and the key, or nothing.
+static void set_keys(NSMenuItem *item, NSString *keys) {
+    NSUInteger colon = [keys rangeOfString:@":"].location;
+    NSInteger held = keys.integerValue;
+    NSString *key = colon == NSNotFound ? @"" : [keys substringFromIndex:colon + 1];
+    // AppKit compares a letter pressed with Shift as a capital.
+    item.keyEquivalent = held & 2 ? key.uppercaseString : key;
+    item.keyEquivalentModifierMask = (held & 1 ? NSEventModifierFlagCommand : 0) | (held & 2 ? NSEventModifierFlagShift : 0) | (held & 4 ? NSEventModifierFlagOption : 0) | (held & 8 ? NSEventModifierFlagControl : 0);
+}
+
+static NSString *const EVEN_ZOOM_IN = @"zoomIn=";
+
+int32_t pocket_menu_bar(const uint8_t *text, uint64_t len) {
+    if (!NSApp.mainMenu) return 0;
+    NSMutableDictionary<NSString *, NSString *> *keys = [NSMutableDictionary dictionary];
+    for (NSString *line in [text_of(text, len) componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString *> *f = [line componentsSeparatedByString:@"\t"];
+        if (f.count == 2) keys[f[0]] = f[1];
+    }
+    // Command and the plus key are "=" on most keyboards, unless Shift is held too.
+    keys[EVEN_ZOOM_IN] = [keys[@"zoomIn"] isEqualToString:@"1:+"] ? @"1:=" : @"";
+    for (NSMenuItem *top in NSApp.mainMenu.itemArray)
+        for (NSMenuItem *item in top.submenu.itemArray) {
+            NSString *command = [item.representedObject isKindOfClass:NSString.class] ? item.representedObject : nil;
+            if (command && keys[command]) set_keys(item, keys[command]);
+        }
+    return 1;
+}
+
+@interface PocketRecorder : NSView
+@end
+@implementation PocketRecorder
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+@end
+
+// While keys are recorded, neither the menu bar nor the toolkit may act on them. The toolkit gives keys to AppKit,
+// and so to a monitor, only while a view above its own has the focus.
+void pocket_record(int32_t on) {
+    static id monitor;
+    static PocketRecorder *recorder;
+    static __weak NSResponder *before;
+    NSWindow *window = main_window();
+    if (!on) {
+        if (!monitor) return;
+        [NSEvent removeMonitor:monitor];
+        monitor = nil;
+        if (window.firstResponder == recorder) [window makeFirstResponder:before];
+        [recorder removeFromSuperview];
+        return;
+    }
+    if (!window) return;
+    if (!recorder) recorder = [PocketRecorder new];
+    if (window.firstResponder != recorder) {
+        before = window.firstResponder;
+        if (recorder.superview != window.contentView) [window.contentView addSubview:recorder];
+        [window makeFirstResponder:recorder];
+    }
+    if (monitor) return;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+        if (event.window != main_window()) return event;
+        NSEventModifierFlags flags = event.modifierFlags;
+        BOOL chord = (flags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0;
+        NSString *typed = event.characters, *plain = [event charactersByApplyingModifiers:0];
+        NSString *said = chord || !typed.length ? plain.lowercaseString : typed;
+        if (!said.length || event.isARepeat) return nil;
+        NSData *scalars = [said dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
+        uint32_t key = 0;
+        [scalars getBytes:&key length:sizeof key];
+        if (key == NSEnterCharacter) key = NSCarriageReturnCharacter;
+        if (key == NSBackTabCharacter) key = NSTabCharacter;
+        int32_t held = (flags & NSEventModifierFlagCommand ? 1 : 0) | (flags & NSEventModifierFlagShift ? 2 : 0) | (flags & NSEventModifierFlagOption ? 4 : 0) | (flags & NSEventModifierFlagControl ? 8 : 0);
+        post(EventPress, key, held, nil);
+        return nil;
+    }];
+}
+
 @interface PocketView : NSObject <NSMenuItemValidation> {
 @public
     BOOL able[3];
@@ -566,18 +644,18 @@ void pocket_view_menu(int32_t smaller, int32_t usual, int32_t larger) {
         NSMenu *menu = [NSApp.mainMenu.itemArray filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"submenu.title == 'View'"]].firstObject.submenu;
         if (!menu) return;
         view = [PocketView new];
-        // Command and the plus key are "=" on most keyboards, unless Shift is held too.
-        struct { NSString *title, *key; NSInteger by; BOOL hidden; } items[] = {{@"Actual Size", @"0", 0, NO}, {@"Zoom In", @"+", 1, NO}, {@"Zoom In", @"=", 1, YES}, {@"Zoom Out", @"-", -1, NO}};
+        struct { NSString *title, *command; NSInteger by; BOOL hidden; } items[] = {{@"Actual Size", @"actualSize", 0, NO}, {@"Zoom In", @"zoomIn", 1, NO}, {@"Zoom In", EVEN_ZOOM_IN, 1, YES}, {@"Zoom Out", @"zoomOut", -1, NO}};
         for (NSInteger i = 0; i < 4; i++) {
-            NSMenuItem *item = [menu insertItemWithTitle:items[i].title action:@selector(resize:) keyEquivalent:items[i].key atIndex:i];
+            NSMenuItem *item = [menu insertItemWithTitle:items[i].title action:@selector(resize:) keyEquivalent:@"" atIndex:i];
+            item.representedObject = items[i].command;
             item.target = view;
             item.tag = items[i].by;
             item.hidden = items[i].hidden;
             item.allowsKeyEquivalentWhenHidden = items[i].hidden;
         }
         [menu insertItem:[NSMenuItem separatorItem] atIndex:4];
-        NSMenuItem *copy = [menu addItemWithTitle:@"Copy Link" action:@selector(copyLink:) keyEquivalent:@"C"];
-        copy.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        NSMenuItem *copy = [menu addItemWithTitle:@"Copy Link" action:@selector(copyLink:) keyEquivalent:@""];
+        copy.representedObject = @"copyLink";
         copy.target = view;
         copy.hidden = YES;
         copy.allowsKeyEquivalentWhenHidden = YES;
@@ -611,8 +689,10 @@ void pocket_go_menu(int32_t back, int32_t forward) {
         if (!bar || view == NSNotFound) return;
         go = [PocketGo new];
         NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Go"];
-        [menu addItemWithTitle:@"Back" action:@selector(travel:) keyEquivalent:@"["].tag = 0;
-        [menu addItemWithTitle:@"Forward" action:@selector(travel:) keyEquivalent:@"]"].tag = 1;
+        [menu addItemWithTitle:@"Back" action:@selector(travel:) keyEquivalent:@""].representedObject = @"back";
+        NSMenuItem *forward = [menu addItemWithTitle:@"Forward" action:@selector(travel:) keyEquivalent:@""];
+        forward.representedObject = @"forward";
+        forward.tag = 1;
         for (NSMenuItem *item in menu.itemArray) item.target = go;
         [bar insertItemWithTitle:@"Go" action:nil keyEquivalent:@"" atIndex:(NSInteger)view + 1].submenu = menu;
     }
@@ -647,8 +727,11 @@ void pocket_edit_menu(int32_t copy, int32_t undo, int32_t redo) {
         NSMenu *menu = [NSApp.mainMenu.itemArray filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"submenu.title == 'Edit'"]].firstObject.submenu;
         if (!menu) return;
         edit = [PocketEdit new];
-        for (NSMenuItem *item in menu.itemArray)
-            if (item.action == @selector(copy:) || item.action == @selector(undo:) || item.action == @selector(redo:)) item.target = edit;
+        for (NSMenuItem *item in menu.itemArray) {
+            if (item.action == @selector(undo:)) item.representedObject = @"undo";
+            if (item.action == @selector(redo:)) item.representedObject = @"redo";
+            if (item.representedObject || item.action == @selector(copy:)) item.target = edit;
+        }
     }
     edit->copies = copy != 0;
     edit->undoes = undo != 0;
@@ -956,7 +1039,7 @@ void pocket_relaunch(void) {
 @end
 
 // The first line is the count beside the icon and whether a line has news; each line after it is an item's kind, text,
-// what a click sends back, key, and whether it has news. Nothing at all takes the icon away.
+// what a click sends back, keys, and whether it has news. Nothing at all takes the icon away.
 void pocket_tray(const uint8_t *menu, uint64_t len) {
     static NSStatusItem *item;
     static PocketTray *tray;
@@ -995,7 +1078,8 @@ void pocket_tray(const uint8_t *menu, uint64_t len) {
         if ([f[0] isEqualToString:@"rule"]) [m addItem:NSMenuItem.separatorItem];
         else if ([f[0] isEqualToString:@"head"]) [m addItem:[NSMenuItem sectionHeaderWithTitle:f[1]]];
         else {
-            NSMenuItem *it = [m addItemWithTitle:f[1] action:@selector(pick:) keyEquivalent:f[3]];
+            NSMenuItem *it = [m addItemWithTitle:f[1] action:@selector(pick:) keyEquivalent:@""];
+            set_keys(it, f[3]);
             it.target = tray;
             it.representedObject = f[2];
             it.enabled = f[2].length > 0;

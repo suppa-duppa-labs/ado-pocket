@@ -12,7 +12,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
     if sheet is .Picture { .. } { v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_gallery(mut look, mut v, s) }; return }
     let q = look.p
     let (title, wide) = s.heading(sheet)
-    let foot = !(sheet is .Settings | .Phone | .People { .. } | .LinkItem { .. } | .AddTag { .. } | .AddSpace | .Space { .. })
+    let foot = !(sheet is .Settings | .Shortcuts | .Phone | .People { .. } | .LinkItem { .. } | .AddTag { .. } | .AddSpace | .Space { .. })
     v.stack("sheet$i", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let pin: Option<Pin> = if sheet is .Settings { s.pin } else { .None }
         let dim = ui.Color.srgb(0u8, 0u8, 0u8, if pin is .Some(_) { 0.0 } else { 0.5 })
@@ -25,7 +25,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
         v.col("place", place) { mut v =>
             look.spots.insert("sheet", v.scope_id().child("sheet"))
             v.col("sheet", ui.Box { w: .Fixed(wide), h: .Hug, max_h: most, style: v.style(ui.Style { bg: .Some(q.bg), hover_bg: .Some(q.bg), pressed_bg: .Some(q.bg), border: .Some(q.field_line), border_w: 1.0, radius: 12.0, clip_children: true, shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.45 }) }) { mut v =>
-                v.on_click(.Nothing)
+                v.on_click(if s.is_recording() { .Rekey { how: .Stop } } else { .Nothing })
                 v.row("head", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, pad: inset(SHEET_EDGE, 0.0, 10.0, 0.0) }) { mut v =>
                     fit(mut v, "title", title, semibold(HEADING), q.text)
                     icon_button(look, mut v, "close", "x", "Close", .Close)
@@ -46,6 +46,7 @@ pub fn draw_sheets(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } 
 priv fn State.heading(s: State, sheet: Sheet) -> (str, f32) {
     match sheet {
         .Settings => ("Settings", FORM)
+        .Shortcuts => ("Keyboard shortcuts", FORM)
         .Phone => ("Phone", SMALL_FORM)
         .AddSpace => (s.adding.title(), SMALL_FORM)
         .Space { id } => (match s.space_at(id) { .Some(x) => x.name.clone(), .None => "" }, SMALL_FORM)
@@ -70,6 +71,7 @@ priv fn State.open_pr(s: State) -> Option<PrDetail> { match s.pr { .Some(p) => p
 priv fn sheet_body(mut look: Look, mut v: ui.View<Msg>, s: State, sheet: Sheet, room: f32) needs { Mac } {
     match sheet {
         .Settings => settings(mut look, mut v, s, room)
+        .Shortcuts => shortcuts_sheet(look, mut v, s)
         .Phone => phone_sheet(mut look, mut v, s)
         .AddSpace => add_steps(mut look, mut v, s, 320.0)
         .Space { id } => space_sheet(mut look, mut v, s, id)
@@ -331,6 +333,14 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
         switch_row(look, mut v, "split", "Side by side", was.split, .Change { prefs: Prefs { split: !was.split, ..was.clone() } })
         rule(look, mut v, "line-c")
         switch_row(look, mut v, "newest", "Newest comments first", was.newestFirst, .Change { prefs: Prefs { newestFirst: !was.newestFirst, ..was.clone() } })
+    }
+    v.col("keys", boxed(look, mut v)) { mut v =>
+        v.row("shortcuts", line_box(look, mut v)) { mut v =>
+            v.on_click(.Open { sheet: .Shortcuts })
+            fit(mut v, "label", "Keyboard shortcuts", regular(BODY), p.text)
+            symbol(mut v, "go", "chevron-right", 11.0, p.muted)
+        }
+        v.describe(0u8, "Keyboard shortcuts")
     }
     v.col("app", boxed(look, mut v)) { mut v =>
         v.row("version", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>

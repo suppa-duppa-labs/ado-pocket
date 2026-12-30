@@ -33,7 +33,7 @@ pub fn State.tray(s: State) -> Vec<TrayItem> {
     }
     if !out.is_empty() { out.push(TrayItem { kind: .rule }) }
     if checked > 0 { out.push(TrayItem { text: "Last updated ${s.clock.time(checked)}" }) }
-    out.push(TrayItem { text: "Check now", act: "check", key: "r" })
+    out.push(TrayItem { text: "Check now", act: "check", key: s.prefs.menu_keys("refresh") })
     out.push(TrayItem { text: "Open ADO Pocket", act: "show" })
     out.push(TrayItem { text: "Quit", act: "quit" })
     out

@@ -8,7 +8,7 @@ pub fn draw(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     look.spots = std.Map.new<str, ui.Id>()
     look.anchors = []
     let p = look.p
-    keys(look, mut v, s)
+    keys(mut v, s)
     look.selection = s.selection.clone()
     look.offers = .None
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
@@ -24,40 +24,19 @@ pub fn draw(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     }
 }
 
-priv fn keys(look: Look, mut v: ui.View<Msg>, s: State) {
+priv fn keys(mut v: ui.View<Msg>, s: State) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Escape)
-    v.key(.Char(','), cmd, .Open { sheet: .Settings })
-    v.key(.Char('r'), cmd, .Refresh)
     let typing = s.typing()
     if !s.sheets.is_empty() { v.key(.Enter, cmd, .Submit) } else if !typing.is_empty() { v.key(.Enter, cmd, .Send { area: typing.clone(), how: .Now }) }
     if !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .Picture { .. } {
         v.key(.Left, ui.Mods {}, .Turn { on: false })
         v.key(.Right, ui.Mods {}, .Turn { on: true })
-        v.key(.Char('c'), ui.Mods {}, .Together)
     }
-    if !(s.phase is .In) || !s.sheets.is_empty() { return }
-    if s.spaces.len() > 1 { for i in 0..std.num.min(s.spaces.len(), 9) { v.key(.Char('1' + i.to_u32()), ui.Mods { ctrl: true }, .GoSpace { id: s.spaces[i].id.clone() }) } }
-    if s.something_new() is .Some(sheet) { v.key(.Char('n'), cmd, .Open { sheet: sheet.clone() }) }
-    v.key(.Char('1'), cmd, .Section { to: .prs })
-    v.key(.Char('2'), cmd, .Section { to: .pipelines })
-    if s.has_board() { v.key(.Char('3'), cmd, .Section { to: .board }) }
-    v.key(.Char('['), cmd, .Travel { forward: false })
-    v.key(.Char(']'), cmd, .Travel { forward: true })
-    v.key(.Char('s'), ui.Mods { cmd: true, ctrl: true }, .Change { prefs: Prefs { listOpen: !s.prefs.listOpen, ..s.prefs.clone() } })
-    let reviews = s.section is .prs && s.pr is .Some(_)
-    if reviews { v.key(.Char('f'), cmd, .SearchCode { text: "" }) }
-    if !typing.is_empty() || s.filtering || s.finding { return }
-    if reviews { v.key(.Char('/'), ui.Mods {}, .SearchCode { text: "" }) }
+    bind_shortcuts(mut v, s)
+    if !s.is_free() { return }
     if s.has_selection() { v.key(.Char('c'), cmd, .CopySelected) }
     else if s.pr is .Some(p) { if p.pick is .Some(_) && !s.reading() { v.key(.Char('c'), cmd, .CopyLines) } }
-    v.key(.Char('z'), cmd, .Undo)
-    v.key(.Char('z'), ui.Mods { cmd: true, shift: true }, .Redo)
-    v.key(.Char('j'), ui.Mods {}, .Step { down: true })
-    v.key(.Char('k'), ui.Mods {}, .Step { down: false })
-    v.key(.Down, ui.Mods {}, .Step { down: true })
-    v.key(.Up, ui.Mods {}, .Step { down: false })
-    v.key(.Char('v'), ui.Mods {}, .ToggleViewed)
 }
 
 pub fn State.repos_label(s: State) -> str {

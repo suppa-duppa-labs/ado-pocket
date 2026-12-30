@@ -2,6 +2,7 @@ import { useContext, useSyncExternalStore } from 'react';
 import { type ThemeId, TOKENS, themeOf } from '../../shared/themes';
 import type { Person } from '../../shared/types';
 import type { PrFilter } from './narrow';
+import type { Shortcuts } from './shortcuts';
 import { applySize, keepingPlaces } from './size';
 import { SpaceContext } from './space';
 import type { SpaceStorage } from './storage';
@@ -27,6 +28,7 @@ export type Prefs = {
   talkSide: TalkSide;
   ticketWidth: number | null;
   askedAboutNotifications: boolean;
+  shortcuts: Shortcuts;
 };
 export type SpacePrefs = {
   repos: string[];
@@ -70,6 +72,7 @@ const defaults: Prefs = {
   talkSide: 'left',
   ticketWidth: null,
   askedAboutNotifications: false,
+  shortcuts: {},
 };
 const spaceDefaults: SpacePrefs = {
   repos: [],
@@ -169,8 +172,9 @@ const subscribe = (fn: () => void) => {
   };
 };
 
+export const currentPrefs = () => prefs;
 /** How the app looks and reads, the same in every space. */
-export const usePrefs = () => useSyncExternalStore(subscribe, () => prefs);
+export const usePrefs = () => useSyncExternalStore(subscribe, currentPrefs);
 
 export const SPACE_PREFS = Object.keys(spaceDefaults);
 export type SpacePrefsStore = ReturnType<typeof createSpacePrefs>;

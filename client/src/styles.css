@@ -3414,6 +3414,41 @@ dialog {
 .row:disabled {
   opacity: 0.4;
 }
+.shortcut {
+  flex-wrap: wrap;
+}
+.shortcut .row-end {
+  flex: none;
+  min-height: 28px;
+}
+.shortcut-keys {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--bg);
+  text-align: center;
+  white-space: nowrap;
+}
+.shortcut-keys:hover {
+  border-color: var(--faint);
+}
+.shortcut-keys[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--muted);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.shortcut-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  color: var(--warn);
+}
+.shortcut-note > :first-child {
+  flex: 1;
+}
 .projects {
   display: grid;
   gap: 6px;

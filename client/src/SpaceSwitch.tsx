@@ -3,13 +3,14 @@ import { type MouseEvent, useEffect, useSyncExternalStore } from 'react';
 import type { Space } from '../../shared/types';
 import { AddSpace } from './dialogs/AddSpace';
 import { useEntrance } from './entrance';
+import { usePrefs } from './prefs';
+import { IS_MAC, pressed } from './pressed';
+import { type CommandId, keysOf, labelOf, type Shortcuts, spaceCommand } from './shortcuts';
 import { rem } from './size';
 import { useSpace } from './space';
 import { spaceClient } from './spaces';
 import { usePhone, useTouch } from './ui/hooks';
 import { type MenuItem, openMenu } from './ui/Menu';
-
-const LAST_KEY = 9;
 
 export const showSpace = (space: Pick<Space, 'id' | 'home'>) => spaceClient(space).navigation.show();
 
@@ -36,17 +37,22 @@ export function SpaceTile({ space, size = 20 }: { space: Pick<Space, 'name' | 'h
 function useDigits(spaces: Space[]) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+      const command = pressed(e);
+      const space = command && spaces.find((_, i) => spaceCommand(i) === command);
+      if (!space) return;
       if (document.querySelector('dialog.sheet[open]')) return;
       if ((e.target as HTMLElement).closest('input, textarea, select')) return;
-      const space = spaces[Number(e.key) - 1];
-      if (!space) return;
       e.preventDefault();
       showSpace(space);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [spaces]);
+}
+
+function SpaceKeys({ command, own }: { command: CommandId | undefined; own: Shortcuts }) {
+  const combo = command && keysOf(own, command)[0];
+  return combo && <kbd>{labelOf(combo, IS_MAC)}</kbd>;
 }
 
 let adding = false;
@@ -74,6 +80,7 @@ export function SpaceSwitch({ place }: SwitchProps) {
   const phone = usePhone();
   const touch = useTouch();
   const { spaces = [], manages = false } = useEntrance().data ?? {};
+  const { shortcuts } = usePrefs();
   const current = spaces.find((s) => s.id === id);
   if (!current || spaces.length < 2) return null;
   const waiting = spaces.reduce((n, s) => (s === current ? n : n + s.waiting), 0);
@@ -87,7 +94,7 @@ export function SpaceSwitch({ place }: SwitchProps) {
         <>
           {space.azure === 'expired' && <AlertFillIcon className="tone-warn" aria-label="Sign-in expired" />}
           {space !== current && space.waiting > 0 && <span className="count">{space.waiting}</span>}
-          {!touch && i < LAST_KEY && <kbd>{i + 1}</kbd>}
+          {!touch && <SpaceKeys command={spaceCommand(i)} own={shortcuts} />}
         </>
       ),
       onSelect: () => showSpace(space),

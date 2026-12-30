@@ -29,6 +29,9 @@ pub extern service Mac {
     fn permission(ask: i32) = "pocket_permission"
     fn permission_settings() = "pocket_permission_settings"
     fn view_menu(smaller: i32, usual: i32, larger: i32) = "pocket_view_menu"
+    /// Puts these keys in the menu bar; 0 while there is none.
+    fn menu_bar(keys: [u8]) -> i32 = "pocket_menu_bar"
+    fn record(on: i32) = "pocket_record"
     fn go_menu(back: i32, forward: i32) = "pocket_go_menu"
     fn edit_menu(copy: i32, undo: i32, redo: i32) = "pocket_edit_menu"
     fn finicky(mut out: [u8]) -> i32 = "pocket_finicky"
@@ -59,6 +62,7 @@ pub enum Arrival {
     Permission { now: Permission }
     Copy
     Step { back: bool }
+    Press { key: u64, mods: u32 }
     Tray { act: str }
     Errand { step: ErrandKind, ok: bool, text: str }
 }
@@ -83,6 +87,7 @@ pub fn next_arrival() -> Option<Arrival> needs { Mac } {
         13 => .Permission { now: match status { 0 => .Unasked, 1 => .Denied, _ => .Granted } }
         14 => .Copy
         17 => .Step { back: status == 1 }
+        18 => .Press { key: id, mods: status.to_u32() }
         15 => .Tray { act: std.text.from_utf8_lossy(body) }
         16 => .Errand { step: match id { 1 => .Installed, 2 => .Asked, 3 => .Answered, _ => .Removed }, ok: status == 1, text: std.text.from_utf8_lossy(body) }
         _ => .Look

@@ -184,7 +184,7 @@ pub fn State.visit(mut s: State, id: str, body: |mut State| -> ()) {
     for o in std.mem.replace(mut s.orders, move orders) { if !(o is .Focus { .. } | .Show) { s.orders.push(o.clone()) } }
 }
 
-fn is_of_the_app(sheet: Sheet) -> bool { sheet is .Settings | .Phone | .AddSpace | .Space { .. } | .Sure { .. } }
+fn is_of_the_app(sheet: Sheet) -> bool { sheet is .Settings | .Shortcuts | .Phone | .AddSpace | .Space { .. } | .Sure { .. } }
 
 pub fn State.leave_view(mut s: State) {
     s.let_go(.None)

@@ -79,6 +79,7 @@ import { MergeSheet } from './pr/MergeSheet';
 import { type PrDialog, PrMenu } from './pr/PrMenu';
 import { ReviewForm } from './pr/Review';
 import { setPrefs, type TalkSide, usePrefs, useSpacePrefs } from './prefs';
+import { pressed } from './pressed';
 import {
   beneath,
   type Compare,
@@ -866,8 +867,9 @@ function useFileKeys(pr: PrDetail | undefined, route: Route) {
   useEffect(() => {
     if (!pr || !set || route.reading || route.run !== null) return;
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || target.closest('input, textarea, select, dialog')) return;
+      const command = pressed(e);
+      if (command !== 'nextFile' && command !== 'previousFile' && command !== 'viewed') return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, dialog')) return;
       const at = shown.findIndex((f) => f.path === route.file);
       const go = (i: number) => {
         const next = shown[i];
@@ -876,9 +878,9 @@ function useFileKeys(pr: PrDetail | undefined, route: Route) {
             replace: snapshot().route.file !== null,
           });
       };
-      if (e.key === 'j' || e.key === 'ArrowDown') go(at + 1);
-      else if ((e.key === 'k' || e.key === 'ArrowUp') && at > 0) go(at - 1);
-      else if (e.key === 'v' && shown[at]) setViewed([shown[at]], !shown[at].viewed);
+      if (command === 'nextFile') go(at + 1);
+      else if (command === 'previousFile' && at > 0) go(at - 1);
+      else if (command === 'viewed' && shown[at]) setViewed([shown[at]], !shown[at].viewed);
       else return;
       e.preventDefault();
     };
@@ -905,7 +907,7 @@ function useCodeSearch(route: Route) {
   useEffect(() => {
     if (pr === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (pressed(e) !== 'searchCode') return;
       if ((e.target as HTMLElement).closest('input, textarea, select, dialog')) return;
       e.preventDefault();
       setText((now) => now ?? '');
