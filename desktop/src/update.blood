@@ -30,6 +30,7 @@ pub fn update(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .FocusAt { id } { c.focus(id); return }
     let (toasts, searches, steps) = (s.toasts.len(), s.searches, s.trail.steps)
     let course = course_of(m)
+    if is_touch(m) { s.touched = s.clock.now }
     let wanted: Option<str> = if m is .Type { name, text } { if name == "find" || name == "item" { .Some(text.clone()) } else { .None } } else { .None }
     handle(mut s, move m)
     s.lay_beside()
@@ -295,6 +296,7 @@ pub fn handle(mut s: State, move m: Msg) {
             use_repo(mut s, id)
         }
         .UsePipeline { id } => { let _ = s.sheets.try_pop(); s.sheets.push(.NewRun { pipeline: id, ref: "", values: std.Map.new<str, str>() }); use_pipeline(mut s, id, "") }
+        .OfferNews => offer_news(mut s)
         .SkipUpdate => if s.upgrade is .Ready { version, .. } { s.prefs.skipped = version.clone(); s.upgrade = .None }
     }
 }

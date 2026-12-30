@@ -104,6 +104,8 @@ pub struct Prefs {
     pub ticketWidth: u32 = 0
     pub shortcuts: Vec<Shortcut> = []
     pub skipped: str = ""
+    /// The news someone was told of; nothing is kept here by a version from before there were any.
+    pub told: Option<Vec<str>> = .None
     /// Someone was told that macOS blocks the notifications, or blocked them just then.
     pub toldBlocked: bool = false
 }
@@ -364,6 +366,7 @@ pub enum Sheet {
     AddSpace
     Space { id: str }
     TurnOnNotifications
+    WhatsNew { news: Vec<News> }
     Merge { pr: u64, strategy: Strategy, delete_source: bool, transition: bool }
     EditPr { pr: u64 }
     NewPr { repo: str, draft: bool }
@@ -431,6 +434,11 @@ pub struct State {
     pub version: str = ""
     pub upgrade: Upgrade = .None
     pub curious: bool = false
+    pub news: Vec<News> = []
+    /// When someone last did something here.
+    pub touched: i64 = 0
+    /// What a link or a notification opened.
+    pub led: Option<Stop> = .None
     /// Whether Finicky opens the links of every organization here.
     pub links_here: bool = false
     pub linking: Linking = .Not
@@ -766,6 +774,7 @@ pub enum Msg {
     Submit
     AzureSignIn
     SkipUpdate
+    OfferNews
     CheckUpdate
     Over { row: Option<(u64, u64)> }
     Filtering { on: bool }

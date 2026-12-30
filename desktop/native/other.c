@@ -15,6 +15,7 @@ int32_t pocket_random(uint8_t *out, uint64_t len) { memset(out, 0, len); return 
 int32_t pocket_dark(void) { return 1; }
 int32_t pocket_still(void) { return 0; }
 int32_t pocket_image(const uint8_t *a, uint64_t b, uint32_t c, uint32_t *d, uint32_t *e) { (void)a, (void)b, (void)c, (void)d, (void)e; return 0; }
+int32_t pocket_frame(const uint8_t *a, uint64_t b, uint32_t c, uint32_t *d, uint32_t *e, uint32_t *f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; return 0; }
 void pocket_pixels(uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_drag_areas(float a, float b, float c, float d, float e) { (void)a, (void)b, (void)c, (void)d, (void)e; }
 int32_t pocket_info(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }

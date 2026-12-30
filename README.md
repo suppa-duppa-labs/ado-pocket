@@ -23,6 +23,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - ⌘Z and ⌘⇧Z, or Ctrl+Z and Ctrl+Shift+Z, undo and redo what you did, step by step: moved tickets, viewed files, filters, what you follow, and the title, description, draft state, reviewers, tags and work items of a pull request.
   What somebody else changed since stays as it is.
 - Keyboard shortcuts that can be changed, cleared and reset in the settings of the web app and the Mac app.
+- After an update, a popup with what is new, which the settings open again.
 - One field that finds any pull request of the project by number, title, author, branch, repository or address.
 - Diffs with comments, replies, votes and viewed files.
 - In a wide window, the conversation beside the changes, on the left or on the right, with the reviewers, tags and work items next to the description.
@@ -298,6 +299,24 @@ It prints two addresses: the app, and a page with the code that opens it, the ac
 | `TRY_URL`, `TRY_CONTROL_URL`   | Their HTTPS addresses, to open them from another device        |
 | `TRY_DIR`                      | The folder it keeps everything in                              |
 
+### What's new
+
+Both apps tell once what changed since the version someone had.
+A change that people notice brings its own entry, in the same pull request:
+
+1. `bun scripts/news.ts add ID` starts `news/ID.json`, for example with the ID `faster-search`.
+   It also drops the pictures of old entries, so that only the newest twelve pictured ones keep theirs.
+2. Fill it in: `title` in a few words, `text` in a sentence or two for people who use the app, and in `apps` whether it is about `web`, `mac` or both.
+   Add `"touch": false` when the web app does not have it on a touch device.
+3. For a change that is better seen than read, add `"picture": "still"` or `"picture": "moving"`, and `news/ID.ts` with what to show: a page of the made-up project and what happens on it.
+   `bun run build` and `bun scripts/news-pictures.ts ID` then make the pictures, light and dark.
+   That needs `ffmpeg` with SVT-AV1.
+
+`bun run check` fails when an entry is malformed or a picture is missing, too large or of no entry.
+No entry names a version: each app remembers on the device which entries it told, and shows the others.
+Only an entry for a change that is already in a release says so, as `"released": "1.2.3"`.
+It is then not news to people who have the app.
+
 ### The Mac app
 
 The window lives in `desktop` and is written in [Blood](https://github.com/anomalyco/blood), which is young: `package.blood` names the version it builds with.
@@ -323,6 +342,7 @@ It opens no `ado-pocket://` links and never updates.
 
 To release, make a signing key once with `scripts/signing-key.sh KEY.p12 PASSWORD-FILE` and keep it safe: an installed app only accepts updates signed with the same key.
 Then run `bun run engine`, set `SIGNING_KEY` and `SIGNING_PASSWORD_FILE`, run `scripts/package.sh` with the new version, and attach the disk image and the archive to a GitHub release tagged with that version.
+`bun scripts/news.ts notes` prints what is new since the last release, from the entries that came after its tag, for the text of the GitHub release.
 
 ## License
 

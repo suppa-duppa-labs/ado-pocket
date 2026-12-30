@@ -42,6 +42,7 @@ pub struct Look {
     pub space: str = ""
     pub scenes: Vec<Scene> = []
     pub wanted: Vec<str> = []
+    pub films: Vec<Film> = []
     pub diff: DiffLook
     pub log: LogLook
     pub code: CodeLook

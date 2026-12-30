@@ -397,6 +397,26 @@ static CGImageRef drawing_of(NSData *data, uint32_t most) {
     return image ? CGImageRetain(image) : NULL;
 }
 
+static int keep_pixels(CGImageRef image, uint32_t *w, uint32_t *h) {
+    size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+    NSMutableData *out = [NSMutableData dataWithLength:iw * ih * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(out.mutableBytes, iw, ih, 8, iw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!c) return 0;
+    CGContextDrawImage(c, CGRectMake(0, 0, iw, ih), image);
+    CGContextRelease(c);
+    uint8_t *p = out.mutableBytes;
+    for (size_t i = 0; i < iw * ih; i++, p += 4) {
+        if (p[3] == 0 || p[3] == 255) continue;
+        for (int k = 0; k < 3; k++) p[k] = (uint8_t)MIN(255, (p[k] * 255 + p[3] / 2) / p[3]);
+    }
+    g_pixels = out;
+    *w = (uint32_t)iw;
+    *h = (uint32_t)ih;
+    return 1;
+}
+
 int32_t pocket_image(const uint8_t *bytes, uint64_t len, uint32_t most, uint32_t *w, uint32_t *h) {
     @autoreleasepool {
         g_pixels = nil;
@@ -408,27 +428,31 @@ int32_t pocket_image(const uint8_t *bytes, uint64_t len, uint32_t most, uint32_t
             image = drawing_of(data, most);
         }
         if (!image) return 0;
-        size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
-        NSMutableData *out = [NSMutableData dataWithLength:iw * ih * 4];
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef c = CGBitmapContextCreate(out.mutableBytes, iw, ih, 8, iw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(space);
-        if (!c) {
-            CGImageRelease(image);
-            return 0;
-        }
-        CGContextDrawImage(c, CGRectMake(0, 0, iw, ih), image);
-        CGContextRelease(c);
+        int kept = keep_pixels(image, w, h);
         CGImageRelease(image);
-        uint8_t *p = out.mutableBytes;
-        for (size_t i = 0; i < iw * ih; i++, p += 4) {
-            if (p[3] == 0 || p[3] == 255) continue;
-            for (int k = 0; k < 3; k++) p[k] = (uint8_t)MIN(255, (p[k] * 255 + p[3] / 2) / p[3]);
+        return kept ? density : 0;
+    }
+}
+
+/// Keeps one frame of a moving picture for pocket_pixels, says how long it stays, and returns how many there are.
+int32_t pocket_frame(const uint8_t *bytes, uint64_t len, uint32_t at, uint32_t *w, uint32_t *h, uint32_t *ms) {
+    @autoreleasepool {
+        g_pixels = nil;
+        NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+        if (!source) return 0;
+        int32_t frames = 0;
+        CGImageRef image = CGImageSourceCreateImageAtIndex(source, at, NULL);
+        if (image) {
+            NSDictionary *about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, at, NULL));
+            // ImageIO names no key for this in AVIF, and uses the same text for every format.
+            double seconds = [about[(id)kCGImagePropertyAVISDictionary][(id)kCGImagePropertyAPNGUnclampedDelayTime] doubleValue];
+            *ms = (uint32_t)MAX(20, seconds * 1000);
+            if (keep_pixels(image, w, h)) frames = (int32_t)CGImageSourceGetCount(source);
+            CGImageRelease(image);
         }
-        g_pixels = out;
-        *w = (uint32_t)iw;
-        *h = (uint32_t)ih;
-        return density;
+        CFRelease(source);
+        return frames;
     }
 }
 

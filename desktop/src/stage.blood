@@ -1,5 +1,6 @@
 /// Drives the app without a window: `stage SERVER TOKEN SCRIPT`, one command of the script a line.
 /// Without a server, as `stage - - SCRIPT`, ADO_POCKET_ENGINE and ADO_POCKET_WEB name the engine and its pages.
+/// ADO_POCKET_TOLD=no has it tell what is new, which is read from those pages.
 namespace pocket.stage
 
 priv struct Stage { r: ui.app.Runner<ui.app.Main, pocket.Msg>, s: pocket.State, look: pocket.Look, g: pocket.Rig }
@@ -25,6 +26,8 @@ pub fn main() -> u8 {
         let server = if args[0] == "-" { "" } else { args[0].clone() }
         let s = pocket.State { prefs: pocket.Prefs { account: if server.is_empty() { .none } else { .server }, server: move server, appearance: .dark }, token: if args[1] == "-" { "" } else { args[1].clone() }, version: "1.0.0", net: pocket.Net.new() }
         pocket.read_clock(mut s)
+        if (std.sys.Env.var("ADO_POCKET_TOLD") ?? "") == "no" { s.prefs.told = .Some([]) }
+        s.meet_news(pocket.read_news(std.sys.Env.var("ADO_POCKET_WEB") ?? ""), true)
         pocket.handle(mut s, .Started)
         let home = std.sys.Env.var("ADO_POCKET_HOME") ?? ""
         let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), person: std.sys.Env.var("ADO_POCKET_PERSON") ?? "", live: false, linked: std.sys.Env.var("ADO_POCKET_LINKED") is .Some(_), cookie: std.sys.Env.var("ADO_POCKET_COOKIE") ?? "ado_pocket", engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/", parts: "extension", helper: std.sys.Env.var("ADO_POCKET_HELPER") ?? "" }

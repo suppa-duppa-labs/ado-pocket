@@ -1,0 +1,105 @@
+namespace pocket
+
+priv fn news_of(id: str, released: Option<str> = .None) -> News { News { id: id.clone(), apps: ["mac"], title: id.clone(), text: "Works.", released: released.clone() } }
+
+/// Signed in with nothing going on, and with these entries to tell.
+priv fn at_rest(ids: [str]) -> State {
+    let s = signed_in()
+    s.focused = true
+    s.active.value = .Some(PrPage { prs: [] })
+    s.prefs.told = .Some([])
+    s.meet_news([news_of(id) for id in ids], false)
+    s.toasts = []
+    s.clock.now = 100_000
+    s
+}
+
+priv fn tells(mut s: State) -> Vec<str> {
+    handle(mut s, .OfferNews)
+    if s.sheets.is_empty() { return [] }
+    if s.sheets[s.sheets.len() - 1] is .WhatsNew { news } { [n.id.clone() for n in news] } else { [] }
+}
+
+test "what is new is told once, with everything since the version before" {
+    let s = at_rest(["third", "second", "first"])
+    s.prefs.told = .Some(["first"])
+    assert tells(mut s) == ["third", "second"]
+    handle(mut s, .Escape)
+    assert s.sheets.is_empty() && s.untold().is_empty()
+    s.clock.now += 100_000
+    assert tells(mut s).is_empty()
+}
+
+test "a new installation has missed nothing" {
+    let s = signed_in()
+    s.meet_news([news_of("second"), news_of("first", .Some("0.24.0"))], true)
+    assert s.untold().is_empty()
+}
+
+test "an update from before there was news leaves out what was released by then" {
+    let s = signed_in()
+    s.meet_news([news_of("second"), news_of("first", .Some("0.24.0"))], false)
+    assert [n.id.clone() for n in s.untold()] == ["second"]
+}
+
+test "what is new waits for its turn" {
+    let busy: Vec<(str, fn(mut State))> = [
+        ("an open dialog", { mut s => handle(mut s, .Open { sheet: .Settings }) }),
+        ("a window behind another", { mut s => s.focused = false }),
+        ("a list that is loading", { mut s => s.active.value = .None }),
+        ("a hand that is busy", { mut s => s.touched = s.clock.now }),
+        ("a filter", { mut s => s.filtering = true }),
+        ("a link on its way", { mut s => s.link = .Some(AzureLink { address: "https://example.com", home: "acme/Web Shop" }) }),
+    ]
+    for (why, begin) in busy {
+        let s = at_rest(["first"])
+        begin(mut s)
+        assert (why.clone(), tells(mut s).is_empty(), s.untold().is_empty()) == (why.clone(), true, false)
+    }
+}
+
+test "only what someone does counts as a touch" { assert is_touch(.Fold { group: "mine" }) && !is_touch(.OfferNews) && !is_touch(.Tick) }
+
+test "what is new waits for a comment that is being written" {
+    let s = at_rest(["first"])
+    handle(mut s, .OpenPr { id: 101 })
+    write_in(mut s, "general:101", "Not done yet")
+    s.clock.now += 100_000
+    assert tells(mut s).is_empty()
+    write_in(mut s, "general:101", "")
+    s.unwrite("general:101")
+    s.clock.now += 100_000
+    assert tells(mut s) == ["first"]
+}
+
+test "what is new waits until someone leaves what a notification opened" {
+    let s = at_rest(["first"])
+    handle(mut s, .Clicked { path: "/pr/101" })
+    s.clock.now += 100_000
+    assert s.shows_pr(101) && tells(mut s).is_empty()
+    handle(mut s, .OpenPr { id: 102 })
+    s.clock.now += 100_000
+    assert tells(mut s) == ["first"]
+}
+
+test "what is new keeps what it knows when the space changes" {
+    let s = on_server()
+    s.enter()
+    gets_in(mut s, "$WEB_SHOP,${a_space("b", "acme", "Warehouse")}")
+    s.meet_news([news_of("first")], false)
+    handle(mut s, .GoSpace { id: "b" })
+    assert [n.id.clone() for n in s.untold()] == ["first"]
+}
+
+test "a picture that moves stands still for who wants less motion" {
+    provide { Mac } {
+        for (still, name) in [(false, "news:edge.dark.moving.avif"), (true, "news:edge.dark.avif")] {
+            let s = at_rest([])
+            s.prefs.appearance = .dark
+            s.still = still
+            handle(mut s, .Open { sheet: .WhatsNew { news: [News { id: "edge", title: "Edge", text: "Wider.", picture: .Some("moving") }] } })
+            let t = shown(move s, 1440.0)
+            assert [n.clone() for n in t.look.wanted if n.starts_with(NEWS_PICTURE)] == [name.clone()]
+        }
+    }
+}
