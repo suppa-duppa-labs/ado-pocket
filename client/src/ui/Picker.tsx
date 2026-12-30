@@ -37,7 +37,8 @@ export function Picker(props: Props) {
     setBusy(true);
     const done = await choice.onPick();
     setBusy(false);
-    if (done !== undefined) dismissSheet();
+    const isOpen = list.current?.closest('dialog')?.open;
+    if (done !== undefined && isOpen) dismissSheet();
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
