@@ -121,7 +121,7 @@ pub fn handle(mut s: State, move m: Msg) {
         .Rested { step } => if step == s.trail.steps { s.trail.passing = false }
         .OpenTicket { id } => open_ticket(mut s, id)
         .CloseTicket => s.ticket = .None
-        .Pressing { on, from } => { s.keeps = if on { s.typing() } else { "" }; s.edge_from = from }
+        .Pressing { on, from, edge } => { s.keeps = if on { s.typing() } else { "" }; s.edge_from = from; s.edge = edge.clone() }
         .TicketWidth { to } => s.prefs.ticketWidth = to
         .WidestTicket { from, room } => toggle_widest(mut s, from, room)
         .ShowTalk => s.orders.push(.ShowTalk)

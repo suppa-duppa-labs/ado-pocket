@@ -501,6 +501,8 @@ pub struct State {
     pub talking: Vec<str> = []
     /// The box that keeps the keyboard while an edge or a person to mention is pressed.
     pub keeps: str = ""
+    /// The edge that is being dragged.
+    pub edge: str = ""
     /// Where the column whose edge is pressed started then: what is left of it can change its width meanwhile.
     pub edge_from: f32 = 0.0
     pub uploading: Vec<str> = []
@@ -700,7 +702,7 @@ pub enum Msg {
     OpenTicket { id: u64 }
     CloseTicket
     TicketWidth { to: u32 }
-    Pressing { on: bool, from: f32 = 0.0 }
+    Pressing { on: bool, from: f32 = 0.0, edge: str = "" }
     WidestTicket { from: f32, room: f32 }
     ShowTalk
     ShowConflicts

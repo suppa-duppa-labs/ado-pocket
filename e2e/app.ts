@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { test as base, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { Space } from '../shared/types';
 
@@ -73,11 +75,25 @@ const FIRST_PORT = 21_000;
 const PORTS_PER_WORKER = 200;
 const WORKERS_PER_PROJECT = 16;
 let used = 0;
-const nextPorts = ({ parallelIndex, project, config }: TestInfo) => {
+const isFree = async (port: number) => {
+  const server = createServer().listen(port);
+  try {
+    await once(server, 'listening');
+  } catch {
+    return false;
+  }
+  server.close();
+  await once(server, 'close');
+  return true;
+};
+const nextPorts = async ({ parallelIndex, project, config }: TestInfo) => {
   const browser = config.projects.findIndex((p) => p.name === project.name);
   const slot = browser * WORKERS_PER_PROJECT + (parallelIndex % WORKERS_PER_PROJECT);
-  const first = FIRST_PORT + slot * PORTS_PER_WORKER + ((used++ * 2) % PORTS_PER_WORKER);
-  return [first, first + 1] as const;
+  for (let tried = 0; tried < PORTS_PER_WORKER; tried += 2) {
+    const first = FIRST_PORT + slot * PORTS_PER_WORKER + ((used++ * 2) % PORTS_PER_WORKER);
+    if ((await isFree(first)) && (await isFree(first + 1))) return [first, first + 1] as const;
+  }
+  throw new Error('Every port of this worker is taken');
 };
 
 async function answering(ask: () => Promise<unknown>) {
@@ -108,7 +124,7 @@ export const test = base.extend<{
     { auto: true },
   ],
   app: async ({ page, context }, use, info) => {
-    const [port, control] = nextPorts(info);
+    const [port, control] = await nextPorts(info);
     const url = `http://localhost:${port}`;
     const server = spawn('bun', ['e2e/server.ts'], {
       env: { ...process.env, PORT: String(port), CONTROL_PORT: String(control), ORIGIN: url },
@@ -165,7 +181,7 @@ export const test = base.extend<{
   many: [false, { option: true }],
   /** A server in a world with several people and organizations, which starts with one space, in northwind. */
   several: async ({ page, context, many }, use, info) => {
-    const [port, control] = nextPorts(info);
+    const [port, control] = await nextPorts(info);
     const url = `http://localhost:${port}`;
     const server = spawn('bun', ['e2e/spaces-server.ts'], {
       env: {
@@ -202,7 +218,7 @@ export const test = base.extend<{
   },
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from here
   macApp: async ({}, use, info) => {
-    const [, control] = nextPorts(info);
+    const [, control] = await nextPorts(info);
     const server = spawn('bun', ['e2e/phone-server.ts'], {
       env: { ...process.env, CONTROL_PORT: String(control) },
       stdio: ['ignore', 'pipe', 'inherit'],

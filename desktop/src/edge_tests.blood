@@ -1,0 +1,106 @@
+namespace pocket
+
+priv struct Painted { s: State, look: Look, w: ui.Scene<Msg>, sh: ui.Window }
+
+priv const TALL: f32 = 900.0
+
+priv fn dressed(s: State, wide: f32) -> Look {
+    let look = Look.new(palette_of("github", true))
+    look.beside = s.talk_room(wide)
+    look.ticket = s.prefs.ticketWidth
+    look
+}
+
+priv fn shown(move s: State, wide: f32) -> Painted needs { Mac } {
+    let t = Painted { look: dressed(s, wide), s: move s, w: ui.Scene.open<Msg>(4096, wide, TALL), sh: ui.Window.headless(.Dark) }
+    t.w.prefer(.Instant)
+    paint(mut t)
+    t
+}
+
+priv fn paint(mut t: Painted) needs { Mac } { let _ = t.w.step_with(t.s, mut t.sh, ui.OutlineText {}, { s, mut v => draw(mut t.look, mut v, s) }) }
+
+priv fn gives(mut t: Painted, e: ui.Input) needs { Mac } {
+    t.w.input_with(mut t.s, e, { s, mut v => let look = dressed(s, v.width()); draw(mut look, mut v, s) }, { mut s, move m, move c => update(mut s, move m, mut c); c })
+    t.look.ticket = t.s.prefs.ticketWidth
+    paint(mut t)
+}
+
+/// Where everything this wide and at least this tall begins, from left to right.
+priv fn uprights(t: Painted, wide: f32, least: f32, most: f32) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for r in t.w.slab.laid.target { if r.w == wide && r.h >= least && r.h <= most && !all.contains(r.x) { all.push(r.x) } }
+    all.sort()
+    all
+}
+priv fn grips(t: Painted) -> Vec<f32> { uprights(t, 4.0, 36.0, 36.0) }
+priv fn lines(t: Painted) -> Vec<f32> { uprights(t, 1.0, 400.0, TALL) }
+
+test "every edge that can be dragged has a grip on its line, and no other line has one" {
+    provide { Mac } {
+        for side in [Side.left, Side.right] {
+            let s = beside_talk(5)
+            s.prefs.talkSide = side
+            let t = shown(move s, 2100.0)
+            let talk = t.look.beside
+            assert talk > 0.0
+            let files = 280.0 + 1.0 + 310.0
+            assert grips(t) == if side is .left { [280.0, 280.0 + talk, files + talk] } else { [280.0, files, 2100.0 - talk] }
+            for x in grips(t) { assert lines(t).contains(x) }
+        }
+        let board = shown(with_board(), 1440.0)
+        assert grips(board).is_empty()
+        let ticket = shown(talking(""), 1440.0)
+        assert grips(ticket) == [1440.0 - 634.0 - 1.0] && lines(ticket).contains(1440.0 - 634.0 - 1.0)
+        assert grips(shown(talking(""), 1000.0)).is_empty()
+    }
+}
+
+test "an edge is dragged by its grip, and the pointer shows it from before the press until after it" {
+    provide { Mac } {
+        let t = shown(beside_talk(5), 2100.0)
+        let y = grip_middle(t)
+        assert pointer_of(t.w, t.s, t.look) is .Default
+        gives(mut t, .Move { x: 281.0, y })
+        assert pointer_of(t.w, t.s, t.look) is .ResizeEW
+        gives(mut t, .Down { x: 281.0, y })
+        gives(mut t, .Move { x: 321.0, y })
+        assert t.s.prefs.listWidth == 320 && grips(t)[0] == 320.0
+        gives(mut t, .Move { x: 900.0, y })
+        assert t.s.prefs.listWidth == 440 && pointer_of(t.w, t.s, t.look) is .ResizeEW
+        gives(mut t, .Up { x: 900.0, y })
+        gives(mut t, .Move { x: 901.0, y })
+        assert t.s.edge.is_empty() && pointer_of(t.w, t.s, t.look) is .Default
+    }
+}
+
+test "a ticket is dragged by its grip" {
+    provide { Mac } {
+        let t = shown(talking(""), 1440.0)
+        let (x, y) = (grips(t)[0] + 1.0, grip_middle(t))
+        gives(mut t, .Down { x, y })
+        gives(mut t, .Move { x: x - 100.0, y })
+        gives(mut t, .Up { x: x - 100.0, y })
+        assert t.s.prefs.ticketWidth == 734
+    }
+}
+
+test "an edge begins where the scroll bar before it ends, and is as wide on the screen at every size" {
+    provide { Mac } {
+        for size in SIZES {
+            let s = beside_talk(5)
+            s.prefs.size = size
+            let t = shown(move s, 2100.0)
+            let y = grip_middle(t)
+            for (at, over) in [(277.0f32, false), (278.5, true), (277.5 + 10.0 / t.s.zoom(), true), (278.5 + 10.0 / t.s.zoom(), false)] {
+                gives(mut t, .Move { x: at, y })
+                assert pointer_of(t.w, t.s, t.look) is .ResizeEW == over
+            }
+        }
+    }
+}
+
+priv fn grip_middle(t: Painted) -> f32 {
+    for r in t.w.slab.laid.target { if r.w == 4.0 && r.h == 36.0 { return r.y + r.h / 2.0 } }
+    0.0
+}

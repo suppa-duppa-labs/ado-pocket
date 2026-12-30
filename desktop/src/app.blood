@@ -63,6 +63,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
     if !r.next(mut s, { s, mut sh => declare(s, g, mut sh) }, { _, s, mut v => draw(mut look, mut v, s) }, { mut s, move m, mut c => hear(mut s, move m, mut c) }) { return false }
     while next_arrival() is .Some(a) { arrived(mut r, mut s, mut look, mut g, a) }
     tend_selection(mut r, mut s, mut look)
+    show_pointer(mut r, mut s, look)
     carry_out(mut r, mut s, mut look, mut g)
     if s.spare.is_empty() { s.spare = random_name() }
     if g.live {

@@ -2,7 +2,6 @@ namespace pocket
 
 pub const BAR: f32 = 52.0
 priv const LIGHTS: f32 = 84.0
-priv const HANDLE: f32 = 7.0
 
 pub fn draw(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
     look.dress(s)
@@ -223,27 +222,18 @@ priv fn columns(mut look: Look, mut v: ui.View<Msg>, s: State) needs { Mac } {
                 } else if s.run is .Some(r) { v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg), clip_children: true }) }) { mut v => draw_run(mut look, mut v, s, r, room) } }
             } else { v.rect("nothing", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.alt) }) }) }
         }
-        if shows { handle_at(mut v, "resize-a", list - 3.0, { x => .Change { prefs: Prefs { listWidth: std.f32.round(std.num.clamp(x, 220.0, 440.0)).to_u32(), ..s.prefs.clone() } } }) }
+        if shows { draw_edge(mut look, mut v, s, "resize-a", list, { x => .Change { prefs: Prefs { listWidth: std.f32.round(std.num.clamp(x, 220.0, 440.0)).to_u32(), ..s.prefs.clone() } } }) }
         if has {
             let start = if shows { list + 1.0 } else { 0.0 }
             let from = start + (if first { beside } else { 0.0 })
-            handle_at(mut v, "resize-b", from + side - 3.0, { x => .Change { prefs: s.drag_files(x) } }, .None, from)
+            draw_edge(mut look, mut v, s, "resize-b", from + side, { x => .Change { prefs: s.drag_files(x) } }, .None, from)
             let across = v.width()
-            if beside > 0.0 { handle_at(mut v, "resize-c", (if first { from - 1.0 } else { across - beside }) - 3.0, { x => .Change { prefs: s.drag_talk(x, across) } }) }
+            if beside > 0.0 { draw_edge(mut look, mut v, s, "resize-c", if first { from - 1.0 } else { across - beside }, { x => .Change { prefs: s.drag_talk(x, across) } }) }
         }
     }
 }
 
 priv fn upright(look: Look, mut v: ui.View<Msg>, key: str) { v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
-
-pub fn handle_at(mut v: ui.View<Msg>, key: str, x: f32, moved: |f32| -> Msg, twice: Option<Msg> = .None, from: f32 = 0.0) {
-    v.row(key, ui.Box { w: .Fixed(x + HANDLE), h: .Fill, pad: inset(x, 0.0, 0.0, 0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
-        v.rect("grip", ui.Box { w: .Fixed(HANDLE), h: .Fill, style: v.style(ui.Style { bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear()) }) })
-        v.on_drag { e => match e.kind { .Move => if e.x != e.start_x { .Some(moved(e.rect.x + 3.0 + e.x - e.start_x)) } else { .None }, .Start => .Some(.Pressing { on: true, from }), _ => .Some(.Pressing { on: false }) } }
-        if twice is .Some(msg) { v.on_input { move e => match e.kind { .Down { button: .Left, clicks: 2 } => .Send(msg.clone()), _ => .Pass } } }
-        v.decorative()
-    }
-}
 
 priv const MENU_ROW: f32 = 28.0
 
