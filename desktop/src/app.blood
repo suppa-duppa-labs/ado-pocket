@@ -44,17 +44,23 @@ pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look })
 }
 
-pub fn post(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, move m: Msg) needs { ui.WindowHost } { let _ = r.send(mut s, ui.app.MAIN, move m, { mut s, move m, mut c => update(mut s, move m, mut c) }) }
+pub fn post(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, move m: Msg) needs { ui.WindowHost, std.sys.Clock } { let _ = r.send(mut s, ui.app.MAIN, move m, { mut s, move m, mut c => hear(mut s, move m, mut c) }) }
 
 pub fn read_clock(mut s: State) needs { std.sys.Clock } {
     let wall = std.sys.Clock.wall()
     s.clock = Clock { now: wall.ns / 1_000_000, zone: std.sys.Clock.zone_offset(wall) ?? 0 }
 }
 
+/// A turn can wait long for a message, so the time it began at says nothing about when the message came.
+pub fn hear(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    read_clock(mut s)
+    update(mut s, move m, mut c)
+}
+
 pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) -> bool needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
     read_clock(mut s)
     s.still = Mac.still() == 1
-    if !r.next(mut s, { s, mut sh => declare(s, g, mut sh) }, { _, s, mut v => draw(mut look, mut v, s) }, { mut s, move m, mut c => update(mut s, move m, mut c) }) { return false }
+    if !r.next(mut s, { s, mut sh => declare(s, g, mut sh) }, { _, s, mut v => draw(mut look, mut v, s) }, { mut s, move m, mut c => hear(mut s, move m, mut c) }) { return false }
     while next_arrival() is .Some(a) { arrived(mut r, mut s, mut look, mut g, a) }
     tend_selection(mut r, mut s, mut look)
     carry_out(mut r, mut s, mut look, mut g)
@@ -95,7 +101,7 @@ priv fn random_name() -> str needs { Mac } {
     out
 }
 
-priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, a: Arrival) needs { ui.WindowHost, Mac } {
+priv fn arrived(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, a: Arrival) needs { ui.WindowHost, Mac, std.sys.Clock } {
     match a {
         .Answer { id, status, body } => {
             let .Some((space, ask)) = s.net.settle(id) else { return }
@@ -171,7 +177,7 @@ priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look) ne
 
 fn cookie(s: State, g: Rig) -> str { if s.token.is_empty() { "" } else { "${g.cookie}=${s.token}" } }
 
-priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
     if look.space != s.net.space { look.wanted = []; look.pages = [] }
     for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if !look.shots.contains_str(look.shot_key(url)) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
     look.wanted = []
@@ -201,7 +207,7 @@ priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look
     }
 }
 
-priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, o: Order) needs { ui.WindowHost, Mac, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
+priv fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig, o: Order) needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
     match o {
         .Browse { url } => if g.live { let _ = try ui.desktop.open_url(url) } else { g.opened.push(url.clone()) }
         .BrowseElsewhere { url } => if g.live { Mac.browse(url) } else { g.opened.push(url.clone()) }
@@ -293,7 +299,7 @@ pub fn answer_errand(mut s: State, mut g: Rig, why: str) {
     handle(mut s, .Errand { step, ok, text: if ok { text } else { why.clone() } })
 }
 
-priv fn paste(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str) needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host } {
+priv fn paste(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, ui.desktop.Host } {
     let text: Option<str> = .None
     let _ = r.with_window(ui.app.MAIN, { mut w => text = w.clipboard_read() })
     if area_parts(area).len() > 1 {
@@ -312,7 +318,7 @@ priv fn is_image(path: str) -> bool {
     false
 }
 
-priv fn attach(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str, path: str) needs { ui.WindowHost, std.sys.Fs } {
+priv fn attach(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, area: str, path: str) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs } {
     let data = std.sys.Fs.read(path) ?? []
     if data.is_empty() { post(mut r, mut s, .Say { text: "That picture could not be read", bad: true }); return }
     post(mut r, mut s, .Image { area: area.clone(), name: split_path(path).1, data })
