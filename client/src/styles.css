@@ -820,10 +820,10 @@ a.button {
   display: flex;
   background: var(--bg);
 }
-.columns > :where(:not(.over, :nth-child(1 of :not([hidden], .over)))) {
+:is(.columns, .parts) > :where(:not(.over, :nth-child(1 of :not([hidden], .over, [data-covered])))) {
   --left: 0px;
 }
-.columns > :where(:not(:nth-last-child(1 of :not([hidden], .over)))) {
+:is(.columns, .parts) > :where(:not(:nth-last-child(1 of :not([hidden], .over, [data-covered])))) {
   --right: 0px;
 }
 .column {
@@ -871,23 +871,24 @@ a.button {
   display: flex;
   flex-direction: column;
 }
-.main[data-beside] {
+.parts {
   flex-direction: row;
 }
-.main[data-beside] > .work {
-  --right: 0px;
+.parts[data-beside] > .talk {
+  flex: 0 0 min(var(--asked), 100% - var(--files) - 43.75rem);
 }
-.main[data-beside] > .talk {
-  --left: 0px;
-  flex: 0 0 min(var(--asked), 100% - 43.75rem);
+.parts[data-beside="left"] > .talk {
+  border-right: 1px solid var(--line);
+}
+.parts[data-beside="right"] > .talk {
   border-left: 1px solid var(--line);
 }
-.main > [data-covered] {
+.parts > [data-covered] {
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 var(--files);
   visibility: hidden;
 }
-.talk > .resizer {
+.parts[data-beside="right"] > .talk > .resizer {
   inset: 0 auto 0 -4px;
 }
 :is(.work, .talk) > .scroll {
@@ -3024,7 +3025,7 @@ button.failed-tests-more:hover {
 .markdown td .picture {
   min-width: 200px;
 }
-.main[data-beside] > .talk .markdown td .picture {
+.parts[data-beside] > .talk .markdown td .picture {
   min-width: 130px;
 }
 
@@ -4829,9 +4830,9 @@ select:focus-visible {
     padding: 0 calc(var(--edge) + var(--right) - 6px) 0 calc(var(--edge) + var(--left) - 6px);
   }
   .column {
-    max-width: 45%;
+    max-width: 45vw;
   }
-  .column:has(~ .column) {
+  .lists:has(~ .parts) {
     max-width: 32%;
   }
   .column.over,

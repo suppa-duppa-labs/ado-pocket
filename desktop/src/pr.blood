@@ -288,18 +288,21 @@ pub fn State.beside(s: State, look: Look) -> f32 {
     if s.section is .prs && p.detail.value is .Some(_) && p.has_work() { look.beside } else { 0.0 }
 }
 
-pub fn draw_pr(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+/// Whether the pull request on screen shows something other than its conversation, which can be beside that.
+pub fn State.has_work(s: State) -> bool { match s.pr { .Some(p) => p.has_work() || p.detail.value is .None, .None => false } }
+
+pub fn draw_work_column(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
     let .Some(p) = s.pr else { return }
-    let beside = s.beside(look)
-    let works = p.has_work() || p.detail.value is .None
-    v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if works { v.col("work", ui.Box { w: .Fixed(wide - beside), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => draw_work(mut look, mut v, s, p, wide - beside) } }
-        if beside > 0.0 { v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
-        if beside > 0.0 || !works { v.col("talk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if p.detail.value is .Some(d) { draw_conversation(mut look, mut v, s, p, d, if works { beside - 1.0 } else { wide }) }
-        } }
-    }
+    v.col("work", column_box(look, mut v, wide)) { mut v => draw_work(mut look, mut v, s, p, wide) }
 }
+
+pub fn draw_talk_column(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
+    let .Some(p) = s.pr else { return }
+    let .Some(d) = p.detail.value else { return }
+    v.col("talk", column_box(look, mut v, wide)) { mut v => draw_conversation(mut look, mut v, s, p, d, wide) }
+}
+
+priv fn column_box(look: Look, mut v: ui.View<Msg>, wide: f32) -> ui.Box { ui.Box { w: .Fixed(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.bg), clip_children: true }) } }
 
 priv fn draw_work(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, wide: f32) needs { Mac } {
     if p.run is .Some(r) { draw_run(mut look, mut v, s, r, wide); return }

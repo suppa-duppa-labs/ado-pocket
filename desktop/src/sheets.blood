@@ -311,6 +311,13 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
             }
         }
         rule(look, mut v, "line")
+        v.row("talk-side", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
+            fit(mut v, "label", "Conversation", regular(BODY), p.text)
+            v.row("choice", ui.Box { w: .Fixed(154.0), h: .Hug }) { mut v =>
+                segments(look, mut v, "pick", ["Left", "Right"], if was.talkSide is .left { 0 } else { 1 }, { i => .Change { prefs: Prefs { talkSide: if i == 0 { .left } else { .right }, ..was.clone() } } })
+            }
+        }
+        rule(look, mut v, "line-side")
         let wide = (room - 24.0 - 24.0) / 3.0
         v.col("themes", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
             for r in 0..(all.len() + 2) / 3 { v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => for i in r * 3..std.num.min(r * 3 + 3, all.len()) { theme_card(look, mut v, s, all[i], wide) } } }

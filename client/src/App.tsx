@@ -79,7 +79,7 @@ import { useShownFiles } from './pr/files';
 import { MergeSheet } from './pr/MergeSheet';
 import { type PrDialog, PrMenu } from './pr/PrMenu';
 import { ReviewForm } from './pr/Review';
-import { setPrefs, usePrefs, useSpacePrefs } from './prefs';
+import { setPrefs, type TalkSide, usePrefs, useSpacePrefs } from './prefs';
 import {
   beneath,
   type Compare,
@@ -105,6 +105,7 @@ import { isFirstNew } from './storage';
 import { takeKept, useKept, useKeptPlace, useKeptRef } from './turning';
 import { Bones, Failure, RunIcon, Segmented } from './ui/bits';
 import { useBeside, useLow, useMinuteTick, usePhone, usePresses, useRoomy } from './ui/hooks';
+import { KeepShown } from './ui/KeepShown';
 import { Menu, RowMenu } from './ui/Menu';
 import { NavBar } from './ui/NavBar';
 import { PullRefresh } from './ui/PullRefresh';
@@ -732,13 +733,15 @@ function ReadingScreen({ id, reading, here }: { id: number; reading: Reading; he
 }
 
 const COLUMNS = {
-  listWidth: { least: 270, most: 560, grows: 1 },
-  filesWidth: { least: 270, most: 560, grows: 1 },
-  talkWidth: { least: 360, most: 760, grows: -1 },
+  listWidth: { least: 270, most: 560 },
+  filesWidth: { least: 270, most: 560 },
+  talkWidth: { least: 360, most: 760 },
 };
 
-function useResize(name: keyof typeof COLUMNS) {
-  const { least, most, grows } = COLUMNS[name];
+/** `side` is where the column is of what its edge is dragged into. */
+function useResize(name: keyof typeof COLUMNS, side: TalkSide = 'left') {
+  const { least, most } = COLUMNS[name];
+  const grows = side === 'left' ? 1 : -1;
   const prefs = usePrefs();
   const [width, setWidth] = useState(Math.max(least, prefs[name]));
   const latest = useRef(width);
@@ -914,11 +917,11 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   useMinuteTick();
   const bar = useRef<HTMLElement>(null);
   const roomy = useRoomy(bar);
-  const { listOpen } = usePrefs();
+  const { listOpen, talkSide } = usePrefs();
   const [peek, setPeek] = useState(false);
   const list = useResize('listWidth');
   const side = useResize('filesWidth');
-  const talk = useResize('talkWidth');
+  const talk = useResize('talkWidth', talkSide);
   const prQuery = usePr(route.pr);
   const runQuery = useRun(under.run);
   const pr = prQuery.data;
@@ -936,7 +939,8 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const [fetching, setFetching] = useState(false);
   const showList = opened === null || (roomy ? listOpen : peek);
   const [main, setMain] = useState<HTMLElement | null>(null);
-  const isWide = useBeside(main);
+  const [files, setFiles] = useState<HTMLElement | null>(null);
+  const isWide = useBeside(main, files);
   const widened = useRef<number | null>(null);
   if (isWide) widened.current = route.pr;
   const wasWide = widened.current !== null && widened.current === route.pr;
@@ -947,6 +951,7 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
     : under.tab === 'changes' || under.run !== null || route.reading !== null;
   const onTalk = isWide || !onWork;
   const besides = isWide && onWork;
+  const talkFirst = besides && talkSide === 'left';
   const chosen = isWide ? changes : under;
   useFileKeys(pr, route.reading ? route : chosen);
   useEffect(() => setPeek(false), [opened]);
@@ -961,6 +966,73 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
   const toggleList = () => (roomy ? setPrefs({ listOpen: !listOpen }) : setPeek(!peek));
   const ListIcon = showList ? SidebarExpandIcon : SidebarCollapseIcon;
   const current = pr ? { name: pr.source, tag: false } : run?.ref;
+
+  const filesPart = (
+    <div key="files" className="column" ref={setFiles} style={{ width: side.width }}>
+      {route.pr === null ? (
+        run && <StagesPane run={run} route={route} onDialog={runDialog.ask} />
+      ) : pr ? (
+        <Sidebar
+          pr={pr}
+          me={me}
+          route={chosen}
+          isWide={isWide}
+          run={run}
+          covered={search.text !== null}
+          onDialog={onDialog}
+          onRunDialog={runDialog.ask}
+          onSearch={() => search.setText('')}
+        />
+      ) : (
+        <Loading query={prQuery} />
+      )}
+      {pr && search.text !== null && (
+        <SearchPanel
+          pr={pr}
+          text={search.text}
+          onText={search.setText}
+          onClose={() => search.setText(null)}
+          reading={route.reading}
+        />
+      )}
+      {side.handle}
+    </div>
+  );
+  const workPart = (onWork || wasWide) && (
+    <div
+      key="work"
+      className="work"
+      data-covered={!onWork || undefined}
+      data-reading={route.reading !== null || undefined}
+      onPointerDown={() => setPeek(false)}
+    >
+      {under.run === null ? (
+        pr && (
+          <ChangesPane pr={pr} route={changes} covered={route.reading !== null} onSearch={search.setText} />
+        )
+      ) : run ? (
+        <RunPane key={run.id} run={run} route={under} onDialog={runDialog.ask} onRun={onRun} />
+      ) : (
+        <Loading query={runQuery} />
+      )}
+      {pr && route.reading?.path && (
+        <CodePane pr={pr} path={route.reading.path} reading={route.reading} onSearch={search.setText} />
+      )}
+    </div>
+  );
+  const talkPart = pr && (onTalk || wasWide || (under.tab !== 'changes' && under.run === null)) && (
+    <section
+      key={`talk${pr.id}`}
+      className="talk"
+      aria-label="Conversation"
+      data-covered={!onTalk || undefined}
+      style={{ '--asked': talk.width } as CSSProperties}
+      onPointerDown={() => setPeek(false)}
+    >
+      {besides && talk.handle}
+      <TalkPane pr={pr} thread={route.thread} isShown={onTalk} onDialog={onDialog} onNew={onNew} />
+    </section>
+  );
 
   return (
     <div className="desktop">
@@ -1040,90 +1112,16 @@ function Desktop({ trail, arrived, ...shell }: ShellProps & { trail: string[]; a
           </div>
         )}
         {opened !== null && !onBoard && !pr && !run && <Loading query={query} />}
-        {route.pr !== null && (pr || run) && (
-          <div className="column" style={{ width: side.width }}>
-            {pr ? (
-              <Sidebar
-                pr={pr}
-                me={me}
-                route={chosen}
-                isWide={isWide}
-                run={run}
-                covered={search.text !== null}
-                onDialog={onDialog}
-                onRunDialog={runDialog.ask}
-                onSearch={() => search.setText('')}
-              />
-            ) : (
-              <Loading query={prQuery} />
-            )}
-            {pr && search.text !== null && (
-              <SearchPanel
-                pr={pr}
-                text={search.text}
-                onText={search.setText}
-                onClose={() => search.setText(null)}
-                reading={route.reading}
-              />
-            )}
-            {side.handle}
-          </div>
-        )}
-        {route.pr === null && run && (
-          <div className="column" style={{ width: side.width }}>
-            <StagesPane run={run} route={route} onDialog={runDialog.ask} />
-            {side.handle}
-          </div>
-        )}
         {!onBoard && (pr || run) && (
           <main
-            className="main"
+            className="main parts"
             ref={setMain}
-            data-beside={besides || undefined}
-            onPointerDown={() => setPeek(false)}
+            data-beside={besides ? talkSide : undefined}
+            style={{ '--files': side.width } as CSSProperties}
           >
-            {(onWork || wasWide) && (
-              <div
-                className="work"
-                data-covered={!onWork || undefined}
-                data-reading={route.reading !== null || undefined}
-              >
-                {under.run === null ? (
-                  pr && (
-                    <ChangesPane
-                      pr={pr}
-                      route={changes}
-                      covered={route.reading !== null}
-                      onSearch={search.setText}
-                    />
-                  )
-                ) : run ? (
-                  <RunPane key={run.id} run={run} route={under} onDialog={runDialog.ask} onRun={onRun} />
-                ) : (
-                  <Loading query={runQuery} />
-                )}
-                {pr && route.reading?.path && (
-                  <CodePane
-                    pr={pr}
-                    path={route.reading.path}
-                    reading={route.reading}
-                    onSearch={search.setText}
-                  />
-                )}
-              </div>
-            )}
-            {pr && (onTalk || wasWide || (under.tab !== 'changes' && under.run === null)) && (
-              <section
-                key={pr.id}
-                className="talk"
-                aria-label="Conversation"
-                data-covered={!onTalk || undefined}
-                style={{ '--asked': talk.width } as CSSProperties}
-              >
-                {besides && talk.handle}
-                <TalkPane pr={pr} thread={route.thread} isShown={onTalk} onDialog={onDialog} onNew={onNew} />
-              </section>
-            )}
+            <KeepShown root={main} order={talkFirst ? 'talk' : 'files'}>
+              {talkFirst ? [talkPart, filesPart, workPart] : [filesPart, workPart, talkPart]}
+            </KeepShown>
           </main>
         )}
         {runDialog.shown}

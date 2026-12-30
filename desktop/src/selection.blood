@@ -293,7 +293,7 @@ pub fn tend_selection(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut 
         let node = node_of(w.session.scene, ui.Id { bits: c.home })
         let focus = w.session.scene.eph.focus.bits
         if look.stale || node is .None { ended = true }
-        else if s.menu is .Some(_) { look.lent = true }
+        else if s.menu is .Some(_) || s.sheets.find_index({ x => x is .Settings }) is .Some(_) { look.lent = true }
         else if look.lent {
             look.lent = false
             w.session.scene.eph.focus = ui.Id { bits: c.home }

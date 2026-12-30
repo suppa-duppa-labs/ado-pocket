@@ -47,7 +47,7 @@ pub struct Look {
     pub code: CodeLook
     pub selection: Option<Selection> = .None
     pub stale: bool = false
-    /// Whether a menu has the keyboard that the text with the selection had.
+    /// Whether a menu or Settings has the keyboard that the text with the selection had.
     pub lent: bool = false
     /// Where the pointer last was over text, and whether it still shows that.
     pub beam: Option<(f32, f32)> = .None
