@@ -1,7 +1,12 @@
 namespace pocket
 
 const NARROWEST: f32 = 236.0
+priv const WIDEST: f32 = 440.0
 priv const THIN: f32 = 40.0
+/// How far inside a column the pointer is once the others made room to keep it there.
+priv const WITHIN: f32 = 16.0
+priv const NAME_LINE: f32 = 18.0
+priv const NAME_GAP: f32 = 6.0
 /// How far outside a thin column that opened a card still goes into it.
 priv const OVERSTEP: f32 = 12.0
 const BOARD_HEAD: f32 = 35.0
@@ -132,6 +137,9 @@ enum Slot { Name { text: str }, Ticket { card: Card, lines: Setting }, Room { ta
 struct LanePart { lane: str, done: bool, head: u64, from: u64, to: u64 }
 struct Lane { id: str, name: str, count: str, slots: Vec<Slot> = [], reel: Reel, parts: Vec<LanePart> = [], takes: bool = true, latest_first: bool = false, bare: bool = false }
 struct Aim { lane: u64, slot: u64, to: Place }
+/// The lane the others were last given their widths for, with where the pointer, its left edge and the board's scrolling were then.
+@derive(Copy)
+struct Grip { lane: u64, x: f32, left: f32, scroll: f32 }
 
 pub struct BoardLook {
     priv key: str = ""
@@ -146,9 +154,22 @@ pub struct BoardLook {
     /// The lane that keeps its place while others get another width.
     priv still: Option<u64> = .None
     priv opens: bool = true
+    priv thin: Vec<bool> = []
+    priv held: Option<Grip> = .None
+    /// The edges the held lane is on its way to.
+    priv edges: Option<(f32, f32)> = .None
+    /// Where the pointer is on the board.
+    priv at: f32 = 0.0
+    /// Whether the names of thin lanes read across.
+    priv reads: bool = false
     priv goals: Vec<f32> = []
-    /// Counts the changes of `goals` that are shown at once.
-    priv jumps: u64 = 0
+    /// The widths when `goals` last changed. All go from there at one pace, or they would not fill the board on the way.
+    priv from: Vec<f32> = []
+    priv widths: Vec<f32> = []
+    /// Counts the changes that glide. `spot` follows it, and was at `since` when the last one began.
+    priv turns: f32 = 0.0
+    priv spot: f32 = 0.0
+    priv since: f32 = 0.0
     priv made: u64 = 0
     priv carried: bool = false
     /// The column width that the titles are wrapped for.
@@ -241,7 +262,7 @@ priv fn relay_board(mut look: Look, s: State, b: Board, wide: f32, tall: f32) ne
         if same { for was in old { if was.id == lane.id { at = if carried { was.reel.y } else { held(was, lane.slots, lane.reel) } } } }
         lane.reel.go(at)
     }
-    if [x.id.clone() for x in old] != [x.id.clone() for x in lanes] { look.board.across.fill(lane_widths(goals(s, lanes, .None), wide)) }
+    if [x.id.clone() for x in old] != [x.id.clone() for x in lanes] { look.board.across.fill(lane_widths(s, thin_ones(s, lanes, .None), wide)) }
     look.board.lanes = move lanes
     look.board.key = key
     look.board.of = of
@@ -262,37 +283,117 @@ priv fn wrap_titles(mut look: Look, wide: f32) needs { Mac } {
     look.board.lanes = move lanes
 }
 
-/// How far each lane is to be open: 0 for a thin one, 1 for one as wide as the others. The bare ones but `open` make
-/// room for the others, unless no lane has a ticket.
-fn goals(s: State, lanes: [Lane], open: Option<u64>) -> Vec<f32> {
+/// The bare lanes but `open` make room for the others, unless no lane has a ticket.
+fn thin_ones(s: State, lanes: [Lane], open: Option<u64>) -> Vec<bool> {
     let any = false
     for x in lanes { if !x.bare { any = true } }
-    [if s.prefs.thinColumns && any && lanes[i].bare && open != .Some(i) { 0.0 } else { 1.0 } for i in 0..lanes.len]
+    [s.prefs.thinColumns && any && lanes[i].bare && open != .Some(i) for i in 0..lanes.len]
 }
 
-fn lane_widths(parts: [f32], wide: f32) -> Vec<f32> {
-    let open: f32 = 0.0
-    for x in parts { open += x }
-    let each = std.num.max(std.f32.floor((wide - (parts.len.to_f32() - open) * THIN) / std.num.max(open, 1.0)), NARROWEST)
-    [std.f32.floor(THIN * (1.0 - x) + each * x) for x in parts]
+/// A lane that is not thin gets up to `most`, and the thin ones share what is left.
+priv fn shares(thin: [bool], room: f32, most: f32, most_thin: f32) -> Vec<f32> {
+    let slim: f32 = 0.0
+    for x in thin { if x { slim += 1.0 } }
+    let full = thin.len.to_f32() - slim
+    let each = std.num.clamp(std.f32.floor((room - slim * THIN) / std.num.max(full, 1.0)), NARROWEST, std.num.max(most, NARROWEST))
+    let rest = std.num.clamp(std.f32.floor((room - full * each) / std.num.max(slim, 1.0)), THIN, std.num.max(most_thin, THIN))
+    [if x { std.num.min(rest, most_thin) } else { each } for x in thin]
+}
+
+priv fn lane_widths(s: State, thin: [bool], wide: f32) -> Vec<f32> { if s.prefs.thinColumns { shares(thin, wide, WIDEST, WIDEST) } else { shares(thin, wide, wide, wide) } }
+
+priv fn total_wide(widths: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for x in widths { sum += x }
+    sum
+}
+
+priv fn least_wide(thin: [bool]) -> f32 { total_wide([if x { THIN } else { NARROWEST } for x in thin]) }
+
+/// Always uses all of the room.
+priv fn side_shares(thin: [bool], room: f32) -> Vec<f32> {
+    let most = room
+    for x in thin { if x { most = WIDEST } }
+    shares(thin, room, most, room)
+}
+
+priv fn BoardLook.grip(b: BoardLook, lane: u64, x: f32) -> Grip { Grip { lane, x, left: b.across.top(lane) - b.across.y, scroll: b.across.y } }
+
+/// What keeps the held lane under the pointer, and where its left edge will be.
+priv struct Holding { widths: Vec<f32>, left: f32, by_scrolling: bool }
+
+/// Keeps the held lane under the pointer once the board has these widths. One with tickets is kept in place by scrolling;
+/// when that is not enough, the lanes on either side take or give room.
+priv fn BoardLook.held_under(b: BoardLook, thin: [bool], move widths: Vec<f32>, wide: f32, h: Grip) -> Holding {
+    let (i, x, own) = (h.lane, h.x, widths[h.lane])
+    let (start, all) = (total_wide(widths.view_of()[0..i]), total_wide(widths))
+    let most = std.num.max(all - wide, 0.0)
+    let reach = if i + 1 < widths.len() { own } else { std.f32.MAX }
+    let kept = start - std.num.clamp(start - h.left, 0.0, most)
+    if !b.lanes[i].bare && x >= kept && x < kept + reach { return Holding { widths, left: kept, by_scrolling: true } }
+    let left = start - std.num.clamp(h.scroll, 0.0, most)
+    if x < 0.0 || (x >= left && x < left + reach) { return Holding { widths, left, by_scrolling: false } }
+    let inside = std.num.min(WITHIN, own / 4.0)
+    let to = std.num.clamp(left, x + inside - own, x - inside)
+    let before = std.num.max(total_wide(widths.view_of()[0..i]) + to - left, least_wide(thin[0..i]))
+    let after = std.num.max(total_wide(widths.view_of()[i + 1..]) + left - to, least_wide(thin[i + 1..]))
+    // The first and the last lane have no other on one side, and get that room themselves.
+    if i == 0 { own += to - left }
+    if i + 1 == widths.len() { own += left - to }
+    let out = side_shares(thin[0..i], before)
+    out.push(own)
+    for w in side_shares(thin[i + 1..], after) { out.push(w) }
+    Holding { widths: move out, left: if i == 0 { left } else { to }, by_scrolling: false }
 }
 
 priv fn spread(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { Mac } {
-    let goals = goals(s, look.board.lanes, match look.board.aim { .Some(a) => .Some(a.lane), .None => .None })
+    let thin = thin_ones(s, look.board.lanes, match look.board.aim { .Some(a) => .Some(a.lane), .None => .None })
+    let goals = lane_widths(s, thin, wide)
+    if look.board.held is .Some(h) {
+        let slack = if look.board.lanes[h.lane].bare && !thin[h.lane] { OVERSTEP } else { 0.0 }
+        let kept = look.board.held_under(thin, goals.clone(), wide, h)
+        // It may be on its way out from under a pointer that moved on while it glides.
+        if look.board.spot < look.board.turns && (look.board.at < kept.left - slack || look.board.at >= kept.left + kept.widths[h.lane] + slack) {
+            let again = look.board.grip(h.lane, look.board.at)
+            look.board.held = .Some(again)
+            kept = look.board.held_under(thin, move goals, wide, again)
+        }
+        if !kept.by_scrolling { look.board.still = .None }
+        look.board.edges = .Some((kept.left, kept.left + kept.widths[h.lane]))
+        goals = move kept.widths
+    }
     let glides = s.carries() || look.board.carried || s.made != look.board.made
-    if !glides && goals != look.board.goals { look.board.jumps += 1 }
-    let parts: Vec<f32> = [sprung(mut v, s.still, "open-${look.board.jumps}-$i", goals[i]) for i in 0..goals.len()]
-    let full = NARROWEST
-    for x in lane_widths(goals, wide) { full = std.num.max(full, x) }
+    if goals != look.board.goals {
+        if glides && goals.len() == look.board.widths.len() { look.board.from = look.board.widths.clone(); look.board.since = look.board.spot; look.board.turns += 1.0 } else { look.board.from = goals.clone() }
+    }
+    let spot = sprung(mut v, s.still, "widths", look.board.turns)
+    let left_over = if spot >= look.board.turns { 0.0 } else { (look.board.turns - spot) / (look.board.turns - look.board.since) }
+    look.board.spot = spot
+    look.board.widths = [goals[i] + (look.board.from[i] - goals[i]) * left_over for i in 0..goals.len()]
+    let full: f32 = 0.0
+    for i in 0..goals.len() { if !thin[i] { full = if full == 0.0 { goals[i] } else { std.num.min(full, goals[i]) } } }
     let still = look.board.still ?? 0
     let left = look.board.across.top(still) - look.board.across.y
-    look.board.across.fill(lane_widths(parts, wide))
+    look.board.across.fill([std.f32.floor(x) for x in look.board.widths])
     look.board.across.go(look.board.across.top(still) - left)
-    let fits = if parts == goals { full } else { std.num.min(full, look.board.wrapped) }
+    let fits = std.num.max(if left_over == 0.0 { full } else { std.num.min(full, look.board.wrapped) }, NARROWEST)
     if fits != look.board.wrapped { wrap_titles(mut look, fits) }
+    look.board.thin = move thin
     look.board.goals = move goals
+    look.board.reads = names_fit(mut look) && (look.board.reads || !s.carries())
     look.board.made = s.made
     look.board.carried = s.carries()
+}
+
+/// Whether every thin lane has room for the longest word in their names.
+priv fn names_fit(mut look: Look) -> bool needs { Mac } {
+    let (longest, room): (f32, f32) = (0.0, std.f32.MAX)
+    for i in 0..look.board.lanes.len() {
+        if !look.board.thin[i] { continue }
+        for word in look.board.lanes[i].name.split_whitespace() { longest = std.num.max(longest, look.widths.of(word, semibold(SMALL))) }
+        room = std.num.min(room, look.board.lane_wide(i))
+    }
+    room >= longest + 1.0 + EDGE + NAME_GAP
 }
 
 /// The first lane that shows at least half of itself.
@@ -368,6 +469,8 @@ fn pull(at: f32, first: f32, last: f32) -> f32 {
 
 /// The lane under the pointer. One that opened for the card keeps it a little past its edges, so that it does not flicker there.
 fn BoardLook.lane_under(b: BoardLook, x: f32) -> u64 {
+    // While a board becomes narrower its scrolling is cut short, which shakes the lanes under a pointer that rests.
+    if b.held is .Some(h) { if b.edges is .Some(e) { if b.at == x && b.spot < b.turns && x >= e.0 && x < e.1 { return h.lane } } }
     if b.aim is .Some(a) { if b.lanes[a.lane].bare && b.opens {
         let at = x + b.across.y
         if at >= b.across.top(a.lane) - OVERSTEP && at < b.across.top(a.lane + 1) + OVERSTEP { return a.lane }
@@ -378,12 +481,15 @@ fn BoardLook.lane_under(b: BoardLook, x: f32) -> u64 {
 priv fn carry_over(mut look: Look, s: State, c: Carry, wide: f32, tall: f32) {
     let passed = std.num.clamp(s.clock.now - look.board.hauled, 0, 40).to_f32()
     look.board.hauled = s.clock.now
-    if c.landing is .Some(_) { if c.back || look.board.aim is .None { look.board.aim = look.board.home.clone() }; return }
+    if c.landing is .Some(_) { if c.back || look.board.aim is .None { look.board.aim = look.board.home.clone(); look.board.held = .None }; return }
     let (x, y) = (c.x - c.board_x, c.y - c.board_y - COLUMN_HEAD)
     let across = look.board.across.y
     look.board.across.go(across + pull(x, 0.0, wide) * passed)
-    let i = look.board.lane_under(std.num.clamp(x, 0.0, wide - 1.0))
+    let x = std.num.clamp(x, 0.0, wide - 1.0)
+    let i = look.board.lane_under(x)
     if !look.board.lanes[i].bare { look.board.still = .Some(i) }
+    if (match look.board.held { .Some(h) => h.lane != i, .None => true }) { look.board.held = .Some(look.board.grip(i, x)) }
+    look.board.at = x
     let up = look.board.lanes[i].reel.y
     look.board.lanes[i].reel.go(up + pull(y, 0.0, tall) * passed)
     let middle = c.top + c.y - c.from_y + c.tall / 2.0 - c.board_y - COLUMN_HEAD
@@ -522,6 +628,7 @@ priv fn lanes(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { 
     for lane in mut look.board.lanes { lane.reel.follow(s.slide(lane.id), tall) }
     look.board.opens = s.prefs.thinColumns
     look.board.still = if s.carries() { .None } else { .Some(look.board.first_shown()) }
+    if !s.carries() { look.board.held = .None }
     if s.carry is .Some(c) { if c.lifted { carry_over(mut look, s, c, wide, tall) } }
     spread(mut look, mut v, s, wide)
     reveal_ticket(mut look, s, wide, tall)
@@ -532,7 +639,7 @@ priv fn lanes(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs { 
             v.row("track", ui.Box { w: .Fixed(wide + x), h: .Fill }) { mut v =>
                 for i in 0..mine.lanes.len() {
                     let (left, each) = (mine.across.top(i) - x, mine.lane_wide(i))
-                    v.col_ix(i, ui.Box { w: .Fixed(each), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => if left < wide && left + each > 0.0 { if mine.goals[i] == 0.0 { draw_thin(mut look, mut v, mine.lanes[i], tall, i > 0) } else { draw_lane(mut look, mut v, s, mine.lanes[i], std.num.max(each, NARROWEST), i > 0, match mine.aim { .Some(a) => if a.lane == i { .Some(a.slot) } else { .None }, .None => .None }) } } }
+                    v.col_ix(i, ui.Box { w: .Fixed(each), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => if left < wide && left + each > 0.0 { if mine.thin[i] { draw_thin(mut look, mut v, mine.lanes[i], tall, i > 0, if mine.reads { .Some(each) } else { .None }) } else { draw_lane(mut look, mut v, s, mine.lanes[i], std.num.max(each, NARROWEST), i > 0, match mine.aim { .Some(a) => if a.lane == i { .Some(a.slot) } else { .None }, .None => .None }) } } }
                 }
             }
         }
@@ -576,16 +683,37 @@ fn BoardLook.landing(b: BoardLook) -> Option<Place> {
     .Some(a.to.clone())
 }
 
-priv fn draw_thin(mut look: Look, mut v: ui.View<Msg>, lane: Lane, tall: f32, edge: bool) needs { Mac } {
+/// The name reads across in a lane that is as wide as `across`, and is turned without it.
+priv fn draw_thin(mut look: Look, mut v: ui.View<Msg>, lane: Lane, tall: f32, edge: bool, across: Option<f32>) needs { Mac } {
     v.row("lane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if edge { v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(look.p.line) }) }) }
-        v.col("in", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { opacity: if lane.takes { 1.0 } else { 0.35 } }) }) { mut v =>
-            v.row("count", ui.Box { w: .Hug, h: .Fixed(COLUMN_HEAD), align: .Center }) { mut v => badge(look, mut v, "n", lane.count) }
-            v.col("name", ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                let name = look.widths.cut(lane.name, semibold(SMALL), tall - EDGE)
-                if look.shot(look.turned(name)) is .Some(x) { v.image("text", ui.Size { w: x.w, h: x.h }, x.id) }
+        v.col("in", ui.Box { w: .Fill, h: .Fill, align: if across is .Some(_) { .Start } else { .Center }, style: v.style(ui.Style { opacity: if lane.takes { 1.0 } else { 0.35 } }) }) { mut v =>
+            match across {
+                .Some(wide) => name_across(mut look, mut v, lane, wide - (if edge { 1.0 } else { 0.0 }) - EDGE - NAME_GAP)
+                .None => {
+                    v.row("count", ui.Box { w: .Hug, h: .Fixed(COLUMN_HEAD), align: .Center }) { mut v => badge(look, mut v, "n", lane.count) }
+                    v.col("name", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                        let name = look.widths.cut(lane.name, semibold(SMALL), tall - EDGE)
+                        if look.shot(look.turned(name)) is .Some(x) { v.image("text", ui.Size { w: x.w, h: x.h }, x.id) }
+                    }
+                }
             }
             v.describe(0u8, lane.name)
+        }
+    }
+}
+
+priv fn name_across(mut look: Look, mut v: ui.View<Msg>, lane: Lane, room: f32) needs { Mac } {
+    let font = semibold(SMALL)
+    let name = set_runs(mut look.widths, [Run { text: lane.name.clone(), font, ink: look.p.text }], room)
+    let count = std.num.max(look.widths.of(lane.count, font) + 11.0, 18.0)
+    let beside = name.last_wide() + NAME_GAP + count <= room
+    let above = if beside { name.lines - 1 } else { name.lines }
+    v.col("name", ui.Box { w: .Hug, h: .Hug, align: .Start, pad: inset(EDGE, (COLUMN_HEAD - NAME_LINE) / 2.0, 0.0, 0.0) }) { mut v =>
+        name.draw(mut v, "above", NAME_LINE, .Start, 0, above, { _ => .None })
+        v.row("last", ui.Box { w: .Hug, h: .Fixed(NAME_LINE), gap: NAME_GAP, align: .Center }) { mut v =>
+            if beside { name.draw(mut v, "text", NAME_LINE, .Start, above, name.lines, { _ => .None }) }
+            badge(look, mut v, "n", lane.count)
         }
     }
 }

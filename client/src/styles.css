@@ -1538,8 +1538,12 @@ button.failed-tests-more:hover {
   padding: 0 var(--edge);
   font-size: var(--text-small);
 }
-.board-column[data-thin] {
-  flex: 0 0 40px;
+.board-columns[data-capped] .board-column {
+  flex-grow: 1000000;
+  max-width: 440px;
+}
+.board-columns[data-capped] .board-column[data-thin] {
+  flex: 1 0 40px;
 }
 .board-column[data-thin] h2 {
   justify-content: center;
@@ -1553,6 +1557,22 @@ button.failed-tests-more:hover {
   left: 50%;
   translate: -50%;
   writing-mode: vertical-rl;
+}
+.board-columns[data-across] .board-column[data-thin] h2 {
+  display: block;
+  height: auto;
+  padding: 7px 6px 0 var(--edge);
+  line-height: 18px;
+}
+.board-columns[data-across] .board-column[data-thin] .count {
+  position: relative;
+  top: 1px;
+}
+.board-columns[data-across] .board-column[data-thin] h2 .ellipsis {
+  position: static;
+  margin-right: 6px;
+  white-space: normal;
+  writing-mode: horizontal-tb;
 }
 .board-column[data-thin] .scroll {
   visibility: hidden;

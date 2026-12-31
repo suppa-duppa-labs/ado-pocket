@@ -50,6 +50,7 @@ export function whenOver(flight: Animation, durationMs: number, done: () => void
 const columns = () => [...document.querySelectorAll<HTMLElement>('.board-columns > .board-column')];
 const widthOf = (column: HTMLElement) => column.getBoundingClientRect().width;
 const widening = () => columns().flatMap((c) => c.getAnimations().filter((a) => a.id === WIDENING));
+export const isGliding = () => widening().length > 0;
 
 /** Measures the board as it is once every column has the width it is on its way to. */
 export function whenWide<T>(measure: () => T): T {
