@@ -1,6 +1,6 @@
 namespace pocket
 
-priv fn news_of(id: str, released: Option<str> = .None) -> News { News { id: id.clone(), apps: ["mac"], title: id.clone(), text: "Works.", released: released.clone() } }
+priv fn news_of(id: str, released: bool = false, version: str = "0.28.0") -> News { News { id: id.clone(), version: version.clone(), apps: ["mac"], title: id.clone(), text: "Works.", released } }
 
 /// Signed in with nothing going on, and with these entries to tell.
 priv fn at_rest(ids: [str]) -> State {
@@ -30,15 +30,24 @@ test "what is new is told once, with everything since the version before" {
     assert tells(mut s).is_empty()
 }
 
+test "someone who skipped versions is told about each of them, and nothing twice" {
+    let s = at_rest([])
+    s.meet_news([news_of("fifth", false, "0.30.0"), news_of("fourth", false, "0.30.0"), news_of("third", false, "0.29.0"), news_of("second", false, "0.28.0"), news_of("first", false, "0.27.0")], false)
+    s.prefs.told = .Some(["first"])
+    handle(mut s, .OfferNews)
+    assert s.sheets[s.sheets.len() - 1] is .WhatsNew { news } && [(r.0.clone(), [n.id.clone() for n in r.1]) for r in releases(news)] == [("0.30.0", ["fifth", "fourth"]), ("0.29.0", ["third"]), ("0.28.0", ["second"])]
+    assert s.untold().is_empty()
+}
+
 test "a new installation has missed nothing" {
     let s = signed_in()
-    s.meet_news([news_of("second"), news_of("first", .Some("0.24.0"))], true)
+    s.meet_news([news_of("second"), news_of("first", true)], true)
     assert s.untold().is_empty()
 }
 
 test "an update from before there was news leaves out what was released by then" {
     let s = signed_in()
-    s.meet_news([news_of("second"), news_of("first", .Some("0.24.0"))], false)
+    s.meet_news([news_of("second"), news_of("first", true)], false)
     assert [n.id.clone() for n in s.untold()] == ["second"]
 }
 

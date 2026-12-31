@@ -4,13 +4,14 @@ namespace pocket
 @derive(Eq, std.Json)
 pub struct News {
     pub id: str
+    pub version: str = ""
     pub apps: Vec<str> = []
     pub title: str = ""
     pub text: str = ""
     /// `still` or `moving`.
     pub picture: Option<str> = .None
-    /// The version that already had the change when the entry was written.
-    pub released: Option<str> = .None
+    /// Set for a change that was out before its entry was written.
+    pub released: bool = false
 }
 
 /// A picture that moves: the frame on screen, and when the next one is due.
@@ -20,7 +21,7 @@ pub const NEWS_PICTURE: str = "news:"
 priv const QUIET_FOR: i64 = 1_500
 priv const PICTURE_SHAPE: f32 = 0.5625
 
-/// The entries for this app, which are next to the pages it carries for a phone.
+/// The entries for this app, the newest version first, which are next to the pages it carries for a phone.
 pub fn read_news(web: str) -> Vec<News> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("$web/news/news.json") ?? "[]"
     let all: Vec<News> = try { std.json.decode<Vec<News>>(text)? } catch { std.json.Bad { .. } => [] }
@@ -29,7 +30,7 @@ pub fn read_news(web: str) -> Vec<News> needs { std.sys.Fs } {
 
 /// Takes in the entries. Someone new has missed nothing, and someone from before there were any only what came after.
 pub fn State.meet_news(mut s: State, move all: Vec<News>, is_new: bool) {
-    if s.prefs.told is .None { s.prefs.told = .Some([n.id.clone() for n in all if is_new || n.released is .Some(_)]) }
+    if s.prefs.told is .None { s.prefs.told = .Some([n.id.clone() for n in all if is_new || n.released]) }
     s.news = move all
 }
 
@@ -81,20 +82,38 @@ pub fn offer_news(mut s: State) {
 
 pub fn State.shows_news(s: State) -> bool { !s.sheets.is_empty() && s.sheets[s.sheets.len() - 1] is .WhatsNew { .. } }
 
+/// The entries of each version, for entries that have the newest version first.
+pub fn releases(news: [News]) -> Vec<(str, Vec<News>)> {
+    let out: Vec<(str, Vec<News>)> = []
+    for n in news {
+        let last = out.len()
+        if last > 0 && out[last - 1].0 == n.version { out[last - 1].1.push(n.clone()) } else { out.push((n.version.clone(), [n.clone()])) }
+    }
+    out
+}
+
 pub fn news_sheet(mut look: Look, mut v: ui.View<Msg>, s: State, news: [News], room: f32) {
-    for i in 0..news.len() {
-        let n = news[i].clone()
-        v.col("news-${n.id}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: inset(0.0, if i == 0 { 0.0 } else { 14.0 }, 0.0, 0.0) }) { mut v =>
-            wrap(mut v, "title", n.title, semibold(BODY), look.p.text)
-            wrap(mut v, "text", n.text, regular(BODY), look.p.text)
-            let Some(kind) = n.picture else { return }
-            let moves = kind == "moving" && !s.still
-            let name = "$NEWS_PICTURE${n.id}.${if s.dark() { "dark" } else { "light" }}${if moves { ".moving" } else { "" }}.avif"
-            look.spots.insert(name.clone(), v.scope_id().child("frame"))
-            v.col("frame", ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, 8.0, 0.0, 0.0) }) { mut v =>
-                let (wide, high) = (room - 2.0, std.f32.round((room - 2.0) * PICTURE_SHAPE))
-                v.col("edge", ui.Box { w: .Fixed(room), h: .Fixed(high + 2.0), pad: ui.Insets.all(1.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 8.0, clip_children: true }) }) { mut v =>
-                    if look.shot(name) is .Some(x) { v.image_styled("picture", ui.Size { w: wide, h: high }, x.at(wide, look.zoom), v.style(ui.Style {})) }
+    let all = releases(news)
+    for r in 0..all.len() {
+        let (version, own) = all[r].clone()
+        v.col("release-$version", ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, if r == 0 { 0.0 } else { 10.0 }, 0.0, 0.0) }) { mut v =>
+            if r > 0 { rule(look, mut v, "line"); v.rect("gap", ui.Box { w: .Fill, h: .Fixed(12.0) }) }
+            wrap(mut v, "version", version, semibold(SMALL), look.p.muted)
+            for i in 0..own.len() {
+                let n = own[i].clone()
+                v.col("news-${n.id}", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: inset(0.0, if i == 0 { 6.0 } else { 20.0 }, 0.0, 0.0) }) { mut v =>
+                    wrap(mut v, "title", n.title, semibold(BODY), look.p.text)
+                    wrap(mut v, "text", n.text, regular(BODY), look.p.text)
+                    let Some(kind) = n.picture else { return }
+                    let moves = kind == "moving" && !s.still
+                    let name = "$NEWS_PICTURE${n.id}.${if s.dark() { "dark" } else { "light" }}${if moves { ".moving" } else { "" }}.avif"
+                    look.spots.insert(name.clone(), v.scope_id().child("frame"))
+                    v.col("frame", ui.Box { w: .Fill, h: .Hug, pad: inset(0.0, 8.0, 0.0, 0.0) }) { mut v =>
+                        let (wide, high) = (room - 2.0, std.f32.round((room - 2.0) * PICTURE_SHAPE))
+                        v.col("edge", ui.Box { w: .Fixed(room), h: .Fixed(high + 2.0), pad: ui.Insets.all(1.0), style: v.style(ui.Style { bg: .Some(look.p.alt), border: .Some(look.p.line), border_w: 1.0, radius: 8.0, clip_children: true }) }) { mut v =>
+                            if look.shot(name) is .Some(x) { v.image_styled("picture", ui.Size { w: wide, h: high }, x.at(wide, look.zoom), v.style(ui.Style {})) }
+                        }
+                    }
                 }
             }
         }

@@ -1,9 +1,10 @@
 {
+  "version": "0.26.0",
   "date": "2026-12-30T17:52Z",
   "apps": ["web", "mac"],
   "title": "Your own keyboard shortcuts",
   "text": "Change any of them in the settings, under Keyboard shortcuts.",
   "picture": "moving",
   "touch": false,
-  "released": "0.26.0"
+  "released": true
 }

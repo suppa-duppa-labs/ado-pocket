@@ -1,4 +1,5 @@
 {
+  "version": "0.29.0",
   "date": "2026-12-31T06:07Z",
   "apps": ["web", "mac"],
   "title": "More room on the board",
