@@ -215,34 +215,45 @@ test "without the setting for thin lanes no lane has a limit" {
     }
 }
 
-test "the lit lane is under the pointer wherever a ticket is carried, also right after others gave up or got room" {
-    provide { Mac } {
-        for (full, lanes, wide) in [("5", 11u64, 1512.0f32), ("0 9", 11u64, 1512.0f32), ("1 3 5 8", 11u64, 1728.0f32), ("1 3 5 8", 11u64, 1240.0f32), ("0 3 4 5 6 8", 11u64, 1300.0f32), ("1 2", 5u64, 1440.0f32), ("1 2 3", 5u64, 1024.0f32)] {
-            let columns: Vec<Vec<u64>> = [if full.split(" ").contains("$i") { [i + 1] } else { [] } for i in 0..lanes]
-            let from: u64 = 0
-            while columns[from].is_empty() { from += 1 }
-            let t = in_motion(boarded(columns), wide)
-            grabs(mut t, from)
-            let seed: u64 = 7
-            for i in 0..60 {
-                seed = seed * 16807 % 2147483647
-                let x = 60.0 + (seed % 1000).to_f32() / 1000.0 * (wide - 120.0)
-                drags(mut t, x)
-                let .Some(lit) = lit_lane(t) else { assert false; return }
-                let rests = i % 3 != 0
-                for _ in 0..(if rests { 60u64 } else { 3u64 }) { frame(mut t); assert lit_lane(t) == .Some(lit) }
-                let slack = if t.look.board.lanes[lit].bare { OVERSTEP } else { 0.0 }
-                if rests { assert x >= left_of(t, lit) - slack && (x < left_of(t, lit + 1) + slack || lit + 1 == lanes) }
-            }
-            drops(mut t)
-            comes_down(mut t)
-            settled(mut t)
-            let now: f32 = 0.0
-            for x in wides(t) { now += x; assert x <= 440.0 }
-            assert now > wide - 12.0
-        }
+/// Carries a ticket to and fro over a board with tickets in the `full` lanes, and wants the lit lane under the pointer wherever it rests.
+priv fn carries_about(full: str, lanes: u64, wide: f32) needs { Mac } {
+    let columns: Vec<Vec<u64>> = [if full.split(" ").contains("$i") { [i + 1] } else { [] } for i in 0..lanes]
+    let from: u64 = 0
+    while columns[from].is_empty() { from += 1 }
+    let t = in_motion(boarded(columns), wide)
+    grabs(mut t, from)
+    let seed: u64 = 7
+    for i in 0..60 {
+        seed = seed * 16807 % 2147483647
+        let x = 60.0 + (seed % 1000).to_f32() / 1000.0 * (wide - 120.0)
+        drags(mut t, x)
+        let .Some(lit) = lit_lane(t) else { assert false; return }
+        let rests = i % 3 != 0
+        for _ in 0..(if rests { 60u64 } else { 3u64 }) { frame(mut t); assert lit_lane(t) == .Some(lit) }
+        let slack = if t.look.board.lanes[lit].bare { OVERSTEP } else { 0.0 }
+        if rests { assert x >= left_of(t, lit) - slack && (x < left_of(t, lit + 1) + slack || lit + 1 == lanes) }
     }
+    drops(mut t)
+    comes_down(mut t)
+    settled(mut t)
+    let now: f32 = 0.0
+    for x in wides(t) { now += x; assert x <= 440.0 }
+    assert now > wide - 12.0
 }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 11 lanes in 1512 and tickets in 5" { provide { Mac } { carries_about("5", 11, 1512.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 11 lanes in 1512 and tickets in 0 and 9" { provide { Mac } { carries_about("0 9", 11, 1512.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 11 lanes in 1728 and tickets in 1, 3, 5 and 8" { provide { Mac } { carries_about("1 3 5 8", 11, 1728.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 11 lanes in 1240 and tickets in 1, 3, 5 and 8" { provide { Mac } { carries_about("1 3 5 8", 11, 1240.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 11 lanes in 1300 and tickets in 0, 3, 4, 5, 6 and 8" { provide { Mac } { carries_about("0 3 4 5 6 8", 11, 1300.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 5 lanes in 1440 and tickets in 1 and 2" { provide { Mac } { carries_about("1 2", 5, 1440.0) } }
+
+test "the lit lane is under the pointer wherever a ticket is carried, with 5 lanes in 1024 and tickets in 1, 2 and 3" { provide { Mac } { carries_about("1 2 3", 5, 1024.0) } }
 
 test "the names of thin lanes read across when all of them have room, and turn once at most during a drag" {
     provide { Mac } {
