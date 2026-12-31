@@ -1513,8 +1513,10 @@ button.failed-tests-more:hover {
   background: var(--alt);
 }
 .board-column {
+  position: relative;
   flex: 1 0 236px;
   min-width: 0;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -1531,15 +1533,36 @@ button.failed-tests-more:hover {
   align-items: center;
   gap: 6px;
   flex: none;
+  min-width: 235px;
   height: 34px;
   padding: 0 var(--edge);
   font-size: var(--text-small);
+}
+.board-column[data-thin] {
+  flex: 0 0 40px;
+}
+.board-column[data-thin] h2 {
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+}
+.board-column[data-thin] h2 .ellipsis {
+  position: absolute;
+  top: 34px;
+  bottom: 12px;
+  left: 50%;
+  translate: -50%;
+  writing-mode: vertical-rl;
+}
+.board-column[data-thin] .scroll {
+  visibility: hidden;
 }
 .board-column .scroll {
   overflow-x: hidden;
   overflow-anchor: none;
 }
 .board-cards {
+  min-width: 235px;
   padding: 0 8px 12px;
 }
 .board-cards h3 {
@@ -4570,6 +4593,7 @@ select:focus-visible {
   }
   .board-column {
     flex: 0 0 calc(100% - 20px);
+    overflow-x: visible;
     scroll-snap-align: center;
     scroll-snap-stop: always;
   }
@@ -4577,6 +4601,7 @@ select:focus-visible {
     border-left: 0;
   }
   .board-cards {
+    min-width: 0;
     padding: 10px 0 16px;
   }
   .board-column .button.wide {

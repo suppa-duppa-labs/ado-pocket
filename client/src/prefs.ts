@@ -20,6 +20,7 @@ export type Prefs = {
   /** Not `fileTree`: 0.8.0 saved that as false for everyone, chosen or not. */
   inFolders: boolean;
   newestFirst: boolean;
+  thinColumns: boolean;
   listOpen: boolean;
   listWidth: number;
   filesWidth: number;
@@ -65,6 +66,7 @@ const defaults: Prefs = {
   hideTests: false,
   inFolders: true,
   newestFirst: true,
+  thinColumns: true,
   listOpen: true,
   listWidth: 280,
   filesWidth: 310,

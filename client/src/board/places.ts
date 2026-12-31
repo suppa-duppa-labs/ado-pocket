@@ -21,6 +21,16 @@ export const samePlace = (a: Place, b: Place) =>
   a.before === b.before;
 export const accepts = (column: BoardColumn, type: TicketType) => column.types.includes(type.name);
 
+/** Whether a column is known to have no tickets: one that has more to load may still turn out to have some. */
+export const isBare = (column: BoardColumn) =>
+  !column.more && column.groups.every((g) => g.cards.length === 0);
+
+/** The columns that make room for the others: the bare ones but `open`, unless no column has a ticket. */
+export function thinIn(columns: BoardColumn[], open: string | null): string[] {
+  if (columns.every(isBare)) return [];
+  return columns.filter((c) => isBare(c) && c.id !== open).map((c) => c.id);
+}
+
 export function find(columns: BoardColumn[], id: number): { card: Card; place: Place } | null {
   for (const column of columns)
     for (const { lane, done, cards } of column.groups) {

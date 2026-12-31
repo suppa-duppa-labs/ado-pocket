@@ -925,6 +925,40 @@ int32_t pocket_finicky_passes_to(const uint8_t *text, uint64_t len, uint8_t *out
     }
 }
 
+int32_t pocket_turned(const uint8_t *text, uint64_t len, float size, uint32_t face, float r, float g, float b, float scale, uint32_t *w, uint32_t *h) {
+    CTFontRef font = font_of(size, face);
+    if (!font || len == 0) return 0;
+    @autoreleasepool {
+        g_pixels = nil;
+        CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
+        CGColorRef color = CGColorCreate(linear, (CGFloat[]){r, g, b, 1});
+        CGColorSpaceRelease(linear);
+        NSDictionary *look = @{(id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorAttributeName : (__bridge id)color};
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text_of(text, len) attributes:look]);
+        CGColorRelease(color);
+        double up, down;
+        double along = CTLineGetTypographicBounds(line, &up, &down, NULL);
+        size_t wide = (size_t)ceil((up + down) * scale), tall = (size_t)ceil(along * scale);
+        NSMutableData *out = [NSMutableData dataWithLength:wide * tall * 4];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef c = CGBitmapContextCreate(out.mutableBytes, wide, tall, 8, wide * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (c) {
+            CGContextTranslateCTM(c, 0, tall);
+            CGContextScaleCTM(c, scale, scale);
+            CGContextRotateCTM(c, -M_PI_2);
+            CGContextSetTextPosition(c, 0, down);
+            CTLineDraw(line, c);
+            CGContextRelease(c);
+            g_pixels = out;
+            *w = (uint32_t)wide;
+            *h = (uint32_t)tall;
+        }
+        CFRelease(line);
+        return g_pixels != nil;
+    }
+}
+
 int32_t pocket_qr(const uint8_t *text, uint64_t len, uint32_t most, uint32_t *side) {
     @autoreleasepool {
         g_pixels = nil;

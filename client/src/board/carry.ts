@@ -2,8 +2,8 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { BoardColumn, Card } from '../../../shared/types';
 import { safeInsets, scaled } from '../size';
 import { type Point, watchPress } from '../ui/stillPress';
-import { airborne, gliding, still, whenOver } from './glide';
-import { accepts, find, type Place, samePlace } from './places';
+import { airborne, gliding, still, whenOver, whenWide } from './glide';
+import { accepts, find, isBare, type Place, samePlace } from './places';
 
 const PRESS_MS = 400;
 const MOUSE_SLOP = 5;
@@ -12,6 +12,7 @@ const SCROLL_ZONE = 64;
 const SCROLL_SPEED = 0.9;
 const EDGE = 34;
 const GAP = 8;
+const OVERSTEP = 12;
 const EDGE_HOLD_MS = 420;
 const NEXT_EDGE_HOLD_MS = 750;
 const NAME_HOLD_MS = 650;
@@ -29,6 +30,7 @@ type Flight = {
   frame: number;
   time: number;
   hold: { on: string; since: number; again: boolean } | null;
+  over: { section: HTMLElement; left: number; scroll: number } | null;
 };
 
 type Options = {
@@ -37,6 +39,8 @@ type Options = {
   columns: BoardColumn[];
   at: number;
   phone: boolean;
+  /** Whether bare columns are thin until a card is over them. */
+  thins: boolean;
   enabled: boolean;
   go: (column: number, behavior: ScrollBehavior) => void;
   onDrop: (id: number, to: Place) => void;
@@ -106,6 +110,7 @@ export function useCarry(options: Options) {
         frame: 0,
         time: performance.now(),
         hold: null,
+        over: null,
       };
       document.documentElement.dataset.carrying = '';
       window.getSelection()?.removeAllRanges();
@@ -133,13 +138,38 @@ export function useCarry(options: Options) {
     const nameUnder = (strip: HTMLElement, { x }: Point) =>
       isWithin(strip, x) ? [...strip.children].findIndex((name) => isWithin(name, x)) : -1;
 
-    const placeUnder = ({ card, from, rect, start, at }: Flight): Place | null => {
+    /** A bare column that has become wide stays so a little past its edges, or it would flicker there. */
+    const columnUnder = ({ at }: Flight): number => {
+      const { columns, carried, thins } = latest.current;
+      const sections = [...track.children];
+      const reaches = (section: Element | undefined, before: number, after: number) => {
+        if (!section) return false;
+        const { left, right } = section.getBoundingClientRect();
+        return at.x >= left - scaled(before) && at.x < right + scaled(after);
+      };
+      const open = columns.findIndex((c) => c.id === carried?.to?.column && isBare(c));
+      if (thins && reaches(sections[open], OVERSTEP, OVERSTEP)) return open;
+      return sections.findIndex((s) => reaches(s, GAP, 0));
+    };
+
+    const fromStart = (section: HTMLElement) => section.getBoundingClientRect().left + track.scrollLeft;
+    /** Keeps the column under the pointer there while a bare one before it becomes thin again. */
+    const stayOver = () => {
+      const over = flight?.over;
+      if (!over) return;
+      const left = fromStart(over.section);
+      const column = latest.current.columns[[...track.children].indexOf(over.section)];
+      if (column && !isBare(column) && Math.abs(left - over.left) >= 0.5) {
+        // A board that became narrower may have been scrolled back to its end already.
+        const isCut = over.scroll > track.scrollWidth - track.clientWidth;
+        track.scrollLeft = (isCut ? over.scroll : track.scrollLeft) + left - over.left;
+      }
+      Object.assign(over, { left, scroll: track.scrollLeft });
+    };
+
+    const placeUnder = ({ card, from, rect, start, at }: Flight, index: number): Place | null => {
       const { columns } = latest.current;
       const sections = [...track.children] as HTMLElement[];
-      const index = sections.findIndex((s) => {
-        const { left, right } = s.getBoundingClientRect();
-        return at.x >= left - scaled(GAP) && at.x < right;
-      });
       const column = columns[index];
       const scroller = sections[index]?.querySelector<HTMLElement>('.scroll');
       if (!column || !scroller) return latest.current.carried?.to ?? null;
@@ -184,7 +214,7 @@ export function useCarry(options: Options) {
       const passed = Math.min(40, now - flight.time);
       flight.time = now;
       air.style.transform = `translate3d(${at.x - start.x}px, ${at.y - start.y}px, 0)`;
-      const { names, columns, phone, go, at: shown } = latest.current;
+      const { names, columns, phone, thins, go, at: shown } = latest.current;
       const area = track.getBoundingClientRect();
       const safe = safeInsets();
       const [first, last] = [area.left + safe.left, area.right - safe.right];
@@ -206,6 +236,7 @@ export function useCarry(options: Options) {
       } else {
         const edge = scaled(EDGE);
         const side = at.x < first + edge ? -1 : at.x > last - edge ? 1 : 0;
+        if (thins) stayOver();
         if (!phone) track.scrollLeft += pull(at.x, first, last, scaled(SCROLL_ZONE)) * passed;
         else if (side === 0) flight.hold = null;
         else if (held(`${side}`, now, EDGE_HOLD_MS, NEXT_EDGE_HOLD_MS) && columns[shown + side])
@@ -218,7 +249,11 @@ export function useCarry(options: Options) {
           const most = scroller.scrollHeight - scroller.clientHeight;
           if (by !== 0) scroller.scrollTop = Math.max(0, Math.min(most, scroller.scrollTop + by));
         }
-        aim(placeUnder(flight));
+        const index = columnUnder(flight);
+        const section = track.children[index] as HTMLElement | undefined;
+        flight.over = section ? { section, left: fromStart(section), scroll: track.scrollLeft } : null;
+        aim(placeUnder(flight, index));
+        if (thins) stayOver();
       }
       flight.frame = requestAnimationFrame(fly);
     };
@@ -234,14 +269,21 @@ export function useCarry(options: Options) {
       const name = moved && now?.named != null ? latest.current.names.current?.children[now.named] : null;
       if (!moved) aim(from);
       if (moved) latest.current.onDrop(card.id, to);
-      const target = (name ?? gapIn(track))?.getBoundingClientRect();
+      const target = whenWide(() => (name ?? gapIn(track))?.getBoundingClientRect());
       const end = name
         ? `translate(${(target?.left ?? 0) + (target?.width ?? 0) / 2 - rect.left - rect.width / 2}px, ${(target?.top ?? 0) + (target?.height ?? 0) / 2 - rect.top - rect.height / 2}px) scale(0.2)`
         : target && `translate(${target.left - rect.left}px, ${target.top - rect.top}px)`;
       air.classList.remove('up', 'over-names');
       const durationMs = still() ? 1 : LAND_MS;
       const flying = air.animate(
-        [{ transform: air.style.transform || 'none' }, { transform: end ?? 'none', opacity: name ? 0 : 1 }],
+        [
+          { transform: air.style.transform || 'none', width: `${rect.width}px` },
+          {
+            transform: end ?? 'none',
+            opacity: name ? 0 : 1,
+            width: `${(!name && target?.width) || rect.width}px`,
+          },
+        ],
         { duration: durationMs, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' },
       );
       whenOver(flying, durationMs, () => {

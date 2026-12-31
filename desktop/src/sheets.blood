@@ -337,6 +337,8 @@ priv fn settings(mut look: Look, mut v: ui.View<Msg>, s: State, room: f32) {
         switch_row(look, mut v, "split", "Side by side", was.split, .Change { prefs: Prefs { split: !was.split, ..was.clone() } })
         rule(look, mut v, "line-c")
         switch_row(look, mut v, "newest", "Newest comments first", was.newestFirst, .Change { prefs: Prefs { newestFirst: !was.newestFirst, ..was.clone() } })
+        rule(look, mut v, "line-d")
+        switch_row(look, mut v, "thin", "Narrow empty columns", was.thinColumns, .Change { prefs: Prefs { thinColumns: !was.thinColumns, ..was.clone() } })
     }
     v.col("keys", boxed(look, mut v)) { mut v =>
         v.row("shortcuts", line_box(look, mut v)) { mut v =>

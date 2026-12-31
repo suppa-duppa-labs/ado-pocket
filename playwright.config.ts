@@ -29,6 +29,7 @@ export default defineConfig({
         'shortcuts.spec.ts',
         'extension.spec.ts',
         'news.spec.ts',
+        'thin.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },

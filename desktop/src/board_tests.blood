@@ -1,0 +1,200 @@
+namespace pocket
+
+/// A board whose columns have these tickets.
+priv fn a_long_board(columns: [Vec<u64>]) -> str {
+    let all: Vec<str> = []
+    for i in 0..columns.len {
+        let cards = std.text.join([ranked(id, 1) for id in columns[i]], ",")
+        all.push("{\"id\":\"c$i\",\"name\":\"Column $i\",\"types\":[\"Bug\"],\"groups\":[${group("usual", false, cards)}],\"more\":false}")
+    }
+    "{\"team\":\"t1\",\"level\":\"Stories\",\"levels\":[\"Stories\"],\"lanes\":[{\"id\":\"usual\",\"name\":\"Default lane\"}],\"canMove\":true,\"columns\":[${std.text.join(all, ",")}]}"
+}
+
+priv fn boarded(columns: [Vec<u64>]) -> State {
+    let s = with_board()
+    comes(mut s, .Board { path: "/api/board" }, 200, a_long_board(columns))
+    s
+}
+
+priv fn in_motion(move s: State, wide: f32) -> Painted needs { Mac } {
+    let t = Painted { look: dressed(s, wide), s: move s, w: ui.Scene.open<Msg>(4096, wide, TALL), sh: ui.Window.headless(.Dark) }
+    t.w.pause_motion()
+    paint(mut t)
+    t
+}
+
+/// One frame of a drag, 16 ms after the one before.
+priv fn frame(mut t: Painted) needs { Mac } {
+    let _ = t.w.step_motion(16_000_000)
+    t.s.clock.now += 16
+    paint(mut t)
+}
+priv fn settled(mut t: Painted) needs { Mac } { for _ in 0..60 { frame(mut t) } }
+
+priv fn wides(t: Painted) -> Vec<f32> { [t.look.board.lane_wide(i) for i in 0..t.look.board.lanes.len()] }
+priv fn left_of(t: Painted, i: u64) -> f32 { t.look.board.across.top(i) - t.look.board.across.y }
+priv fn lit_lane(t: Painted) -> Option<u64> { match t.look.board.aim { .Some(a) => .Some(a.lane), .None => .None } }
+
+priv fn grabs(mut t: Painted, lane: u64) needs { Mac } {
+    let x = left_of(t, lane) + 60.0
+    let .Some(c) = t.look.board.card_at(x, 60.0, 0.0, 0.0) else { assert false; return }
+    handle(mut t.s, .Grab { carry: c })
+    drags(mut t, x + 10.0)
+}
+priv fn drags(mut t: Painted, x: f32) needs { Mac } { handle(mut t.s, .Carry { x, y: 300.0 }); frame(mut t) }
+priv fn drops(mut t: Painted) needs { Mac } { handle(mut t.s, .LetGo { to: t.look.board.landing() }); frame(mut t) }
+priv fn comes_down(mut t: Painted) needs { Mac } { settled(mut t); handle(mut t.s, .Haul); frame(mut t) }
+
+test "a lane without tickets is thin and the others share the room, unless none has a ticket" {
+    provide { Mac } {
+        assert wides(shown(boarded([[1], [], [2]]), 1240.0)) == [600.0, 40.0, 600.0]
+        assert wides(shown(boarded([[1], [], [2], [], []]), 500.0)) == [236.0, 40.0, 236.0, 40.0, 40.0]
+        assert wides(shown(boarded([[], []]), 1240.0)) == [620.0, 620.0]
+    }
+}
+
+test "a lane is thin when what is typed hides its tickets, and not while it may have more" {
+    provide { Mac } {
+        let t = shown(boarded([[1], [2], []]), 1200.0)
+        handle(mut t.s, .Type { name: "board", text: "Ticket 2" })
+        paint(mut t)
+        assert wides(t) == [40.0, 1120.0, 40.0]
+        handle(mut t.s, .Type { name: "board", text: "nothing like it" })
+        paint(mut t)
+        assert wides(t) == [400.0, 400.0, 400.0]
+        let s = with_board()
+        comes(mut s, .Board { path: "/api/board" }, 200, a_long_board([[1], []]).replace("\"more\":false", "\"more\":true"))
+        assert wides(shown(move s, 1200.0)) == [600.0, 600.0]
+    }
+}
+
+test "the setting for thin lanes is on, and without it every lane is as wide" {
+    provide { Mac } {
+        let s = boarded([[1], [], [2]])
+        assert s.prefs.thinColumns
+        handle(mut s, .Change { prefs: Prefs { thinColumns: false, ..s.prefs.clone() } })
+        let t = in_motion(move s, 1200.0)
+        assert wides(t) == [400.0, 400.0, 400.0]
+        grabs(mut t, 0)
+        drags(mut t, 410.0)
+        assert lit_lane(t) == .Some(1)
+        drags(mut t, 398.0)
+        assert lit_lane(t) == .Some(0) && wides(t) == [400.0, 400.0, 400.0]
+    }
+}
+
+test "a thin lane is as wide as the others while a ticket is over it, and once it is in it" {
+    provide { Mac } {
+        let t = in_motion(boarded([[1], [], [2, 3]]), 1240.0)
+        grabs(mut t, 0)
+        drags(mut t, 620.0)
+        settled(mut t)
+        assert lit_lane(t) == .Some(1) && wides(t) == [413.0, 413.0, 413.0]
+        drags(mut t, 1000.0)
+        assert t.look.board.lane_wide(1) < 413.0 && t.look.board.lane_wide(1) > 40.0
+        settled(mut t)
+        assert wides(t) == [600.0, 40.0, 600.0]
+        drags(mut t, 620.0)
+        settled(mut t)
+        drops(mut t)
+        assert wides(t) == [413.0, 413.0, 413.0]
+        comes_down(mut t)
+        assert t.s.carry is .None && ids(t.s, "c1") == [1] && t.look.board.lane_wide(0) > 40.0
+        settled(mut t)
+        assert wides(t) == [40.0, 600.0, 600.0]
+    }
+}
+
+test "a lane that a ticket leaves without a drop is thin again, also after Escape" {
+    provide { Mac } {
+        let t = in_motion(boarded([[1], [], [2]]), 1240.0)
+        grabs(mut t, 0)
+        drags(mut t, 620.0)
+        settled(mut t)
+        handle(mut t.s, .Escape)
+        comes_down(mut t)
+        settled(mut t)
+        assert t.s.carry is .None && ids(t.s, "c0") == [1] && wides(t) == [600.0, 40.0, 600.0]
+    }
+}
+
+test "along the edges of a thin lane the same one stays lit, on a board that fits and on one that is scrolled" {
+    provide { Mac } {
+        for (wide, scrolled) in [(1240.0f32, 0.0f32), (500.0f32, 100.0f32)] {
+            let t = in_motion(boarded([[9], [1], [], [2], [3]]), wide)
+            t.look.board.across.go(scrolled)
+            paint(mut t)
+            grabs(mut t, 1)
+            let edge = left_of(t, 2)
+            let turns: Vec<u64> = []
+            for i in 0..14 {
+                drags(mut t, edge - 7.0 + i.to_f32())
+                let .Some(lit) = lit_lane(t) else { assert false; return }
+                if turns.is_empty() || turns[turns.len() - 1] != lit { turns.push(lit) }
+            }
+            assert turns == [1, 2]
+            settled(mut t)
+            for right in [false, true] {
+                let at = left_of(t, if right { 3 } else { 2 })
+                if at > wide - HAUL_ZONE - 4.0 { continue }
+                for i in 0..12 { drags(mut t, at + (if i % 2 == 0 { 3.0 } else { 0.0 - 3.0 })); assert lit_lane(t) == .Some(2) }
+            }
+            drags(mut t, left_of(t, 2) - OVERSTEP - 2.0)
+            assert lit_lane(t) == .Some(1)
+            settled(mut t)
+            assert lit_lane(t) == .Some(1) && t.look.board.lane_wide(2) == 40.0
+        }
+    }
+}
+
+test "every frame of a drag over thin lanes has the pointer in the lit one" {
+    provide { Mac } {
+        let t = in_motion(boarded([[1], [], [], [], [2], [], []]), 1000.0)
+        grabs(mut t, 0)
+        for i in 0..150 {
+            let x = 70.0 + 5.5 * i.to_f32()
+            drags(mut t, x)
+            let .Some(lit) = lit_lane(t) else { assert false; return }
+            assert x >= left_of(t, lit) - OVERSTEP - 6.0 && x <= left_of(t, lit + 1) + OVERSTEP + 6.0
+        }
+    }
+}
+
+test "a lane with tickets stays under the pointer when a thin one before it closes" {
+    provide { Mac } {
+        let t = in_motion(boarded([[9], [8], [1], [], [2], [3]]), 700.0)
+        t.look.board.across.go(400.0)
+        paint(mut t)
+        grabs(mut t, 2)
+        drags(mut t, left_of(t, 3) + 10.0)
+        settled(mut t)
+        assert t.look.board.lane_wide(3) == 236.0
+        let was = left_of(t, 4)
+        drags(mut t, was + 20.0)
+        for _ in 0..60 { frame(mut t); assert lit_lane(t) == .Some(4) && std.f32.abs(left_of(t, 4) - was) < 1.5 }
+        assert t.look.board.lane_wide(3) == 40.0
+    }
+}
+
+test "what someone looks at stays in place when a lane before it gets its first ticket" {
+    provide { Mac } {
+        let t = shown(boarded([[], [1], [2], [3], [4]]), 500.0)
+        t.look.board.across.go(276.0)
+        paint(mut t)
+        let was = left_of(t, 2)
+        comes(mut t.s, .Board { path: "/api/board" }, 200, a_long_board([[5], [1], [2], [3], [4]]))
+        paint(mut t)
+        assert t.look.board.lane_wide(0) == 236.0 && left_of(t, 2) == was
+    }
+}
+
+test "a ticket moved from its menu widens the lane it goes to" {
+    provide { Mac } {
+        let t = in_motion(boarded([[1], [], [2]]), 1240.0)
+        handle(mut t.s, .MoveTicket { id: 1, to: Place { column: "c1", lane: "usual" } })
+        frame(mut t)
+        assert t.look.board.lane_wide(1) < 600.0
+        settled(mut t)
+        assert wides(t) == [40.0, 600.0, 600.0]
+    }
+}
