@@ -18,16 +18,19 @@ priv fn boarded(columns: [Vec<u64>]) -> State {
 
 priv fn in_motion(move s: State, wide: f32) -> Painted needs { Mac } {
     let t = Painted { look: dressed(s, wide), s: move s, w: ui.Scene.open<Msg>(4096, wide, TALL), sh: ui.Window.headless(.Dark) }
-    t.w.pause_motion()
     paint(mut t)
     t
 }
 
+/// A scene that nothing happened to since keeps the frame it has.
+priv fn repaint(mut t: Painted) needs { Mac } { t.w.invalidate(); paint(mut t) }
+
 /// One frame of a drag, 16 ms after the one before.
 priv fn frame(mut t: Painted) needs { Mac } {
-    let _ = t.w.step_motion(16_000_000)
     t.s.clock.now += 16
-    paint(mut t)
+    let now = t.s.clock.now.to_u64() * 1_000_000
+    t.w.input_with(mut t.s, .Tick { now_ns: now }, { s, mut v => let look = dressed(s, v.width()); draw(mut look, mut v, s) }, { mut s, move m, move c => update(mut s, move m, mut c); c })
+    repaint(mut t)
 }
 priv fn settled(mut t: Painted) needs { Mac } { for _ in 0..60 { frame(mut t) } }
 
@@ -57,10 +60,10 @@ test "a lane is thin when what is typed hides its tickets, and not while it may 
     provide { Mac } {
         let t = shown(boarded([[1], [2], []]), 1200.0)
         handle(mut t.s, .Type { name: "board", text: "Ticket 2" })
-        paint(mut t)
+        repaint(mut t)
         assert wides(t) == [40.0, 1120.0, 40.0]
         handle(mut t.s, .Type { name: "board", text: "nothing like it" })
-        paint(mut t)
+        repaint(mut t)
         assert wides(t) == [400.0, 400.0, 400.0]
         let s = with_board()
         comes(mut s, .Board { path: "/api/board" }, 200, a_long_board([[1], []]).replace("\"more\":false", "\"more\":true"))
@@ -91,6 +94,7 @@ test "a thin lane is as wide as the others while a ticket is over it, and once i
         settled(mut t)
         assert lit_lane(t) == .Some(1) && wides(t) == [413.0, 413.0, 413.0]
         drags(mut t, 1000.0)
+        for _ in 0..4 { frame(mut t) }
         assert t.look.board.lane_wide(1) < 413.0 && t.look.board.lane_wide(1) > 40.0
         settled(mut t)
         assert wides(t) == [600.0, 40.0, 600.0]
@@ -123,7 +127,7 @@ test "along the edges of a thin lane the same one stays lit, on a board that fit
         for (wide, scrolled) in [(1240.0f32, 0.0f32), (500.0f32, 100.0f32)] {
             let t = in_motion(boarded([[9], [1], [], [2], [3]]), wide)
             t.look.board.across.go(scrolled)
-            paint(mut t)
+            repaint(mut t)
             grabs(mut t, 1)
             let edge = left_of(t, 2)
             let turns: Vec<u64> = []
@@ -164,7 +168,7 @@ test "a lane with tickets stays under the pointer when a thin one before it clos
     provide { Mac } {
         let t = in_motion(boarded([[9], [8], [1], [], [2], [3]]), 700.0)
         t.look.board.across.go(400.0)
-        paint(mut t)
+        repaint(mut t)
         grabs(mut t, 2)
         drags(mut t, left_of(t, 3) + 10.0)
         settled(mut t)
@@ -180,10 +184,10 @@ test "what someone looks at stays in place when a lane before it gets its first 
     provide { Mac } {
         let t = shown(boarded([[], [1], [2], [3], [4]]), 500.0)
         t.look.board.across.go(276.0)
-        paint(mut t)
+        repaint(mut t)
         let was = left_of(t, 2)
         comes(mut t.s, .Board { path: "/api/board" }, 200, a_long_board([[5], [1], [2], [3], [4]]))
-        paint(mut t)
+        repaint(mut t)
         assert t.look.board.lane_wide(0) == 236.0 && left_of(t, 2) == was
     }
 }
