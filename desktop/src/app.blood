@@ -177,6 +177,7 @@ priv fn keep_picture(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, mut
 }
 
 pub const QR: str = "qr:"
+pub const TURNED: str = "turned:"
 
 priv fn keep_code(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, url: str) needs { ui.WindowHost, Mac } {
     if look.shots.contains_str(url) { return }
@@ -186,6 +187,19 @@ priv fn keep_code(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, url: s
         let _ = r.with_window(ui.app.MAIN, { mut w => let id = w.upload_image(p.rgba, p.w, p.h); shot = Shot { id, half: id, quarter: id, w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0, pixels: p.w.to_f32() } })
     }
     look.shots.insert(url.clone(), shot)
+    r.invalidate(ui.app.MAIN)
+}
+
+priv fn keep_turned(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, name: str) needs { ui.WindowHost, Mac } {
+    let start = look.turned("")
+    if look.shots.contains_str(name) || !name.starts_with(start) { return }
+    let shot = Shot { failed: true }
+    let scale = 2.0 * look.zoom
+    let text = name[start.len()..].clone()
+    if turned_text(text, semibold(SMALL), look.p.text, scale) is .Some(p) {
+        let _ = r.with_window(ui.app.MAIN, { mut w => let id = w.upload_image(p.rgba, p.w, p.h); shot = Shot { id, half: id, quarter: id, w: p.w.to_f32() / scale, h: p.h.to_f32() / scale, pixels: p.w.to_f32() } })
+    }
+    look.shots.insert(name.clone(), shot)
     r.invalidate(ui.app.MAIN)
 }
 
@@ -235,7 +249,7 @@ fn cookie(s: State, g: Rig) -> str { if s.token.is_empty() { "" } else { "${g.co
 
 priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
     if look.space != s.net.space { look.wanted = []; look.pages = [] }
-    for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if url.starts_with(NEWS_PICTURE) { keep_news(mut r, s, mut look, g, url) } else if !look.shots.contains_str(look.shot_key(url)) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
+    for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if url.starts_with(TURNED) { keep_turned(mut r, mut look, url) } else if url.starts_with(NEWS_PICTURE) { keep_news(mut r, s, mut look, g, url) } else if !look.shots.contains_str(look.shot_key(url)) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
     look.wanted = []
     for page in look.pages { s.load_page(page) }
     look.pages = []

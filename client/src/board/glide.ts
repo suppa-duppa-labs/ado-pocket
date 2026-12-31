@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 const GLIDE_MS = 240;
 const LATE_MS = 400;
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+const WIDENING = 'widening';
 
 export const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -46,10 +47,41 @@ export function whenOver(flight: Animation, durationMs: number, done: () => void
   flight.onfinish = end;
 }
 
+const columns = () => [...document.querySelectorAll<HTMLElement>('.board-columns > .board-column')];
+const widthOf = (column: HTMLElement) => column.getBoundingClientRect().width;
+const widening = () => columns().flatMap((c) => c.getAnimations().filter((a) => a.id === WIDENING));
+
+/** Measures the board as it is once every column has the width it is on its way to. */
+export function whenWide<T>(measure: () => T): T {
+  const track = document.querySelector('.board-columns');
+  const left = track?.scrollLeft ?? 0;
+  const running = widening().map((animation) => ({ animation, at: animation.currentTime }));
+  if (!track || running.length === 0) return measure();
+  for (const { animation } of running) animation.cancel();
+  const measured = measure();
+  for (const { animation, at } of running) {
+    animation.currentTime = at;
+    animation.play();
+  }
+  track.scrollLeft = left;
+  return measured;
+}
+
+function widen(before: Map<HTMLElement, number>) {
+  const changed = columns().flatMap((column) => {
+    const [from, to] = [before.get(column), widthOf(column)];
+    return from === undefined || Math.abs(from - to) < 0.5 ? [] : [{ column, from, to }];
+  });
+  const basis = (width: number) => ({ flexGrow: 0, flexBasis: `${width}px` });
+  for (const { column, from, to } of changed)
+    column.animate([basis(from), basis(to)], { id: WIDENING, duration: GLIDE_MS, easing: EASE });
+  return changed.length > 0;
+}
+
 type Except = { carried?: number; settle?: () => void };
 
 /**
- * Makes a change to the board, and lets every card on screen glide from where it was to where it is then.
+ * Makes a change to the board, and lets every card and column on screen glide from where it was to where it is then.
  * `settle` can still scroll before the cards are looked up in their new places.
  */
 export function gliding(change: () => void, { carried, settle }: Except = {}) {
@@ -64,19 +96,24 @@ export function gliding(change: () => void, { carried, settle }: Except = {}) {
       { rect: li.getBoundingClientRect(), column: li.closest('.scroll') },
     ]),
   );
+  const widths = new Map(columns().map((column) => [column, widthOf(column)]));
+  const track = document.querySelector('.board-columns');
+  const left = track?.scrollLeft ?? 0;
   flushSync(change);
   settle?.();
   const cards = shown();
   for (const li of cards) for (const running of li.getAnimations()) running.cancel();
+  for (const running of widening()) running.cancel();
+  const ends = new Map(cards.map((li) => [li, li.getBoundingClientRect()]));
+  if (widen(widths) && track) track.scrollLeft = left;
   const moves = cards.flatMap((li) => {
     const from = before.get(li.dataset.ticket);
-    const to = li.getBoundingClientRect();
+    const stays = from?.column === li.closest('.scroll');
+    const to = (!stays && ends.get(li)) || li.getBoundingClientRect();
     if (!from || Number(li.dataset.ticket) === carried) return [];
     if (!visible(li, to) && !inWindow(from.rect)) return [];
     const [x, y] = [from.rect.left - to.left, from.rect.top - to.top];
-    return Math.abs(x) + Math.abs(y) < 0.5
-      ? []
-      : [{ li, to, x, y, stays: from.column === li.closest('.scroll') }];
+    return Math.abs(x) + Math.abs(y) < 0.5 ? [] : [{ li, to, x, y, stays }];
   });
   for (const { li, to, x, y, stays } of moves) {
     const path = [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }];

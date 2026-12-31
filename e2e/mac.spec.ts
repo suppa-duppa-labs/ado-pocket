@@ -575,13 +575,14 @@ test('follows a run and a pull request until told not to', async ({ app }) => {
 
 test('opens a ticket beside the board and keeps the board where it was', async ({ app }) => {
   const page = await app.open('/');
+  await page.setViewportSize({ width: 1100, height: 900 });
   await page.getByRole('tab', { name: 'Board' }).click();
   await page.getByRole('button', { name: 'Choose a board' }).click();
   await page.getByRole('menuitemradio', { name: 'Platform' }).click();
   await expect(page.getByRole('region', { name: 'Ideas' })).toBeVisible();
   await expect(page.locator('.board-column')).toHaveCount(20);
   const columns = page.locator('.board-columns');
-  await columns.evaluate((el) => el.scrollTo({ left: 1200 }));
+  await columns.evaluate((el) => el.scrollTo({ left: 280 }));
   await page.getByRole('link', { name: /Move the nightly jobs/ }).click();
   await expect(page).toHaveURL(/\/items\/4350$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
@@ -589,10 +590,10 @@ test('opens a ticket beside the board and keeps the board where it was', async (
   );
   await expect(page.locator('.byline')).toHaveText('Active BuildNLNoah Lind');
   await expect(page.locator('.card[aria-current]')).toBeInViewport({ ratio: 1 });
-  expect(await columns.evaluate((el) => el.scrollLeft)).toBe(1200);
+  expect(await columns.evaluate((el) => el.scrollLeft)).toBe(280);
   await page.getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('.ticket')).toHaveCount(0);
-  expect(await columns.evaluate((el) => el.scrollLeft)).toBe(1200);
+  expect(await columns.evaluate((el) => el.scrollLeft)).toBe(280);
 });
 
 test('narrows the board to a sprint', async ({ app }) => {

@@ -20,6 +20,8 @@ pub extern service Mac {
     fn info(key: [u8], mut out: [u8]) -> i32 = "pocket_info"
     fn update(url: [u8], version: [u8]) = "pocket_update"
     fn qr(text: [u8], most: u32, mut side: u32) -> i32 = "pocket_qr"
+    /// Draws text that reads downwards.
+    fn turned(text: [u8], size: f32, face: u32, r: f32, g: f32, b: f32, scale: f32, mut w: u32, mut h: u32) -> i32 = "pocket_turned"
     fn engine(program: [u8], settings: [u8], log: [u8]) -> u64 = "pocket_engine"
     fn measure(text: [u8], size: f32, face: u32) -> f32 = "pocket_measure"
     fn relaunch() = "pocket_relaunch"
@@ -154,6 +156,14 @@ pub fn qr_code(text: str, most: u32) -> Option<Pixels> needs { Mac } {
     let rgba: Vec<u8> = std.Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8)
     Mac.pixels(mut rgba)
     .Some(Pixels { rgba: move rgba, w: side.to_u64(), h: side.to_u64(), density: 2.0 })
+}
+
+pub fn turned_text(text: str, font: ui.Font, ink: ui.Color, scale: f32) -> Option<Pixels> needs { Mac } {
+    let (w, h): (u32, u32) = (0, 0)
+    if Mac.turned(text, font_size(font), font.face.to_u32(), ink.r, ink.g, ink.b, scale, mut w, mut h) == 0 { return .None }
+    let rgba: Vec<u8> = std.Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+    Mac.pixels(mut rgba)
+    .Some(Pixels { rgba: move rgba, w: w.to_u64(), h: h.to_u64(), density: scale })
 }
 
 pub fn random_secret() -> str needs { Mac } {

@@ -14,7 +14,7 @@ import { matches } from '../../../shared/search';
 import type { Board, BoardColumn, Card, CardGroup, Person, Sprint, Team } from '../../../shared/types';
 import { boardQuery, useBoard, useTeams } from '../api';
 import { refreshLists, Search } from '../ListFrame';
-import { useSpacePrefs } from '../prefs';
+import { usePrefs, useSpacePrefs } from '../prefs';
 import { paths } from '../router';
 import { safeInsets } from '../size';
 import { useSpace } from '../space';
@@ -31,9 +31,10 @@ import { TypeIcon } from './bits';
 import { type Carried, useCarry } from './carry';
 import { askFor, chosenOn, cleared, countOn, fits, isMineOnly } from './filter';
 import { withSteps } from './further';
+import { firstOf, KeepAcross } from './KeepAcross';
 import { KeepPlace } from './KeepPlace';
 import { useMoved } from './moves';
-import { accepts, indexIn, inGroup, withEveryGroup } from './places';
+import { accepts, indexIn, inGroup, isBare, thinIn, withEveryGroup } from './places';
 
 const PLACE = 'board-column';
 const STILL_MS = 120;
@@ -358,12 +359,14 @@ function Columns(props: ColumnsProps) {
     };
   }, [phone]);
 
+  const thins = usePrefs().thinColumns && !phone;
   const { carried, columns, overNames } = useCarry({
     track,
     names,
     columns: current,
     at,
     phone,
+    thins,
     enabled: board.canMove,
     go,
     onDrop: (ticket, to) => space.moves.moveTicket(board, ticket, to),
@@ -373,6 +376,7 @@ function Columns(props: ColumnsProps) {
     () => (lifted ? columns.map((c) => withEveryGroup(c, board.lanes)) : current),
     [lifted, lifted || current],
   );
+  const thin = thins ? thinIn(columns, carried?.to?.column ?? null) : [];
 
   const id = columns[at]?.id;
   useEffect(() => {
@@ -389,12 +393,8 @@ function Columns(props: ColumnsProps) {
   const noteFirst = () => {
     const el = track.current;
     if (phone || !el) return;
-    const from = el.scrollLeft + safeInsets().left;
-    const first = [...el.children].findIndex((c) => {
-      const { offsetLeft, offsetWidth } = c as HTMLElement;
-      return offsetLeft + offsetWidth / 2 > from;
-    });
-    const shown = current[first]?.id;
+    const first = firstOf(el);
+    const shown = first && current[[...el.children].indexOf(first)]?.id;
     if (shown) session.set(PLACE, shown);
   };
   useTabInView(names, id, overNames);
@@ -434,11 +434,12 @@ function Columns(props: ColumnsProps) {
           ))}
         </div>
       )}
-      {!phone && filtered && columns.every((c) => cardsOf(c).length === 0 && !c.more) && (
+      {!phone && filtered && columns.every(isBare) && (
         <div className="board-none">
           <NoTickets text="No tickets match" narrowed={narrowed} />
         </div>
       )}
+      <KeepAcross track={track} thin={thin.join()} loose={lifted} />
       <div
         className="board-columns"
         data-movable={board.canMove || undefined}
@@ -462,6 +463,7 @@ function Columns(props: ColumnsProps) {
             className="board-column"
             aria-label={column.name}
             data-here={i === at || undefined}
+            data-thin={thin.includes(column.id) || undefined}
             data-closed={(carried && !accepts(column, carried.card.type)) || undefined}
           >
             {!phone && (
@@ -480,6 +482,7 @@ function Columns(props: ColumnsProps) {
                   carried && [carried.from, carried.to].some((p) => p?.column === column.id) ? carried : null
                 }
                 loose={lifted}
+                thin={thin.join()}
                 filter={filter}
                 selected={selected}
                 empty={
@@ -537,6 +540,8 @@ type CardsProps = {
   column: BoardColumn;
   carried: Carried | null;
   loose: boolean;
+  /** The columns that are thin. With them the width of this one changes, and where its titles wrap. */
+  thin: string;
   filter: string;
   selected: number | null;
   empty: string | null;

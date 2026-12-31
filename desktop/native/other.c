@@ -35,6 +35,7 @@ void pocket_tray(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_browse(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_share(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, float e, float f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; }
 int32_t pocket_file(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+int32_t pocket_turned(const uint8_t *a, uint64_t b, float c, uint32_t d, float e, float f, float g, float h, uint32_t *i, uint32_t *j) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)j; return 0; }
 int32_t pocket_qr(const uint8_t *a, uint64_t b, uint32_t c, uint32_t *d) { (void)a, (void)b, (void)c, (void)d; return 0; }
 uint64_t pocket_engine(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, const uint8_t *e, uint64_t f) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f; return 0; }
 int32_t pocket_finicky(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }

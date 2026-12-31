@@ -124,6 +124,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
           checked={prefs.newestFirst}
           onChange={(newestFirst) => setPrefs({ newestFirst })}
         />
+        {!phone && (
+          <Switch
+            label="Narrow empty columns"
+            checked={prefs.thinColumns}
+            onChange={(thinColumns) => setPrefs({ thinColumns })}
+          />
+        )}
       </div>
       {!touch && <ShortcutsRow />}
       <div className="rows">

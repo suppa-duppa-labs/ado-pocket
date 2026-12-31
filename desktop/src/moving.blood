@@ -240,12 +240,12 @@ pub fn State.haul(mut s: State) {
     if c.landing is .Some(at) { if s.still || s.clock.now - at >= LAND { s.carry = .None } }
 }
 
-pub fn State.air(s: State, c: Carry, lands_x: f32, lands_y: f32) -> (f32, f32) {
+pub fn State.air(s: State, c: Carry, lands_x: f32, lands_y: f32, lands_wide: f32) -> (f32, f32, f32) {
     let (x, y) = (c.left + c.x - c.from_x, c.top + c.y - c.from_y)
-    let .Some(at) = c.landing else { return (x, y) }
+    let .Some(at) = c.landing else { return (x, y, c.wide) }
     let left = 1.0 - std.num.clamp((s.clock.now - at).to_f32() / LAND.to_f32(), 0.0, 1.0)
     let rest = left * left * left
-    (lands_x + (x - lands_x) * rest, lands_y + (y - lands_y) * rest)
+    (lands_x + (x - lands_x) * rest, lands_y + (y - lands_y) * rest, lands_wide + (c.wide - lands_wide) * rest)
 }
 
 priv fn entry(id: u64, label: str, checked: bool, off: bool, to: Place) -> Item { .Do { label: label.clone(), msg: .MoveTicket { id, to: to.clone() }, checked: .Some(checked), off } }
