@@ -49,6 +49,8 @@ test "what is new waits for its turn" {
         ("a list that is loading", { mut s => s.active.value = .None }),
         ("a hand that is busy", { mut s => s.touched = s.clock.now }),
         ("a filter", { mut s => s.filtering = true }),
+        ("links that are being set up", { mut s => s.linking = .On }),
+        ("the guide for a browser", { mut s => s.guiding = .Some(Guiding { id: "com.google.Chrome", had: 0 }) }),
         ("a link on its way", { mut s => s.link = .Some(AzureLink { address: "https://example.com", home: "acme/Web Shop" }) }),
     ]
     for (why, begin) in busy {

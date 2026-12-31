@@ -42,7 +42,7 @@ Download it for the Mac, sign in with Microsoft, and scan a code to have it on y
 - Follow a run until it finishes, or a pull request until it is in production, and be told once.
 - Notifications only for what needs you or what you follow, and one switch to turn them off.
 - An icon in the Mac menu bar with the number of pull requests waiting for your review, and a menu of those, your own and new ones nobody reviews yet, with a dot on those with news. It follows the filters of the list, and Settings can switch it off.
-- Azure DevOps links open in the Mac app instead of the browser, from [other apps](#open-links-in-the-mac-app) and from [web pages](#open-links-clicked-in-a-browser).
+- Azure DevOps links open in the Mac app instead of the browser, from [other apps](#open-links-in-the-mac-app) and from [web pages](#links-clicked-in-a-browser), with one switch.
 - Several projects, organizations and accounts at once, each as a [space](#spaces) of its own.
 - On your phone from the Mac app, or from a server of your own.
 - Six themes, each light and dark.
@@ -74,14 +74,16 @@ The arrows in the title bar, ⌘[ and ⌘] go back to what was open before and f
 
 In Settings, turn on Open Azure DevOps links here, and let macOS change the default browser when it asks.
 Links to pull requests, commits, pipeline runs and tickets of your spaces then open in ADO Pocket, and every other link opens in the browser you used before.
+The switch first sets up the links from other apps, and then leads on to the [extension](#links-clicked-in-a-browser) for links on web pages.
 
-This is done by [Finicky](https://github.com/johnste/finicky), a free app under the MIT license that becomes the default browser and hands each link on.
+Links from other apps are handled by [Finicky](https://github.com/johnste/finicky), a free app under the MIT license that becomes the default browser and hands each link on.
 The switch downloads Finicky 4.2.2 from its own releases, checks that it comes from its developer and was notarized by Apple, and puts it in Applications.
 A Finicky 4 that you already have is used as it is, and a Finicky 3 is replaced and goes to the Trash.
 
 The switch adds a rule for the organizations of your spaces to `~/.finicky.js`, or makes that file, and keeps the rule up to date when your spaces change.
 Before that it copies the file to `~/.finicky.js.before-ado-pocket`.
-Turning it off gives you back the browser from before, takes out what it added, and removes Finicky if the switch installed it and you added no rules of your own.
+A rule of your own that opens Azure DevOps links in ADO Pocket stays as it is, and the switch counts as on.
+Turning it off gives you back the browser from before, takes out what it added, removes the extension, and removes Finicky if the switch installed it and you added no rules of your own.
 When something goes wrong, or you keep your browser when macOS asks, it puts everything back as it was.
 When it can't change the file safely, or the configuration is in another place, it leaves everything as it is and says so.
 
@@ -110,13 +112,14 @@ The `opener` part lets Open in Azure DevOps reach the browser.
 The app shows a link in the space of its project, and passes links to projects you have not added on to the browser.
 Without Finicky, an Azure DevOps address opens in the app when it starts with `ado-pocket://` instead of `https://`.
 
-## Open links clicked in a browser
+### Links clicked in a browser
 
 Finicky only gets the links that other apps open.
-For links on web pages, Settings has a switch for each browser on the Mac that can do it: Chrome, Crest, Arc, Brave, Edge, Opera, Vivaldi and Chromium.
-Safari and Firefox only take extensions that Apple or Mozilla signed, so they are not offered.
+For links on web pages, the browser that Finicky passes everything else on to gets a small extension.
+This works in Chrome, Crest, Arc, Brave, Edge, Opera, Vivaldi and Chromium.
+Safari and Firefox only take extensions that Apple or Mozilla signed, so there the switch covers the links from other apps only.
 
-The switch opens the extensions page of the browser, and a small window next to it shows what to do there:
+The switch opens the extensions page of that browser, and a small window next to it shows what to do there:
 
 1. Switch on Developer mode.
 2. Drag the folder from the window onto the page.
@@ -124,7 +127,8 @@ The switch opens the extensions page of the browser, and a small window next to 
 
 The window closes by itself once the extension works.
 Leave Developer mode on, because browsers stop such extensions without it.
-Each profile of a browser, and each Space of Crest, has its own extensions: open the next one and press Add a profile or Add a Space.
+Each profile of a browser, and each Space of Crest, has its own extensions: open the next one and press + next to the switch.
+After you change the default browser in `~/.finicky.js`, Finish next to the switch adds the extension to the new one, and the one before keeps it.
 
 A click on a link to a pull request, commit, pipeline run or ticket of your spaces then opens in ADO Pocket, and every other link stays in the browser.
 Hold ⌘ while clicking to open a link in a new tab of the browser instead.
@@ -133,8 +137,9 @@ Links on pages of Azure DevOps itself, addresses you type and links that first g
 The extension reads no pages and sends nothing anywhere: it compares the address of a clicked link on your Mac and hands it to the app.
 The browser lists it with access to all websites, because such a link can be on any page.
 It follows your spaces and updates with the app.
-Settings shows when it no longer works, and Repair opens the same window again.
-Turning the switch off removes the extension, from other profiles when they are next opened.
+Until it works, the switch shows Finish, and when it no longer works Repair, which open the same window again.
+Turning the switch off removes the extension from every browser that has it, and from closed browsers and other profiles when they are next opened.
+When Finicky stops being the default browser without the switch, the extension stays but leaves every link to the browser, until the switch is on again.
 The app keeps the extension in `~/Library/Application Support/ADO Pocket/ADO Pocket extension`, and puts a file named `io.github.suppa_duppa_labs.ado_pocket.json` in the `NativeMessagingHosts` folder of the browser, which lets the extension reach the app.
 
 ## Spaces
@@ -325,6 +330,7 @@ Building needs a Mac with the Command Line Tools and that version of Blood.
 | `blood check --all-errors`                   | Types                                                            |
 | `blood test`                                 | Tests                                                            |
 | `scripts/check-guide.sh`                     | Tests the guide for browsers on a Mac, without showing it        |
+| `scripts/check-links.sh`                     | Tests the switch for links on a Mac, on made-up apps, unseen     |
 | `bun scripts/palettes.ts`                    | Makes `src/palettes.blood` from `shared/themes.ts`               |
 | `uv run scripts/icons.py`                    | Makes `assets/icons.ttf` and `src/icons.blood` from the Octicons |
 | `blood build pocket.stage.main -o out/stage` | Builds the app without a window, to run from a script            |

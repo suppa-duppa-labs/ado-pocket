@@ -30,7 +30,7 @@ pub fn main() -> u8 {
         s.meet_news(pocket.read_news(std.sys.Env.var("ADO_POCKET_WEB") ?? ""), true)
         pocket.handle(mut s, .Started)
         let home = std.sys.Env.var("ADO_POCKET_HOME") ?? ""
-        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), person: std.sys.Env.var("ADO_POCKET_PERSON") ?? "", live: false, cookie: std.sys.Env.var("ADO_POCKET_COOKIE") ?? "ado_pocket", engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/", parts: "extension", helper: std.sys.Env.var("ADO_POCKET_HELPER") ?? "" }
+        let g = pocket.Rig { fd: pocket.Mac.start(), home: home.clone(), person: std.sys.Env.var("ADO_POCKET_PERSON") ?? "", live: false, linked: std.sys.Env.var("ADO_POCKET_LINKED") is .Some(_), cookie: std.sys.Env.var("ADO_POCKET_COOKIE") ?? "ado_pocket", engine: std.sys.Env.var("ADO_POCKET_ENGINE") ?? "", web: std.sys.Env.var("ADO_POCKET_WEB") ?? "", feed: std.sys.Env.var("ADO_POCKET_FEED") ?? "http://127.0.0.1:9/", parts: "extension", helper: std.sys.Env.var("ADO_POCKET_HELPER") ?? "" }
         let look = pocket.Look.new(pocket.palette_of("github", true))
         let t = Stage { r: ui.app.Runner.open_headless<ui.app.Main, pocket.Msg>(), s: move s, look: move look, g: move g }
         t.r.font(pocket.ICONS, pocket.app_file("icons.ttf"))
@@ -43,6 +43,11 @@ pub fn main() -> u8 {
             let (x, y) = (at(c, 1), at(c, 2))
             match c[0].clone() {
                 "wait" => run_for(mut t, x.to_u64())
+                "until" => { let left: u64 = 200; while left > 0 && !(std.sys.Fs.exists(rest) ?? false) { run_for(mut t, 100); left -= 1 }; if left == 0 { std.sys.Stdio.eprintln("never came: $rest"); return 1 } }
+                "entrance" => { pocket.handle(mut t.s, .Answer { ask: .Entrance, status: 200, body: [b for b in std.bytes.of_str(rest)] }); run_for(mut t, 60) }
+                "list" => { pocket.handle(mut t.s, .Answer { ask: .Prs { status: .active }, status: 200, body: [b for b in std.bytes.of_str(rest)] }); run_for(mut t, 60) }
+                "news" => if t.s.shows_news() != (rest == "shown") { std.sys.Stdio.eprintln("the news are not $rest"); return 1 }
+                "settings" => { pocket.post(mut t.r, mut t.s, .Open { sheet: .Settings }); run_for(mut t, 400) }
                 "shot" => { run_for(mut t, 30); if ui.WindowHost.screenshot(w, std.bytes.of_str(rest)) != 1 { std.sys.Stdio.eprintln("no picture: $rest") } }
                 "open" => pocket.post(mut t.r, mut t.s, .OpenPath { path: rest })
                 "link" => pocket.post(mut t.r, mut t.s, .Link { url: rest })

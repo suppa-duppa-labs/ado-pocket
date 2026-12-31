@@ -33,15 +33,18 @@ pub fn browser_ids() -> str { std.text.join([b.id.clone() for b in BROWSERS], "\
 pub fn browser_of(id: str) -> Option<Browser> { for b in BROWSERS { if b.id == id { return .Some(b.clone()) } }; .None }
 
 @derive(Eq)
-pub enum Joined { Off, Working, Waiting, Lost }
+pub enum Joined { Working, Waiting, Lost }
 
-/// A browser of this Mac, and whether its extension works.
+/// The browser that Finicky passes everything else on to, and whether its extension works.
 @derive(Eq)
-pub struct Clicks { pub id: str, pub name: str, pub part: str, pub joined: Joined }
+pub struct Clicks { pub id: str, pub part: str, pub joined: Joined }
 
 /// Shows how to put the extension in, until there are more connections than the `had` it began with.
+/// It then says so until `leaves`, which is as long as native/mac.m keeps its window.
 @derive(Eq)
-pub struct Guiding { pub id: str, pub had: u64 }
+pub struct Guiding { pub id: str, pub had: u64, pub leaves: Option<i64> = .None }
+
+priv const GUIDE_STAYS: i64 = 3_000
 
 /// What this Mac says: the browsers it has with 1 behind those that run, and the browser of every connection.
 pub struct Seen { pub browsers: str = "", pub joined: str = "" }
@@ -78,7 +81,7 @@ priv fn put_file(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
 priv fn put_text(path: str, text: str) -> bool needs { std.sys.Fs } { put_file(path, [b for b in std.bytes.of_str(text)]) }
 
 /// Writes the extension, tells the browsers that are on or off where the helper is, and then what holds for them.
-priv fn keep_browsers(p: Places, organizations: [str], k: Kept) -> bool needs { std.sys.Fs } {
+priv fn keep_browsers(s: State, p: Places, k: Kept) -> bool needs { std.sys.Fs } {
     let folder = "${p.at.home}/$FOLDER"
     try { std.sys.Fs.make_dir_all(folder)? } catch { _ => return false }
     for name in FILES {
@@ -92,69 +95,90 @@ priv fn keep_browsers(p: Places, organizations: [str], k: Kept) -> bool needs { 
         let told = try { std.sys.Fs.make_dir_all(hosts)?; put_text("$hosts/$HELPER.json", named) } catch { _ => false }
         if !told { return false }
     }
-    put_text("${p.at.home}/$BROWSERS_KEPT", std.json.encode<Kept>(Kept { patterns: shown_patterns(organizations), version: p.version.clone(), ..k.clone() }))
+    put_text("${p.at.home}/$BROWSERS_KEPT", std.json.encode<Kept>(Kept { patterns: s.clicked_patterns(), version: p.version.clone(), ..k.clone() }))
 }
+
+/// None while the switch is off: an extension that is still there then leaves every link to its browser.
+priv fn State.clicked_patterns(s: State) -> Vec<str> { if s.links_here { shown_patterns(s.organizations()) } else { [] } }
 
 priv fn without(all: Vec<str>, id: str) -> Vec<str> { [x.clone() for x in all if x != id] }
 priv fn with(all: Vec<str>, id: str) -> Vec<str> { let out = without(all, id); out.push(id.clone()); out }
 priv fn count_of(joined: str, id: str) -> u64 { [l.clone() for l in joined.split("\n") if l == id].len() }
 
+priv fn is_there(seen: Seen, id: str) -> bool { seen.browsers.split("\n").contains("$id 1") || seen.browsers.split("\n").contains("$id 0") }
+
+/// The browser whose clicks count, when it takes the extension. Without a named one that is the last to have got it, or the only one there is.
+priv fn counted(s: State, k: Kept, seen: Seen) -> Option<Browser> {
+    if !s.links_here { return .None }
+    let there = [b.clone() for b in BROWSERS if is_there(seen, b.id)]
+    if !s.passes_to.is_empty() { for b in there { if b.id == s.passes_to { return .Some(b.clone()) } }; return .None }
+    let last: Option<Browser> = .None
+    for id in k.on { for b in there { if b.id == id { last = .Some(b.clone()) } } }
+    if last is .None && there.len() == 1 { .Some(there[0].clone()) } else { last }
+}
+
 /// Brings what the browsers were given in step with the spaces and with this version of the app.
 pub fn follow_browsers(s: State, p: Places) needs { std.sys.Fs } {
     let k = kept(p.at)
-    if !k.on.is_empty() || !k.off.is_empty() { let _ = keep_browsers(p, s.organizations(), k) }
+    if !k.on.is_empty() || !k.off.is_empty() { let _ = keep_browsers(s, p, k) }
 }
 
 pub fn read_browsers(mut s: State, p: Places, seen: Seen) needs { std.sys.Fs } {
     let k = kept(p.at)
     let worked = k.worked.clone()
-    let all: Vec<Clicks> = []
-    for b in BROWSERS {
-        let running = seen.browsers.split("\n").contains("${b.id} 1")
-        if !running && !seen.browsers.split("\n").contains("${b.id} 0") { continue }
-        let on = k.on.contains(b.id)
-        let here = count_of(seen.joined, b.id) > 0
-        if on && here { worked = with(without(worked, b.id), b.id) }
-        let joined: Joined = if !on { .Off } else if here || !running && k.worked.contains(b.id) { .Working } else if k.worked.contains(b.id) { .Lost } else { .Waiting }
-        all.push(Clicks { id: b.id.clone(), name: b.name.clone(), part: b.part.clone(), joined })
+    for id in k.on { if count_of(seen.joined, id) > 0 { worked = with(without(worked, id), id) } }
+    if !k.on.is_empty() && (worked.len() != k.worked.len() || k.patterns != s.clicked_patterns()) { let _ = keep_browsers(s, p, Kept { worked: worked.clone(), ..k.clone() }) }
+    s.clicks = match counted(s, k, seen) {
+        .Some(b) => {
+            let (runs, once) = (seen.browsers.split("\n").contains("${b.id} 1"), worked.contains(b.id))
+            let joined: Joined = if !k.on.contains(b.id) || !once { .Waiting } else if !runs || count_of(seen.joined, b.id) > 0 { .Working } else { .Lost }
+            .Some(Clicks { id: b.id.clone(), part: b.part.clone(), joined })
+        }
+        .None => .None
     }
-    if worked.len() != k.worked.len() { let _ = keep_browsers(p, s.organizations(), Kept { worked, ..k.clone() }) }
-    s.browsers = all
     let .Some(g) = s.guiding.clone() else { return }
+    if g.leaves is .Some(at) { if s.clock.now >= at { s.guiding = .None }; return }
     if count_of(seen.joined, g.id) <= g.had { return }
-    s.guiding = .None
+    s.guiding = .Some(Guiding { leaves: .Some(s.clock.now + GUIDE_STAYS), ..g.clone() })
     if browser_of(g.id) is .Some(b) { s.orders.push(.GuideDone { text: "Links clicked in ${if b.part == "Space" { "this Space" } else { b.name.clone() }} open here now" }) }
 }
 
-pub fn turn_browser(mut s: State, p: Places, seen: Seen, id: str, on: bool) needs { std.sys.Fs } {
+/// Shows how to put the extension in the browser that counts, also where it works when `more` asks for another profile.
+pub fn join_browser(mut s: State, p: Places, seen: Seen, more: bool) needs { std.sys.Fs } {
     let k = kept(p.at)
-    let next = if on { Kept { on: with(k.on, id), off: without(k.off, id), ..k.clone() } } else { Kept { on: without(k.on, id), off: with(k.off, id), worked: without(k.worked, id), ..k.clone() } }
-    if !keep_browsers(p, s.organizations(), next) { s.say(NOT_KEPT, true); return }
-    if on { guide_browser(mut s, p, seen, id) } else if s.guiding is .Some(g) { if g.id == id { s.guiding = .None; s.orders.push(.GuideDone { text: "" }) } }
+    if counted(s, k, seen) is .Some(b) {
+        let had = count_of(seen.joined, b.id)
+        let works = k.on.contains(b.id) && had > 0
+        if !keep_browsers(s, p, Kept { on: with(k.on, b.id), off: without(k.off, b.id), ..k.clone() }) { s.say(NOT_KEPT, true); return }
+        if more || !works {
+            s.guiding = .Some(Guiding { id: b.id.clone(), had })
+            s.orders.push(.Guide { browser: b.clone(), folder: "${p.at.home}/$FOLDER" })
+        }
+    }
     read_browsers(mut s, p, seen)
 }
 
-pub fn guide_browser(mut s: State, p: Places, seen: Seen, id: str) needs { std.sys.Fs } {
-    let .Some(b) = browser_of(id) else { return }
-    if !keep_browsers(p, s.organizations(), kept(p.at)) { s.say(NOT_KEPT, true); return }
-    s.guiding = .Some(Guiding { id: id.clone(), had: count_of(seen.joined, id) })
-    s.orders.push(.Guide { browser: b, folder: "${p.at.home}/$FOLDER" })
+/// Takes the extension out of every browser that has it.
+pub fn leave_browsers(mut s: State, p: Places, seen: Seen) needs { std.sys.Fs } {
+    let k = kept(p.at)
+    let off = k.off.clone()
+    for id in k.on { off = with(off, id) }
+    if !k.on.is_empty() && !keep_browsers(s, p, Kept { on: [], off, worked: [], ..k.clone() }) { s.say(NOT_KEPT, true) }
+    if s.guiding is .Some(_) { s.guiding = .None; s.orders.push(.GuideDone { text: "" }) }
+    read_browsers(mut s, p, seen)
 }
 
-/// One line of the settings for every browser of this Mac.
-pub fn browser_rows(look: Look, mut v: ui.View<Msg>, s: State) {
-    for b in s.browsers {
-        rule(look, mut v, "line-${b.id}")
-        let label = "Open links clicked in ${b.name} here"
-        let turn: Msg = .TurnBrowser { id: b.id.clone(), on: b.joined is .Off }
-        if b.joined is .Off { switch_row(look, mut v, b.id, label, false, move turn); continue }
-        v.row(b.id, ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v =>
-            v.on_click(move turn)
-            if b.joined is .Lost { symbol(mut v, "icon", "alert-fill", 13.0, look.p.warn) }
-            fit(mut v, "label", label, regular(BODY), look.p.text)
-            button(look, mut v, "guide", match b.joined { .Working => "Add a ${b.part}", .Lost => "Repair", _ => "Finish" }, if b.joined is .Working { .Plain } else { .Primary }, .GuideBrowser { id: b.id.clone() })
-            switch_track(look, mut v, true)
-        }
-        v.describe(ui.CHECKED, label)
+pub fn links_row(look: Look, mut v: ui.View<Msg>, s: State) {
+    let (label, busy) = ("Open Azure DevOps links here", !(s.linking is .Not))
+    let turn: Msg = .TurnLinks { on: !s.links_here }
+    let shown: Option<Clicks> = if busy || !s.links_here { .None } else { s.clicks.clone() }
+    let .Some(b) = shown else { switch_row(look, mut v, "here", label, s.links_here, move turn, busy); return }
+    v.row("here", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(move turn)
+        if b.joined is .Lost { symbol(mut v, "icon", "alert-fill", 13.0, look.p.warn) }
+        fit(mut v, "label", label, regular(BODY), look.p.text)
+        if b.joined is .Working { icon_button(look, mut v, "guide", "plus", "Add a ${b.part}", .JoinBrowser) } else { button(look, mut v, "guide", if b.joined is .Lost { "Repair" } else { "Finish" }, .Primary, .JoinBrowser) }
+        switch_track(look, mut v, true)
     }
+    v.describe(ui.CHECKED, label)
 }

@@ -40,6 +40,7 @@ uint64_t pocket_engine(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t 
 int32_t pocket_finicky(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }
 int32_t pocket_browser(uint8_t *a, uint64_t b) { (void)a, (void)b; return 0; }
 int32_t pocket_finicky_opens(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
+int32_t pocket_finicky_passes_to(const uint8_t *a, uint64_t b, uint8_t *c, uint64_t d) { (void)a, (void)b, (void)c, (void)d; return 0; }
 void pocket_finicky_install(const uint8_t *a, uint64_t b, const uint8_t *c, uint64_t d, const uint8_t *e, uint64_t f, const uint8_t *g, uint64_t h, const uint8_t *i, uint64_t j) { (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)j; }
 void pocket_make_default(const uint8_t *a, uint64_t b) { (void)a, (void)b; }
 void pocket_finicky_start(const uint8_t *a, uint64_t b) { (void)a, (void)b; }

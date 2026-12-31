@@ -861,36 +861,67 @@ int32_t pocket_browser(uint8_t *out, uint64_t cap) {
     return app ? hand_out([NSBundle bundleWithURL:app].bundleIdentifier, out, cap) : 0;
 }
 
-// Follows validateConfig and openUrl in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+// Follows validateConfig, openUrl and resolveBrowser in Finicky's packages/config-api. A script has no exports, so what is exported gets a name.
+static JSContext *finicky_read(NSString *config) {
+    JSContext *js = [JSContext new];
+    [js evaluateScript:@"var module = {}, finicky = Object.fromEntries(['matchHostnames', 'matchDomains', 'getBattery', 'notify', 'getModifierKeys', 'getSystemInfo', 'getPowerInfo', 'isAppRunning'].map((name) => [name, () => () => ({})]));"];
+    NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^(export default |module\\.exports = )" options:NSRegularExpressionAnchorsMatchLines error:nil];
+    [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
+    [js evaluateScript:@"var adoPocketOpener = { name: '', bundleId: '', path: '' }, adoPocketAddress = (href) => {"
+        "const [, host, pathname, search, hash] = /^https:\\/\\/([^/]+)([^?#]*)([^#]*)(.*)/.exec(href);"
+        "const old = { username: '', password: '', host, protocol: 'https', pathname, search: search.slice(1), hash: hash.slice(1) };"
+        "return { href, host, hostname: host, pathname, protocol: 'https:', search, hash, port: '', origin: 'https://' + host, toString: () => href, urlString: href, url: old, opener: adoPocketOpener };"
+        "};"];
+    return js.exception ? nil : js;
+}
+
 int32_t pocket_finicky_opens(const uint8_t *text, uint64_t len, const uint8_t *urls, uint64_t urls_len) {
     @autoreleasepool {
-        JSContext *js = [JSContext new];
-        [js evaluateScript:@"var module = {}, finicky = Object.fromEntries(['matchHostnames', 'matchDomains', 'getBattery', 'notify', 'getModifierKeys', 'getSystemInfo', 'getPowerInfo', 'isAppRunning'].map((name) => [name, () => () => ({})]));"];
-        NSRegularExpression *exported = [NSRegularExpression regularExpressionWithPattern:@"^(export default |module\\.exports = )" options:NSRegularExpressionAnchorsMatchLines error:nil];
-        NSString *config = text_of(text, len);
-        [js evaluateScript:[exported stringByReplacingMatchesInString:config options:0 range:NSMakeRange(0, config.length) withTemplate:@"var adoPocketRead = "]];
-        if (js.exception) return 0;
+        JSContext *js = finicky_read(text_of(text, len));
+        if (!js) return 0;
         js[@"adoPocketAsked"] = [text_of(urls, urls_len) componentsSeparatedByString:@"\n"];
         JSValue *found = [js evaluateScript:@"(() => {"
-            "const config = adoPocketRead, options = config.options || {};"
+            "const config = adoPocketRead, options = config.options || {}, opener = adoPocketOpener;"
             "const list = (l) => l === undefined || Array.isArray(l);"
             "const browser = (b) => b === null || typeof b === 'string' || typeof b === 'function' || typeof b === 'object' && typeof b.name === 'string';"
             "if (!browser(config.defaultBrowser) || !list(config.handlers) || !list(config.rewrite) || !list(options.urlShorteners)) return 0;"
             "if (!(config.handlers || []).every((h) => h.match !== undefined && browser(h.browser))) return 0;"
-            "const opener = { name: '', bundleId: '', path: '' };"
             "const glob = (m) => new RegExp('^' + (/^[a-z]+:/i.test(m) ? '' : 'https?://') + m.replace(/[.+?^${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\*/g, '.*') + '$', 'i');"
             "const comes = (href) => {"
-            "const [, host, pathname, search, hash] = /^https:\\/\\/([^/]+)([^?#]*)([^#]*)(.*)/.exec(href);"
-            "const old = { username: '', password: '', host, protocol: 'https', pathname, search: search.slice(1), hash: hash.slice(1) };"
-            "const url = { href, host, hostname: host, pathname, protocol: 'https:', search, hash, port: '', origin: 'https://' + host, toString: () => href, urlString: href, url: old, opener };"
+            "const url = adoPocketAddress(href);"
             "const hits = (m) => Array.isArray(m) ? m.some(hits) : typeof m === 'string' ? m !== '' && glob(m).test(href) : m instanceof RegExp ? m.test(href) : m(url, { opener }) === true;"
             "const first = (config.handlers || []).find((h) => hits(h.match));"
             "const to = first && (typeof first.browser === 'function' ? first.browser(url, { opener }) : first.browser);"
             "return [to, to && to.name].includes('io.github.suppa-duppa-labs.ado-pocket');"
             "};"
-            "return adoPocketAsked.map(comes).every((c) => c) ? 2 : 1;"
+            "const come = adoPocketAsked.filter(comes).length;"
+            "return come === adoPocketAsked.length ? 2 : come ? 3 : 1;"
             "})()"];
         return js.exception ? 0 : found.toInt32;
+    }
+}
+
+// Finicky takes the name, the identifier or the path of an app, and a profile after the name.
+static NSString *browser_named(NSString *name) {
+    if ([name containsString:@"/"]) return [NSBundle bundleWithPath:name.stringByExpandingTildeInPath].bundleIdentifier ?: @"";
+    for (NSURL *app in [NSWorkspace.sharedWorkspace URLsForApplicationsToOpenURL:[NSURL URLWithString:@"https://example.com"]]) {
+        NSBundle *bundle = [NSBundle bundleWithURL:app];
+        NSString *file = app.lastPathComponent;
+        for (NSString *known in @[ bundle.bundleIdentifier ?: @"", file, file.stringByDeletingPathExtension, bundle.infoDictionary[@"CFBundleName"] ?: @"", bundle.infoDictionary[@"CFBundleDisplayName"] ?: @"" ])
+            if (known.length && [known caseInsensitiveCompare:name] == NSOrderedSame) return bundle.bundleIdentifier ?: @"";
+    }
+    return [name containsString:@"."] ? name : @"";
+}
+
+int32_t pocket_finicky_passes_to(const uint8_t *text, uint64_t len, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        JSContext *js = finicky_read(text_of(text, len));
+        JSValue *named = [js evaluateScript:@"(() => {"
+            "const { defaultBrowser } = adoPocketRead;"
+            "const to = typeof defaultBrowser === 'function' ? defaultBrowser(adoPocketAddress('https://example.com/'), { opener: adoPocketOpener }) : defaultBrowser;"
+            "return typeof to === 'string' ? to.split(':')[0] : to && typeof to.name === 'string' ? to.name : '';"
+            "})()"];
+        return !js || js.exception ? 0 : hand_out(browser_named(named.toString), out, cap);
     }
 }
 
