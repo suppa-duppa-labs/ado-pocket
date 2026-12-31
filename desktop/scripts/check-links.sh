@@ -204,7 +204,7 @@ says "$work/heard-Chrome" removed || fail 'the extension stayed'
 
 begins 'What is new waits for the guide' $CREST
 mkdir -p "$work/web/news"
-printf '[{"id":"one-switch","apps":["mac"],"title":"Links open here","text":"Turn it on in the settings."}]' > "$work/web/news/news.json"
+printf '[{"id":"one-switch","version":"0.28.0","apps":["mac"],"title":"Links open here","text":"Turn it on in the settings."}]' > "$work/web/news/news.json"
 printf 4 > "$APPS/answers-in"
 export ADO_POCKET_TOLD=no
 plays <<S

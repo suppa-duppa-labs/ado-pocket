@@ -301,10 +301,11 @@ It prints two addresses: the app, and a page with the code that opens it, the ac
 
 ### What's new
 
-Both apps tell once what changed since the version someone had.
+Both apps tell once what changed since the version someone had, grouped by version with the newest first.
 A change that people notice brings its own entry, in the same pull request:
 
 1. `bun scripts/news.ts add ID` starts `news/ID.json`, for example with the ID `faster-search`.
+   It fills in the `version` that brings the change: the one after the last release, or a later one that another entry already waits for.
    It also drops the pictures of old entries, so that only the newest twelve pictured ones keep theirs.
 2. Fill it in: `title` in a few words, `text` in a sentence or two for people who use the app, and in `apps` whether it is about `web`, `mac` or both.
    Add `"touch": false` when the web app does not have it on a touch device.
@@ -313,8 +314,13 @@ A change that people notice brings its own entry, in the same pull request:
    That needs `ffmpeg` with SVT-AV1.
 
 `bun run check` fails when an entry is malformed or a picture is missing, too large or of no entry.
-No entry names a version: each app remembers on the device which entries it told, and shows the others.
-Only an entry for a change that is already in a release says so, as `"released": "1.2.3"`.
+It also fails when an entry has a version that the last two releases contradict, for example because a release went out before the change was merged.
+Correct the `version` in the entry then, also when it is out already.
+Without the release tags it cannot tell, and `add` stops: `git fetch --tags` gets them.
+
+Each app remembers on the device which entries it told, by their ID, and shows the others.
+So a corrected version tells nobody the same thing again, but a renamed file does.
+An entry for a change that was out before the entry was written has the version that brought it and `"released": true`.
 It is then not news to people who have the app.
 
 ### The Mac app

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { readNews } from '../scripts/read-news';
-import { pictureOf } from '../shared/news';
+import { type News, pictureOf } from '../shared/news';
 import { expect, test } from './app';
 
 test.use({ told: false });
@@ -15,7 +15,15 @@ const toldOn = (page: Page) =>
   page.evaluate((): string[] => JSON.parse(localStorage.getItem('news') ?? '[]').sort());
 const idsOf = (news: { id: string }[]) => news.map((n) => n.id).sort();
 const popup = (page: Page) => page.getByRole('dialog', { name: "What's new" });
-const titles = (page: Page) => popup(page).getByRole('heading', { level: 3 });
+const titles = (page: Page) => popup(page).getByRole('heading', { level: 4 });
+const releases = (page: Page) =>
+  popup(page)
+    .locator('section')
+    .evaluateAll((all) =>
+      all.map((el) => [...el.querySelectorAll('h3, h4')].map((heading) => heading.textContent)),
+    );
+const releasesOf = (news: News[]) =>
+  [...Map.groupBy(news, (n) => n.version)].map(([version, own]) => [version, ...own.map((n) => n.title)]);
 const listed = (page: Page) => page.getByRole('link', { name: /Correct value five/ });
 
 /** Has the page start as on a device where the app was before, which was told about these entries. */
@@ -54,6 +62,18 @@ test('leaves out what was told before, and closes with a click outside', async (
   await expect(titles(page)).toHaveText([all[0]?.title ?? '']);
   await page.mouse.click(8, 8);
   await expect(popup(page)).toHaveCount(0);
+});
+
+test('tells someone who skipped versions about each of them, and nothing twice', async ({ app, page }) => {
+  const all = await newsOn(page);
+  const told = all.filter((n) => n.version === '0.24.0');
+  const missed = all.filter((n) => n.version !== '0.24.0');
+  await comeFrom(page, idsOf(told));
+  await app.open('/');
+  await expect(popup(page)).toBeVisible();
+  expect(await releases(page)).toEqual(releasesOf(missed));
+  expect(new Set(missed.map((n) => n.version)).size).toBeGreaterThan(1);
+  expect(await toldOn(page)).toEqual(idsOf(all));
 });
 
 test('says nothing on a new device, also when an entry is added later', async ({ app, page }) => {
@@ -118,6 +138,7 @@ test('opens again from the settings, and loads its pictures only then', async ({
   await page.getByRole('button', { name: 'Settings' }).first().click();
   await page.getByRole('button', { name: "What's new" }).click();
   await expect(titles(page)).toHaveText(all.map((n) => n.title));
+  expect(await releases(page)).toEqual(releasesOf(all));
   for (const picture of await popup(page).getByRole('presentation').all()) {
     await picture.scrollIntoViewIfNeeded();
     await expect.poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);

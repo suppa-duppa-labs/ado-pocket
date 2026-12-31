@@ -12,27 +12,35 @@ export function WhatsNew({ news, onClose }: { news: News[]; onClose: () => void 
   useEffect(() => tell(news), [news]);
   return (
     <Sheet title="What's new" onClose={onClose}>
-      {news.map(({ id, title, text, picture }) => (
-        <article key={id} className="news">
-          <h3>{title}</h3>
-          <p>{text}</p>
-          {picture && (
-            <picture>
-              {picture === 'moving' && (
-                <source media="(prefers-reduced-motion: reduce)" srcSet={`/news/${pictureOf(id, dark)}`} />
+      {[...Map.groupBy(news, (n) => n.version)].map(([version, entries]) => (
+        <section key={version} className="release">
+          <h3>{version}</h3>
+          {entries.map(({ id, title, text, picture }) => (
+            <article key={id} className="news">
+              <h4>{title}</h4>
+              <p>{text}</p>
+              {picture && (
+                <picture>
+                  {picture === 'moving' && (
+                    <source
+                      media="(prefers-reduced-motion: reduce)"
+                      srcSet={`/news/${pictureOf(id, dark)}`}
+                    />
+                  )}
+                  <img
+                    src={`/news/${pictureOf(id, dark, picture === 'moving')}`}
+                    {...PICTURE}
+                    loading="lazy"
+                    alt=""
+                    onError={(e) => {
+                      e.currentTarget.hidden = true;
+                    }}
+                  />
+                </picture>
               )}
-              <img
-                src={`/news/${pictureOf(id, dark, picture === 'moving')}`}
-                {...PICTURE}
-                loading="lazy"
-                alt=""
-                onError={(e) => {
-                  e.currentTarget.hidden = true;
-                }}
-              />
-            </picture>
-          )}
-        </article>
+            </article>
+          ))}
+        </section>
       ))}
     </Sheet>
   );
