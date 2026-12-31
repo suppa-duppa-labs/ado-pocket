@@ -1550,10 +1550,15 @@ static PocketGuide *g_guide;
     }
     clock = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
 }
+- (void)leave {
+    panel.delegate = nil;
+    [clock invalidate];
+    [panel close];
+}
 - (void)windowWillClose:(NSNotification *)notification {
     [clock invalidate];
+    if (!done) post(EventGuide, 0, 0, nil);
     if (g_guide == self) g_guide = nil;
-    post(EventGuide, 0, 0, nil);
 }
 @end
 
@@ -1592,11 +1597,9 @@ static PocketGuide *guide_for(NSString *browser, NSString *page, NSString *path,
 }
 
 void pocket_guide(const uint8_t *browser, uint64_t browser_len, const uint8_t *page, uint64_t page_len, const uint8_t *folder, uint64_t folder_len, int32_t drops, int32_t on_left) {
-    PocketGuide *old = g_guide, *g = guide_for(text_of(browser, browser_len), text_of(page, page_len), text_of(folder, folder_len), drops != 0, on_left != 0);
+    PocketGuide *g = guide_for(text_of(browser, browser_len), text_of(page, page_len), text_of(folder, folder_len), drops != 0, on_left != 0);
+    [g_guide leave];
     g_guide = g;
-    old->panel.delegate = nil;
-    [old->clock invalidate];
-    [old->panel close];
     NSRect screen = (main_window().screen ?: NSScreen.mainScreen).visibleFrame;
     [g->panel setFrameOrigin:NSMakePoint(NSMaxX(screen) - g->panel.frame.size.width - 24, NSMinY(screen) + 24)];
     [g->panel orderFrontRegardless];

@@ -58,6 +58,7 @@ test "leaving the guide halfway keeps it at hand, and another Space needs a conn
         assert state_of(again, CREST_ID) == .Some(.Waiting) && again.guiding is .None
         let one = Seen { joined: CREST_ID.clone(), ..seen.clone() }
         guide_browser(mut again, here(), one, CREST_ID)
+        assert asked_to(mut again) == ["com.pauldavis.crest /me/pocket/ADO Pocket extension"]
         read_browsers(mut again, here(), one)
         assert again.guiding is .Some(_)
         read_browsers(mut again, here(), Seen { joined: "$CREST_ID\n$CREST_ID", ..seen.clone() })
