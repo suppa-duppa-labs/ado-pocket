@@ -1,5 +1,5 @@
 import { XIcon } from '@primer/octicons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Person, PrDetail } from '../../../shared/types';
 import { useBranches, usePrAction, useRepos } from '../api';
 import { PeopleSheet } from '../pr/Pickers';
@@ -7,7 +7,7 @@ import { useSpacePrefs } from '../prefs';
 import { paths } from '../router';
 import { useSpace } from '../space';
 import { Avatar, Switch } from '../ui/bits';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 
 export function BranchField({
@@ -44,6 +44,7 @@ export function BranchField({
 
 export function EditPr({ pr, onClose }: { pr: PrDetail; onClose: () => void }) {
   const act = usePrAction(pr.id);
+  const sheet = useRef<SheetHandle>(null);
   const branches = useBranches(pr.repo.id).data ?? [];
   const [title, setTitle] = useState(pr.title);
   const [description, setDescription] = useState(pr.description);
@@ -59,10 +60,11 @@ export function EditPr({ pr, onClose }: { pr: PrDetail; onClose: () => void }) {
     };
     const done = Object.keys(change).length === 0 || (await act('PATCH', '', change)) !== undefined;
     setBusy(false);
-    if (done) dismissSheet();
+    if (done) sheet.current?.close();
   };
   return (
     <Sheet
+      ref={sheet}
       title="Edit pull request"
       size="large"
       onClose={onClose}
@@ -96,6 +98,7 @@ export type NewPrSeed = { repoId?: string; source?: string; title?: string; targ
 
 export function NewPr({ seed, onClose }: { seed: NewPrSeed; onClose: () => void }) {
   const { call, queryClient, navigation } = useSpace();
+  const sheet = useRef<SheetHandle>(null);
   const prefs = useSpacePrefs();
   const repos = useRepos().data ?? [];
   const [repoId, setRepoId] = useState(seed.repoId ?? '');
@@ -133,7 +136,8 @@ export function NewPr({ seed, onClose }: { seed: NewPrSeed; onClose: () => void 
         reviewers: reviewers.map((r) => ({ id: r.id, isRequired: false })),
       });
       queryClient.invalidateQueries({ queryKey: ['prs'] });
-      dismissSheet();
+      if (!sheet.current) return;
+      sheet.current.close();
       navigation.navigate(paths.pr(id));
     } catch (e) {
       toast.error((e as Error).message);
@@ -142,6 +146,7 @@ export function NewPr({ seed, onClose }: { seed: NewPrSeed; onClose: () => void 
   };
   return (
     <Sheet
+      ref={sheet}
       title="New pull request"
       size="large"
       onClose={onClose}

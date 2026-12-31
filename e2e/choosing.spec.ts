@@ -102,11 +102,32 @@ test('adds a tag that exists, and a new one by its name', async ({ app }) => {
 test('a list that is still closing leaves the one opened after it alone', async ({ app }) => {
   const page = await app.open('/pr/104');
   await page.getByLabel('Add to tags').click();
+  const close = await page.getByRole('button', { name: 'Close', exact: true }).elementHandle();
+  await page.getByLabel('Add to work items').evaluate((add: HTMLElement, button) => {
+    (button as HTMLElement).click();
+    add.click();
+  }, close);
+  await page.waitForTimeout(600);
+  await expect(page.getByRole('dialog', { name: 'Link work item' })).toBeVisible();
+});
+
+test('an answer that comes after its list was closed leaves the one opened since alone', async ({ app }) => {
+  const page = await app.open('/pr/104');
+  const answer = Promise.withResolvers<void>();
+  await page.route('**/labels', async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
+  await page.getByLabel('Add to tags').click();
   await field(page).fill('hotfix');
   await expect(page.getByRole('option', { selected: true })).toBeVisible();
   await field(page).press('Enter');
-  await expect(page.locator('dialog.closing')).toHaveCount(1);
-  await page.getByLabel('Add to work items').evaluate((el: HTMLElement) => el.click());
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByLabel('Add to work items').click();
+  await expect(page.getByRole('dialog', { name: 'Link work item' })).toBeVisible();
+  answer.resolve();
+  await expect(page.locator('.detail', { hasText: 'Tags' }).getByText('hotfix')).toBeVisible();
   await page.waitForTimeout(600);
   await expect(page.getByRole('dialog', { name: 'Link work item' })).toBeVisible();
 });

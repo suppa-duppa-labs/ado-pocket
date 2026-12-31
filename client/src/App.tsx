@@ -78,7 +78,7 @@ import { Conversation } from './pr/Conversation';
 import { useShownFiles } from './pr/files';
 import { MergeSheet } from './pr/MergeSheet';
 import { type PrDialog, PrMenu } from './pr/PrMenu';
-import { ReviewForm } from './pr/Review';
+import { ReviewForm, ReviewSheet } from './pr/Review';
 import { setPrefs, type TalkSide, usePrefs, useSpacePrefs } from './prefs';
 import { pressed } from './pressed';
 import {
@@ -120,7 +120,6 @@ import { KeepShown } from './ui/KeepShown';
 import { Menu, RowMenu } from './ui/Menu';
 import { NavBar } from './ui/NavBar';
 import { PullRefresh } from './ui/PullRefresh';
-import { dismissSheet, Sheet } from './ui/Sheet';
 import { Toaster } from './ui/Toast';
 
 export function App() {
@@ -341,11 +340,7 @@ function Workspace({ me }: { me: Person }) {
       {runSeed && <NewRun seed={runSeed} onClose={() => setRunSeed(null)} />}
       {pr && dialog === 'edit' && <EditPr pr={pr} onClose={close} />}
       {pr && dialog === 'merge' && <MergeSheet pr={pr} onClose={close} />}
-      {pr && dialog === 'review' && (
-        <Sheet title="Review" onClose={close}>
-          <ReviewForm pr={pr} myVote={myVote(pr, me)} onDone={dismissSheet} />
-        </Sheet>
-      )}
+      {pr && dialog === 'review' && <ReviewSheet pr={pr} myVote={myVote(pr, me)} onClose={close} />}
       <NewsPrompt />
     </>
   );

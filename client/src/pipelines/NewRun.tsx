@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { inRepos } from '../../../shared/search';
 import type { GitRef, Parameter } from '../../../shared/types';
 import { useBranches, useParameters, usePipelines, useRepos, useTags } from '../api';
@@ -7,13 +7,14 @@ import { useSpacePrefs } from '../prefs';
 import { paths } from '../router';
 import { useSpace } from '../space';
 import { Bones, Failure, Switch } from '../ui/bits';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 
 export type RunSeed = { pipeline?: number; ref?: GitRef; parameters?: Record<string, string> };
 
 export function NewRun({ seed, onClose }: { seed: RunSeed; onClose: () => void }) {
   const { call, queryClient, navigation } = useSpace();
+  const sheet = useRef<SheetHandle>(null);
   const { repos } = useSpacePrefs();
   const known = usePipelines().data ?? [];
   const pipelines = known.filter((p) => p.canRun && (inRepos(repos, p.repoId) || p.id === seed.pipeline));
@@ -50,7 +51,8 @@ export function NewRun({ seed, onClose }: { seed: RunSeed; onClose: () => void }
         parameters: Object.fromEntries(changed),
       });
       queryClient.invalidateQueries({ queryKey: ['runs'] });
-      dismissSheet();
+      if (!sheet.current) return;
+      sheet.current.close();
       navigation.navigate(paths.run(id), { arrived: navigation.snapshot().route.pr !== null });
     } catch (e) {
       toast.error((e as Error).message);
@@ -60,6 +62,7 @@ export function NewRun({ seed, onClose }: { seed: RunSeed; onClose: () => void }
 
   return (
     <Sheet
+      ref={sheet}
       title="Run pipeline"
       onClose={onClose}
       footer={

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { RunDetail } from '../../../shared/types';
 import { useRunAction } from '../api';
 import { useKept } from '../turning';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 import { type RunDialog, stageName } from './RunView';
 
@@ -10,6 +10,7 @@ type Props = { run: RunDetail; dialog: RunDialog; onClose: () => void };
 
 export function RunDialogs({ run, dialog, onClose }: Props) {
   const act = useRunAction(run.id);
+  const sheet = useRef<SheetHandle>(null);
   const [comment, setComment] = useKept(`run-comment/${run.id}`, '');
   const [busy, setBusy] = useState(false);
   const send = async (path: string, body: unknown, done: string) => {
@@ -18,7 +19,7 @@ export function RunDialogs({ run, dialog, onClose }: Props) {
     setBusy(false);
     if (!ok) return;
     toast.success(done);
-    dismissSheet();
+    sheet.current?.close();
   };
   const what = (
     <div className="rows">
@@ -38,6 +39,7 @@ export function RunDialogs({ run, dialog, onClose }: Props) {
   if (dialog.kind === 'cancel') {
     return (
       <Sheet
+        ref={sheet}
         title="Cancel this run?"
         size="small"
         onClose={onClose}
@@ -65,6 +67,7 @@ export function RunDialogs({ run, dialog, onClose }: Props) {
     const partly = stage.state === 'failed' || stage.state === 'canceled';
     return (
       <Sheet
+        ref={sheet}
         title={`Rerun ${name}?`}
         size="small"
         onClose={onClose}
@@ -94,6 +97,7 @@ export function RunDialogs({ run, dialog, onClose }: Props) {
   const approving = kind === 'approved';
   return (
     <Sheet
+      ref={sheet}
       title={`${approving ? 'Approve' : 'Reject'} ${name}?`}
       onClose={onClose}
       footer={

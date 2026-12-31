@@ -1,5 +1,5 @@
 import { KebabHorizontalIcon } from '@primer/octicons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Person, Ticket, TicketComment } from '../../../shared/types';
 import { useTicketComments } from '../api';
 import { Composer, toNames, unsentAt } from '../Composer';
@@ -10,7 +10,7 @@ import { useSpace } from '../space';
 import { useKept } from '../turning';
 import { Avatar } from '../ui/bits';
 import { Menu } from '../ui/Menu';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 
 const peopleIn = ({ comments, assignee, mentions }: Ticket): Person[] => {
   const all = [
@@ -134,9 +134,11 @@ function CommentView({ ticket, comment }: { ticket: Ticket; comment: TicketComme
 
 function DeleteSheet({ ticket, comment, onClose }: { ticket: number; comment: number; onClose: () => void }) {
   const { remove } = useTicketComments(ticket);
+  const sheet = useRef<SheetHandle>(null);
   const [busy, setBusy] = useState(false);
   return (
     <Sheet
+      ref={sheet}
       title="Delete comment?"
       size="small"
       onClose={onClose}
@@ -147,7 +149,10 @@ function DeleteSheet({ ticket, comment, onClose }: { ticket: number; comment: nu
           disabled={busy}
           onClick={async () => {
             setBusy(true);
-            await remove(comment).then(dismissSheet, () => setBusy(false));
+            await remove(comment).then(
+              () => sheet.current?.close(),
+              () => setBusy(false),
+            );
           }}
         >
           Delete

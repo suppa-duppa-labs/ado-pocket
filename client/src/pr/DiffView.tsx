@@ -27,7 +27,7 @@ import { DraftCard, NewCommentBox, ThreadCard } from '../Threads';
 import { useKept, useKeptPlace } from '../turning';
 import { Bones, Failure } from '../ui/bits';
 import { usePhone, useTouch } from '../ui/hooks';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 import { useBrought } from './bring';
 import { ImageDiff } from './ImageDiff';
@@ -331,18 +331,19 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
     return text.join('\n');
   }, [selection, blocks]);
 
-  const box = selection && (
-    <NewCommentBox
-      pr={pr}
-      draft={{
-        anchor: { path: file.path, side: selection.side, start: selection.start, end: selection.end },
-      }}
-      suggestion={selection.side === 'right' ? selectedText : undefined}
-      storageKey={`new:${pr.id}:${file.path}:${selection.side}:${selection.end}`}
-      onDone={phone ? dismissSheet : () => setSelection(null)}
-      autoFocus
-    />
-  );
+  const box = (onDone: () => void) =>
+    selection && (
+      <NewCommentBox
+        pr={pr}
+        draft={{
+          anchor: { path: file.path, side: selection.side, start: selection.start, end: selection.end },
+        }}
+        suggestion={selection.side === 'right' ? selectedText : undefined}
+        storageKey={`new:${pr.id}:${file.path}:${selection.side}:${selection.end}`}
+        onDone={onDone}
+        autoFocus
+      />
+    );
   const where =
     selection &&
     (selection.start === selection.end
@@ -406,7 +407,7 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
                   notes={notes}
                   pr={pr}
                   selection={selection}
-                  composer={!phone && selection?.writing ? box : null}
+                  composer={!phone && selection?.writing ? box(() => setSelection(null)) : null}
                 />
               </Lazy>
             ),
@@ -435,10 +436,9 @@ function TextDiff({ pr, set, file, onSearch, diff }: Props & { diff: TextFileDif
         </div>
       )}
       {phone && selection?.writing && (
-        <Sheet title={where ?? ''} onClose={() => setSelection(null)}>
-          <pre className="sheet-code">{selectedText}</pre>
+        <LinesSheet title={where ?? ''} code={selectedText} onClose={() => setSelection(null)}>
           {box}
-        </Sheet>
+        </LinesSheet>
       )}
     </>
   );
@@ -606,5 +606,22 @@ function Half({ line, old, selected }: { line: DiffLine | null; old?: boolean; s
         <Tokens tokens={line.s} />
       </code>
     </div>
+  );
+}
+
+type LinesProps = {
+  title: string;
+  code: string;
+  onClose: () => void;
+  children: (onDone: () => void) => ReactNode;
+};
+
+function LinesSheet({ title, code, onClose, children }: LinesProps) {
+  const sheet = useRef<SheetHandle>(null);
+  return (
+    <Sheet ref={sheet} title={title} onClose={onClose}>
+      <pre className="sheet-code">{code}</pre>
+      {children(() => sheet.current?.close())}
+    </Sheet>
   );
 }

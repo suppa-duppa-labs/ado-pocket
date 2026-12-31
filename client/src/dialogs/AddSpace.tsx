@@ -1,6 +1,6 @@
 import { KeyIcon, PersonIcon, PlusIcon } from '@primer/octicons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { matches } from '../../../shared/search';
 import type { AzureOrganization, NewSpace, Space } from '../../../shared/types';
 import { call, entranceClient, refreshEntrance, useEntrance } from '../entrance';
@@ -9,7 +9,7 @@ import { Front } from '../SignIn';
 import { showSpace } from '../SpaceSwitch';
 import { useMicrosoft } from '../signing-in';
 import { Bones, Failure } from '../ui/bits';
-import { dismissSheets, Sheet } from '../ui/Sheet';
+import { dismissSheets, Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 import { AccountIcon, accountName, MicrosoftSheet, TokenSheet } from './Accounts';
 
@@ -88,6 +88,7 @@ type ProjectsProps = {
 
 function ProjectsSheet({ account, onBack, onClose, onSignIn }: ProjectsProps) {
   const entrance = useEntrance().data;
+  const sheet = useRef<SheetHandle>(null);
   const kind = entrance?.accounts.find((a) => a.id === account)?.kind;
   const [text, setText] = useState('');
   const [named, setNamed] = useState('');
@@ -105,6 +106,7 @@ function ProjectsSheet({ account, onBack, onClose, onSignIn }: ProjectsProps) {
     try {
       const added = await call<Space>('POST', '/spaces', space);
       await refreshEntrance();
+      if (!sheet.current) return;
       dismissSheets();
       showSpace(added);
     } catch (e) {
@@ -115,6 +117,7 @@ function ProjectsSheet({ account, onBack, onClose, onSignIn }: ProjectsProps) {
   const count = all.reduce((sum, o) => sum + o.projects.length, 0);
   return (
     <Sheet
+      ref={sheet}
       title="Choose a project"
       onClose={onClose}
       footer={

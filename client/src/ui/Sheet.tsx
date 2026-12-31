@@ -1,5 +1,13 @@
 import { XIcon } from '@primer/octicons-react';
-import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef } from 'react';
+import {
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { coverStatusBar } from '../prefs';
 import { usePhone } from './hooks';
@@ -9,12 +17,16 @@ const DISMISS_DISTANCE = 110;
 const DISMISS_SPEED = 0.6;
 
 const openSheets: (() => void)[] = [];
+/** Closes the sheet on top. What waits for an answer first closes its own through a `SheetHandle`, as another may be on top by then. */
 export const dismissSheet = () => openSheets.at(-1)?.();
 export const dismissSheets = () => {
   for (const close of [...openSheets]) close();
 };
 
+export type SheetHandle = { close: () => void };
+
 type Props = {
+  ref?: Ref<SheetHandle>;
   title: string;
   onClose: () => void;
   children?: ReactNode;
@@ -22,7 +34,7 @@ type Props = {
   size?: 'small' | 'medium' | 'large';
 };
 
-export function Sheet({ title, onClose, children, footer, size = 'medium' }: Props) {
+export function Sheet({ ref, title, onClose, children, footer, size = 'medium' }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
@@ -37,6 +49,7 @@ export function Sheet({ title, onClose, children, footer, size = 'medium' }: Pro
     dialog.current?.close();
     window.setTimeout(onClose, CLOSE_MS);
   }, [onClose]);
+  useImperativeHandle(ref, () => ({ close }), [close]);
 
   useEffect(() => {
     const el = dialog.current;

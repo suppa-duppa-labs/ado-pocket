@@ -1,10 +1,10 @@
 import { AlertIcon, SyncIcon } from '@primer/octicons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MergeStrategy, PrDetail } from '../../../shared/types';
 import { usePrAction } from '../api';
 import { strategyLabel } from '../format';
 import { CheckIconFor, Switch } from '../ui/bits';
-import { dismissSheet, Sheet } from '../ui/Sheet';
+import { Sheet, type SheetHandle } from '../ui/Sheet';
 import { toast } from '../ui/Toast';
 
 const strategies = Object.keys(strategyLabel) as MergeStrategy[];
@@ -13,6 +13,7 @@ export const unmet = (pr: PrDetail) => pr.checks.filter((c) => c.blocking && c.s
 
 export function MergeSheet({ pr, onClose }: { pr: PrDetail; onClose: () => void }) {
   const act = usePrAction(pr.id);
+  const sheet = useRef<SheetHandle>(null);
   const [strategy, setStrategy] = useState(pr.completion.strategy);
   const [deleteSource, setDeleteSource] = useState(pr.completion.deleteSource);
   const [transitionWorkItems, setTransition] = useState(pr.completion.transitionWorkItems);
@@ -34,7 +35,7 @@ export function MergeSheet({ pr, onClose }: { pr: PrDetail; onClose: () => void 
     setBusy(false);
     if (result === undefined) return;
     toast.success(done);
-    dismissSheet();
+    sheet.current?.close();
   };
   const merge = () =>
     run(
@@ -52,6 +53,7 @@ export function MergeSheet({ pr, onClose }: { pr: PrDetail; onClose: () => void 
 
   return (
     <Sheet
+      ref={sheet}
       title={`Merge into ${pr.target}`}
       onClose={onClose}
       footer={

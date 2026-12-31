@@ -142,6 +142,52 @@ test('merges past the approval policy only through the red button', async ({ app
   });
 });
 
+const late: [string, RegExp, (page: Page) => Promise<void>][] = [
+  [
+    'Merge into main',
+    /\/prs\/102\/auto-complete$/,
+    async (page) => {
+      await page.getByRole('button', { name: 'Merge into main' }).click();
+      await page.getByRole('button', { name: 'Merge when ready' }).click();
+    },
+  ],
+  [
+    'New pull request',
+    /\/prs$/,
+    async (page) => {
+      await page.getByRole('button', { name: 'New pull request' }).click();
+      const form = page.getByRole('dialog', { name: 'New pull request' });
+      await form.getByLabel('Title').fill('Sent already');
+      await form.getByLabel('From').fill('feature/values');
+      await form.getByRole('button', { name: 'Create' }).click();
+    },
+  ],
+];
+for (const [title, path, send] of late)
+  test(`a form stays open when the answer to an earlier one comes: ${title}`, async ({ app }) => {
+    const page = await app.open('/pr/102');
+    const answer = Promise.withResolvers<void>();
+    await page.route(path, async (route) => {
+      if (route.request().method() !== 'GET') await answer.promise;
+      await route.continue();
+    });
+    await send(page);
+    await page.getByRole('dialog', { name: title }).getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Pull request', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+    const form = page.getByRole('dialog', { name: 'Edit pull request' });
+    await form.getByLabel('Title').fill('Still being written');
+    const answered = page.waitForResponse(
+      (r) => path.test(new URL(r.url()).pathname) && r.request().method() !== 'GET',
+    );
+    answer.resolve();
+    expect((await answered).ok()).toBe(true);
+    await page.waitForTimeout(600);
+    await expect(form.getByLabel('Title')).toHaveValue('Still being written');
+    await expect(page).toHaveURL(/\/pr\/102$/);
+  });
+
 test('offers no bypass, merge or review to people without the permission', async ({ app }) => {
   await app.deny(32768);
   const page = await app.open('/pr/102');
