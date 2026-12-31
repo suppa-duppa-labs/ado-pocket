@@ -79,7 +79,8 @@ export function Menu({ title, label = title, items, className, children, align =
   );
 }
 
-type Asked = { id: number; title: string; items: MenuItem[]; row: HTMLElement; at?: Point };
+type Rows = (onDone: () => void) => ReactNode;
+type Asked = { id: number; title: string; rows: Rows; row: HTMLElement; at?: Point };
 
 let asked: Asked | null = null;
 let lastId = 0;
@@ -98,8 +99,7 @@ function ask(menu: Omit<Asked, 'id'>) {
 }
 
 /** Opens a menu that outlives the element it was asked from. */
-export const openMenu = (title: string, items: MenuItem[], from: HTMLElement) =>
-  ask({ title, items, row: from });
+export const openMenu = (title: string, rows: Rows, from: HTMLElement) => ask({ title, rows, row: from });
 
 /** The menu of whichever row was last pressed, right-clicked or asked for one with the keyboard. */
 export function RowMenu() {
@@ -118,7 +118,7 @@ export function RowMenu() {
   if (phone) {
     return (
       <Sheet key={menu.id} title={menu.title} onClose={dismiss}>
-        <MenuRows items={menu.items} onDone={dismissSheet} />
+        {menu.rows(dismissSheet)}
       </Sheet>
     );
   }
@@ -128,7 +128,7 @@ export function RowMenu() {
   };
   return (
     <Popover anchor={menu.row} at={menu.at} onClose={close}>
-      <MenuRows items={menu.items} onDone={close} />
+      {menu.rows(close)}
     </Popover>
   );
 }
@@ -140,7 +140,10 @@ const isSelected = (el: Node) => {
 
 /** Gives a row a menu. `items` is only called once someone asks for it. */
 export function rowMenu(title: string, items: () => MenuItem[]) {
-  const open = (row: HTMLElement, at?: Point) => ask({ title, items: items(), row, at });
+  const open = (row: HTMLElement, at?: Point) => {
+    const found = items();
+    ask({ title, rows: (onDone) => <MenuRows items={found} onDone={onDone} />, row, at });
+  };
   return {
     ...stillPress(open),
     'aria-haspopup': 'menu' as const,

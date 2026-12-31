@@ -57,6 +57,7 @@ test('copies the code above a comment', async ({ app }) => {
   const page = await app.open('/pr/101');
   const snippet = page.locator('.timeline .snippet').first();
   const rows = snippet.locator('> span');
+  await expect(rows.first()).toContainText('export const');
   await drag(page, rows.first(), rows.last(), 47);
   const text = await copied(page);
   expect(text.split('\n')).toHaveLength(await rows.count());
