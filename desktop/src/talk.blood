@@ -190,8 +190,19 @@ priv fn comment_height(mut look: Look, s: State, p: PrView, d: PrDetail, t: Thre
     20.0 + HEAD + 2.0 + (if look.writes(s, area) { composer_height(mut look, s, area, w) + 4.0 } else { said_height(mut look, p, said_in(p, d, t, c), w) })
 }
 
+/// The lines above a comment have their room while they are still to come, so nothing below moves when they do.
+priv fn snippet_lines(look: Look, s: State, p: PrView, t: Thread) -> u64 {
+    let .Some(a) = t.anchor else { return 0 }
+    if a.side is .None { return 0 }
+    let coming = match snippet_of(p, t, look.talks) {
+        .Some(want) => match s.snippets.get_view_str(want.0) { .Some(l) => return l.len(), .None => s.net.asking(want.1) }
+        .None => p.compare.is_whole() && p.files.value is .None && p.files.why.is_empty()
+    }
+    if coming { a.shown_lines() } else { 0 }
+}
+
 priv fn snippet_height(look: Look, s: State, p: PrView, t: Thread) -> f32 {
-    let lines: u64 = match snippet_of(p, t, look.talks) { .Some(want) => match s.snippets.get_view_str(want.0) { .Some(l) => l.len(), .None => 0 }, .None => 0 }
+    let lines = snippet_lines(look, s, p, t)
     if lines > 0 { lines.to_f32() * 20.0 + 13.0 } else { 0.0 }
 }
 
@@ -276,9 +287,10 @@ priv fn range_of(a: Anchor) -> str { if a.side is .None { "" } else if a.start =
 
 priv fn draw_snippet(mut look: Look, mut v: ui.View<Msg>, s: State, p: PrView, t: Thread, wide: f32) needs { Mac } {
     let .Some(a) = t.anchor else { return }
-    let .Some(want) = snippet_of(p, t, look.talks) else { return }
-    let .Some(lines) = s.snippets.get_view_str(want.0) else { return }
-    if lines.is_empty() { return }
+    let count = snippet_lines(look, s, p, t)
+    if count == 0 { return }
+    let come: Option<Vec<Vec<Token>>> = match snippet_of(p, t, look.talks) { .Some(want) => s.snippets.lookup_str(want.0), .None => .None }
+    let lines = come ?? [[] for _ in 0..count]
     v.col("snippet", ui.Box { w: .Fill, h: .Fixed(snippet_height(look, s, p, t) - 1.0), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         let from = a.end + 1 - std.num.min(lines.len(), a.end)
         let home = v.scope_id().child("lines").bits

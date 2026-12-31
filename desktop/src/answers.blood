@@ -377,9 +377,16 @@ priv fn foresee_thread(mut d: PrDetail, thread: u64, status: Option<ThreadStatus
 
 pub const STATUSES: [ThreadStatus; 6] = [.active, .pending, .fixed, .wontFix, .closed, .byDesign]
 
+/// Closes the sheet at this place from the bottom, and says whether it was still there.
+priv fn State.close_sheet(mut s: State, at: u64) -> bool {
+    if at == 0 { return false }
+    try { let _ = s.sheets.remove(at - 1)?; true } catch { _ => false }
+}
+
 priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
     let key = "${call.method} ${call.path}"
     s.busy.retain({ b => b != key })
+    let from = s.asked_from.remove(key) ?? 0
     let pr = pr_of(call.path)
     if call.then is .Published { s.publishing.retain({ id => id != pr }) }
     if call.path.starts_with("/api/spaces/") || call.path.starts_with("/api/accounts/") { s.ask_entrance() }
@@ -395,7 +402,7 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
     if !call.toast.is_empty() { s.offer(call.toast, call.n) }
     match call.then {
         .Stay | .Published => {}
-        .CloseSheet => { let _ = s.sheets.try_pop() }
+        .CloseSheet => { let _ = s.close_sheet(from) }
         .Sent { area } => {
             if area.starts_with("general:") && call.path.ends_with("/threads") { if read<NewId>(status, body) is .Some(n) { s.reveal = .Some(Reveal { pr, thread: n.id, middle: false }) } }
             sent(mut s, area)
@@ -404,8 +411,8 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
         .Unsaid { ticket, comment } => comment_gone(mut s, ticket, comment)
         .Resolve { area, pr: id, thread } => { sent(mut s, area); s.call(Call { method: "PATCH", path: "/api/prs/$id/threads/$thread", body: "{\"status\":\"fixed\"}" }) }
         .Applied { pr: id, thread } => with_pr(mut s, id, { mut p => { let _ = p.folds.remove(thread) } })
-        .OpenPr => if read<NewId>(status, body) is .Some(n) { s.sheets = []; let _ = s.areas.remove("description"); s.load_prs(.active); open_pr(mut s, n.id) }
-        .OpenRun => if read<NewId>(status, body) is .Some(n) { s.sheets = []; s.load_runs(s.prefs.runsView); start_run(mut s, n.id) }
+        .OpenPr => if read<NewId>(status, body) is .Some(n) { s.load_prs(.active); if s.close_sheet(from) { let _ = s.areas.remove("description"); open_pr(mut s, n.id) } }
+        .OpenRun => if read<NewId>(status, body) is .Some(n) { s.load_runs(s.prefs.runsView); if s.close_sheet(from) { start_run(mut s, n.id) } }
         .Followed { toast } => if s.prefs.notify { s.offer(toast, call.n) } else { s.sheets.push(.TurnOnNotifications) }
         .Propose { repo, title } => if read<NewBranch>(status, body) is .Some(b) {
             let sheet = Sheet.NewPr { repo: repo.clone(), draft: false }
@@ -415,7 +422,7 @@ priv fn done(mut s: State, call: Call, status: i32, body: [u8]) {
             s.sheets.push(move sheet)
         }
         .SignedOut => s.leave("")
-        .Dropped { account } => { s.drop_key(account); let _ = s.sheets.try_pop() }
+        .Dropped { account } => { s.drop_key(account); let _ = s.close_sheet(from) }
     }
     if pr > 0 && !call.path.ends_with("/viewed") {
         if s.shows_pr(pr) { s.load_pr(pr) }

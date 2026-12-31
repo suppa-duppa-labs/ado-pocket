@@ -135,6 +135,7 @@ priv fn review(mut s: State, id: str, text: str, area: str) {
 }
 
 pub fn prepare(mut s: State, sheet: Sheet) {
+    s.forget_closed()
     match sheet {
         .AddSpace => start_adding(mut s)
         .WhatsNew { .. } => s.tell_all()

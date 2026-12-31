@@ -105,3 +105,14 @@ test "a picture that moves stands still for who wants less motion" {
         }
     }
 }
+
+test "a late answer leaves what is new open" {
+    let s = at_rest(["first"])
+    handle(mut s, .Open { sheet: .AddTag { pr: 5 } })
+    s.call(Call { method: "POST", path: "/api/prs/5/labels", then: .CloseSheet })
+    let call = waiting_at(s, "/api/prs/5/labels")[0].clone()
+    handle(mut s, .Close)
+    assert tells(mut s) == ["first"]
+    comes(mut s, .Done { call }, 200, "{\"ok\":true}")
+    assert s.shows_news()
+}

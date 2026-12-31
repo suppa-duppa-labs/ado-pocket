@@ -206,13 +206,16 @@ pub fn snippet_of(p: PrView, t: Thread, talks: bool = false) -> Option<(str, str
     snippet_in(d, set, t)
 }
 
+/// How many of its lines show above a comment: the last five.
+pub fn Anchor.shown_lines(a: Anchor) -> u64 { std.num.min(a.end + 1 - std.num.min(a.start, a.end), 5) }
+
 priv fn snippet_in(d: PrDetail, set: FileSet, t: Thread) -> Option<(str, str)> {
     let .Some(a) = t.anchor else { return .None }
     let .Some(side) = a.side else { return .None }
     for f in set.files {
         if f.path != a.path && (f.oldPath ?? "") != a.path { continue }
         let .Some(sha) = (if side is .left { f.oldSha.clone() } else { f.newSha.clone() }) else { return .None }
-        let from = if a.end > 4 { std.num.max(a.start, a.end - 4) } else { a.start }
+        let from = a.end + 1 - a.shown_lines()
         return .Some(("$sha:$from:${a.end}", "/api/repos/${d.repo.id}/lines?path=${encode(a.path)}&sha=$sha&from=$from&to=${a.end}"))
     }
     .None

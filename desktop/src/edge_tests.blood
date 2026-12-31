@@ -193,3 +193,24 @@ test "an edge begins where the scroll bar before it ends, and is as wide on the 
         }
     }
 }
+
+priv fn first_thread(s: State) -> f32 needs { Mac } {
+    let .Some(p) = s.pr else { return 0.0 }
+    let .Some(d) = p.detail.value else { return 0.0 }
+    let look = dressed(s, 1440.0)
+    look.talks = true
+    thread_height(mut look, s, p, d, d.threads[0], 640.0, true)
+}
+
+test "a thread is as tall before its code is there" {
+    provide { Mac } {
+        let s = signed_in()
+        handle(mut s, .OpenPr { id: 5 })
+        comes(mut s, .Pr { id: 5 }, 200, talk(5, "{\"id\":7,\"status\":\"active\",\"anchor\":{\"path\":\"src/a.ts\",\"side\":\"right\",\"start\":2,\"end\":9},\"comments\":[{\"id\":1,\"author\":$ANA,\"content\":\"Why\",\"createdAt\":\"2026-12-01T10:00:00Z\",\"edited\":false,\"likes\":[],\"mine\":false}]}"))
+        let tall = first_thread(s)
+        comes(mut s, .Files { pr: 5, compare: Compare {} }, 200, CHANGED)
+        assert first_thread(s) == tall
+        comes(mut s, .Snippet { key: "n1:5:9" }, 200, "[[[\"a\"]],[[\"b\"]],[[\"c\"]],[[\"d\"]],[[\"e\"]]]")
+        assert s.snippets.len() == 1 && first_thread(s) == tall
+    }
+}
