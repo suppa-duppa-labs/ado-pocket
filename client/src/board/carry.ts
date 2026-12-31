@@ -34,6 +34,8 @@ type Flight = {
   over: { section: HTMLElement; left: number; scroll: number; x: number } | null;
   /** The column the others were last given their widths for. */
   held: Hold | null;
+  /** How far the board has scrolled by itself since then. */
+  drift: number;
 };
 
 type Options = {
@@ -115,6 +117,7 @@ export function useCarry(options: Options) {
         hold: null,
         over: null,
         held: null,
+        drift: 0,
       };
       document.documentElement.dataset.carrying = '';
       window.getSelection()?.removeAllRanges();
@@ -144,6 +147,7 @@ export function useCarry(options: Options) {
       const { left = 0, scroll = 0 } = flight.over ?? {};
       const column = latest.current.columns[[...track.children].indexOf(section)];
       const stays = column !== undefined && !isBare(column);
+      flight.drift = 0;
       flight.held = holdUnder(track, section, flight.at.x, { left: left - scroll, scroll, stays });
     };
     /** A column that still glides may be on its way out from under a pointer that moved on. */
@@ -161,12 +165,13 @@ export function useCarry(options: Options) {
       isWithin(strip, x) ? [...strip.children].findIndex((name) => isWithin(name, x)) : -1;
 
     /** A bare column that has become wide stays so a little past its edges, or it would flicker there. */
-    const columnUnder = ({ at, over, held }: Flight): number => {
+    const columnUnder = ({ at, over, held, drift }: Flight): number => {
       const { columns, carried, thins } = latest.current;
       const sections = [...track.children];
       // While a board becomes narrower its scrolling is cut short, which shakes the columns under a pointer that rests.
       const rests = over?.x === at.x && over.section === held?.section && isGliding();
-      if (thins && rests && at.x >= held.left && at.x < held.right) return sections.indexOf(held.section);
+      const x = at.x + drift;
+      if (thins && rests && x >= held.left && x < held.right) return sections.indexOf(held.section);
       const reaches = (section: Element | undefined, before: number, after: number) => {
         if (!section) return false;
         const { left, right } = section.getBoundingClientRect();
@@ -266,8 +271,11 @@ export function useCarry(options: Options) {
         const edge = scaled(EDGE);
         const side = at.x < first + edge ? -1 : at.x > last - edge ? 1 : 0;
         if (thins) stayOver();
-        if (!phone) track.scrollLeft += pull(at.x, first, last, scaled(SCROLL_ZONE)) * passed;
-        else if (side === 0) flight.hold = null;
+        if (!phone) {
+          const was = track.scrollLeft;
+          track.scrollLeft += pull(at.x, first, last, scaled(SCROLL_ZONE)) * passed;
+          flight.drift += track.scrollLeft - was;
+        } else if (side === 0) flight.hold = null;
         else if (held(`${side}`, now, EDGE_HOLD_MS, NEXT_EDGE_HOLD_MS) && columns[shown + side])
           go(shown + side, behavior);
         const under = [...track.children].find((s) => isWithin(s, at.x));

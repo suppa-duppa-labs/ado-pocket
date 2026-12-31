@@ -514,3 +514,23 @@ test('a board scrolled sideways keeps its place when the setting changes', async
   await isThin(page, 'Pair review');
   expect(Math.abs((await edgesOf(page, 'Build')).left - left)).toBeLessThan(2);
 });
+
+for (const [side, to] of [
+  ['right', 1435],
+  ['left', 5],
+] as const)
+  test(`the lit column stays under the pointer while the board scrolls to the ${side} by itself`, async ({
+    app,
+  }) => {
+    const page = await app.open('/board');
+    await choose(page, 'Platform', 'Done');
+    await page.locator('.board-columns').evaluate((el) => el.scrollTo({ left: 1200 }));
+    await pick(page, 4350);
+    await watch(page);
+    await page.mouse.move(to, 300, { steps: 6 });
+    await page.waitForTimeout(1500);
+    const frames = (await seen(page)).filter((f) => f.x === to);
+    expect(Math.max(...frames.map((f) => f.off))).toBeLessThanOrEqual(24);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });

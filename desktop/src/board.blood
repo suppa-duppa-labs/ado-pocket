@@ -158,6 +158,8 @@ pub struct BoardLook {
     priv held: Option<Grip> = .None
     /// The edges the held lane is on its way to.
     priv edges: Option<(f32, f32)> = .None
+    /// How far the board has scrolled by itself since then.
+    priv drift: f32 = 0.0
     /// Where the pointer is on the board.
     priv at: f32 = 0.0
     /// Whether the names of thin lanes read across.
@@ -356,6 +358,7 @@ priv fn spread(mut look: Look, mut v: ui.View<Msg>, s: State, wide: f32) needs {
         if look.board.spot < look.board.turns && (look.board.at < kept.left - slack || look.board.at >= kept.left + kept.widths[h.lane] + slack) {
             let again = look.board.grip(h.lane, look.board.at)
             look.board.held = .Some(again)
+            look.board.drift = 0.0
             kept = look.board.held_under(thin, move goals, wide, again)
         }
         if !kept.by_scrolling { look.board.still = .None }
@@ -470,7 +473,7 @@ fn pull(at: f32, first: f32, last: f32) -> f32 {
 /// The lane under the pointer. One that opened for the card keeps it a little past its edges, so that it does not flicker there.
 fn BoardLook.lane_under(b: BoardLook, x: f32) -> u64 {
     // While a board becomes narrower its scrolling is cut short, which shakes the lanes under a pointer that rests.
-    if b.held is .Some(h) { if b.edges is .Some(e) { if b.at == x && b.spot < b.turns && x >= e.0 && x < e.1 { return h.lane } } }
+    if b.held is .Some(h) { if b.edges is .Some(e) { if b.at == x && b.spot < b.turns && x + b.drift >= e.0 && x + b.drift < e.1 { return h.lane } } }
     if b.aim is .Some(a) { if b.lanes[a.lane].bare && b.opens {
         let at = x + b.across.y
         if at >= b.across.top(a.lane) - OVERSTEP && at < b.across.top(a.lane + 1) + OVERSTEP { return a.lane }
@@ -485,10 +488,11 @@ priv fn carry_over(mut look: Look, s: State, c: Carry, wide: f32, tall: f32) {
     let (x, y) = (c.x - c.board_x, c.y - c.board_y - COLUMN_HEAD)
     let across = look.board.across.y
     look.board.across.go(across + pull(x, 0.0, wide) * passed)
+    look.board.drift += look.board.across.y - across
     let x = std.num.clamp(x, 0.0, wide - 1.0)
     let i = look.board.lane_under(x)
     if !look.board.lanes[i].bare { look.board.still = .Some(i) }
-    if (match look.board.held { .Some(h) => h.lane != i, .None => true }) { look.board.held = .Some(look.board.grip(i, x)) }
+    if (match look.board.held { .Some(h) => h.lane != i, .None => true }) { look.board.held = .Some(look.board.grip(i, x)); look.board.drift = 0.0 }
     look.board.at = x
     let up = look.board.lanes[i].reel.y
     look.board.lanes[i].reel.go(up + pull(y, 0.0, tall) * passed)

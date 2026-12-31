@@ -255,6 +255,23 @@ test "the lit lane is under the pointer wherever a ticket is carried, with 5 lan
 
 test "the lit lane is under the pointer wherever a ticket is carried, with 5 lanes in 1024 and tickets in 1, 2 and 3" { provide { Mac } { carries_about("1 2 3", 5, 1024.0) } }
 
+test "the lit lane stays under the pointer while the board scrolls by itself" {
+    provide { Mac } {
+        for x in [1435.0f32, 1400.0f32, 1385.0f32] {
+            let t = in_motion(boarded([if i == 4 || (i >= 16 && i <= 18) { [i + 1] } else { [] } for i in 0..20u64]), 1440.0)
+            grabs(mut t, 4)
+            for to in [x, 1440.0 - x, x] {
+                drags(mut t, to)
+                for _ in 0..90 {
+                    let .Some(lit) = lit_lane(t) else { assert false; return }
+                    assert to >= left_of(t, lit) - 24.0 && (to < left_of(t, lit + 1) + 24.0 || lit == 19)
+                    frame(mut t)
+                }
+            }
+        }
+    }
+}
+
 test "the names of thin lanes read across when all of them have room, and turn once at most during a drag" {
     provide { Mac } {
         assert shown(boarded([[], [1], [], []]), 1040.0).look.board.reads
