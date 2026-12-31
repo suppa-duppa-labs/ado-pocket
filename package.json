@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev:server": "bun --env-file=.env --watch server/index.ts",
-    "build": "vite build && bun scripts/build-sw.ts",
+    "build": "vite build && bun scripts/news.ts build && bun scripts/build-sw.ts",
     "start": "bun --env-file=.env server/index.ts",
     "try": "bun run build && bun test/try/main.ts",
     "engine": "scripts/engine.sh",
-    "check": "biome check . && tsc --noEmit && tsc -p client/sw --noEmit",
+    "check": "biome check . && bun scripts/news.ts check && tsc --noEmit && tsc -p client/sw --noEmit",
     "test": "bun test test",
     "e2e": "playwright test",
     "setup-link": "bun --env-file=.env scripts/setup-link.ts"

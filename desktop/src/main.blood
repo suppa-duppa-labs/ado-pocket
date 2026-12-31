@@ -6,6 +6,7 @@ pub fn main() -> u8 {
         let name = if named.is_empty() { NAME } else { named }
         let tied = app_info("PocketServer")
         let home = "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/$name"
+        let is_new = (std.sys.Fs.read_text("$home/settings.json") ?? "").is_empty()
         let prefs = recall(home)
         if !tied.is_empty() { prefs.account = .server; prefs.server = tied.clone() }
         let feed = if tied.is_empty() { std.sys.Env.var("ADO_POCKET_FEED") ?? FEED } else { "" }
@@ -16,6 +17,7 @@ pub fn main() -> u8 {
         secrets.retain({ x => !x.1.is_empty() })
         let s = State { prefs: prefs.clone(), saved: prefs.clone(), token: if prefs.account is .server | .none { secret_of(name, prefs.server) } else { "" }, secrets: move secrets, tied: move tied, version: app_info("CFBundleShortVersionString"), system_dark: Mac.dark() == 1, net: Net.new() }
         read_clock(mut s)
+        s.meet_news(read_news(g.web), is_new)
         let look = Look.new(palette_of(prefs.theme, s.dark()))
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()

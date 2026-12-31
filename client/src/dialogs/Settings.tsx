@@ -1,9 +1,10 @@
 import { AlertFillIcon, ChevronRightIcon, DashIcon, PlusIcon } from '@primer/octicons-react';
-import { type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { themes as colorThemes, type Palette, themeOf } from '../../../shared/themes';
 import type { Entrance } from '../../../shared/types';
 import { addPasskey } from '../auth';
 import { call, useEntrance } from '../entrance';
+import { newsFor } from '../news';
 import { needsInstall, useNotifications } from '../notifications';
 import { isDark, setPrefs, type TalkSide, type Theme, usePrefs } from '../prefs';
 import { SpaceTile } from '../SpaceSwitch';
@@ -16,6 +17,7 @@ import { toast } from '../ui/Toast';
 import { AddSpace } from './AddSpace';
 import { ShortcutsSheet } from './Shortcuts';
 import { SpaceSheet } from './SpaceSheet';
+import { WhatsNew } from './WhatsNew';
 
 const appearances: { value: Theme; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -125,6 +127,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       </div>
       {!touch && <ShortcutsRow />}
       <div className="rows">
+        <NewsRow touch={touch} />
         {entrance?.signIn === 'passkey' && (
           <button type="button" className="row link" onClick={passkey}>
             Add a passkey
@@ -135,6 +138,23 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </button>
       </div>
     </Sheet>
+  );
+}
+
+function NewsRow({ touch }: { touch: boolean }) {
+  const [opened, setOpened] = useState(false);
+  const news = useMemo(() => newsFor(touch), [touch]);
+  if (news.length === 0) return null;
+  return (
+    <>
+      <button type="button" className="row" onClick={() => setOpened(true)}>
+        <span>What's new</span>
+        <span className="row-end tone-muted">
+          <ChevronRightIcon />
+        </span>
+      </button>
+      {opened && <WhatsNew news={news} onClose={() => setOpened(false)} />}
+    </>
   );
 }
 

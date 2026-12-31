@@ -45,6 +45,8 @@ pub fn declare(s: State, g: Rig, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.carries() { sh.every("carry", std.time.millis(16), .Haul) }
     if s.selection is .Some(c) { if c.held { sh.every("pull", std.time.millis(16), .Nothing) } }
     if s.is_collecting() { sh.every("search", std.time.seconds(3), .Search) }
+    if s.phase is .In && !s.untold().is_empty() { sh.every("news", std.time.millis(500), .OfferNews) }
+    if s.shows_news() { sh.every("film", std.time.millis(20), .Nothing) }
     if s.shows_phone() { sh.every("phone", std.time.seconds(2), .PhoneLook) }
     if s.guiding is .Some(_) || s.sheets.find_index({ x => x is .Settings }) is .Some(_) { sh.every("browsers", std.time.seconds(1), .ReadBrowsers) }
     sh.every("feed", std.time.seconds(6 * 3600), .Do { order: .Look })
@@ -71,6 +73,7 @@ pub fn run_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: 
     tend_selection(mut r, mut s, mut look)
     show_pointer(mut r, mut s, look)
     carry_out(mut r, mut s, mut look, mut g)
+    play_films(mut r, s, mut look)
     if s.spare.is_empty() { s.spare = random_name() }
     if g.live {
         let zoom = s.zoom()
@@ -185,6 +188,42 @@ priv fn keep_code(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, url: s
     r.invalidate(ui.app.MAIN)
 }
 
+priv fn show_frame(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look, name: str, p: Option<Pixels>) needs { ui.WindowHost } {
+    let shot = Shot { failed: true }
+    let was = look.shots.lookup_str(name)
+    let _ = r.with_window(ui.app.MAIN, { mut w =>
+        if p is .Some(x) { let id = w.upload_image(x.rgba, x.w, x.h); shot = Shot { id, half: id, quarter: id, w: x.w.to_f32(), h: x.h.to_f32(), pixels: x.w.to_f32() } }
+        if was is .Some(old) { if !old.failed { w.release_image(old.id) } }
+    })
+    look.shots.insert(name.clone(), shot)
+    r.invalidate(ui.app.MAIN)
+}
+
+priv fn keep_news(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut look: Look, g: Rig, name: str) needs { ui.WindowHost, Mac, std.sys.Fs } {
+    if look.shots.contains_str(name) { return }
+    let film = Film { name: name.clone(), data: std.sys.Fs.read("${g.web}/news/${name[NEWS_PICTURE.len()..]}") ?? [] }
+    let first = film.turn(s.clock.now)
+    show_frame(mut r, mut look, name, first)
+    look.films.retain({ f => f.name != name })
+    if film.frames > 1 { look.films.push(move film) }
+}
+
+/// Brings the next frame of every picture that moves and is in sight. Lets go of them all once the news are closed.
+priv fn play_films(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut look: Look) needs { ui.WindowHost, Mac } {
+    if !s.shows_news() {
+        let names = [n.clone() for n in look.shots.keys_view() if n.starts_with(NEWS_PICTURE)]
+        for name in names { if look.shots.remove(name) is .Some(old) { if !old.failed { let _ = r.with_window(ui.app.MAIN, { mut w => w.release_image(old.id) }) } } }
+        look.films = []
+        return
+    }
+    if s.still { return }
+    let due = [f.name.clone() for f in look.films if f.until <= s.clock.now]
+    if due.is_empty() { return }
+    for name in seen_in_sheet(mut r, look, due) {
+        if look.films.find_index({ f => f.name == name }) is .Some(i) { let next = look.films[i].turn(s.clock.now); if next is .Some(_) { show_frame(mut r, mut look, name, next) } }
+    }
+}
+
 priv fn drop_pictures(mut r: ui.app.Runner<ui.app.Main, Msg>, mut look: Look) needs { ui.WindowHost } {
     for s in look.shots.values_view() { if !s.failed { let _ = r.with_window(ui.app.MAIN, { mut w => w.release_image(s.id); if s.half != s.id { w.release_image(s.half); w.release_image(s.quarter) } }) } }
     look.shots = std.Map.new<str, Shot>()
@@ -195,7 +234,7 @@ fn cookie(s: State, g: Rig) -> str { if s.token.is_empty() { "" } else { "${g.co
 
 priv fn carry_out(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut look: Look, mut g: Rig) needs { ui.WindowHost, Mac, std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.desktop.CredentialHost } {
     if look.space != s.net.space { look.wanted = []; look.pages = [] }
-    for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if !look.shots.contains_str(look.shot_key(url)) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
+    for url in look.wanted { if url.starts_with(QR) { keep_code(mut r, mut look, url) } else if url.starts_with(NEWS_PICTURE) { keep_news(mut r, s, mut look, g, url) } else if !look.shots.contains_str(look.shot_key(url)) && !s.net.asking(url) { s.net.ask(.Picture { url: url.clone() }, "GET", url) } }
     look.wanted = []
     for page in look.pages { s.load_page(page) }
     look.pages = []

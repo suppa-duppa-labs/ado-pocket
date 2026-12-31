@@ -28,6 +28,7 @@ export default defineConfig({
         'edges.spec.ts',
         'shortcuts.spec.ts',
         'extension.spec.ts',
+        'news.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, channel: 'chromium' },
     },
@@ -44,6 +45,7 @@ export default defineConfig({
         'conversation.spec.ts',
         'spaces.spec.ts',
         'links.spec.ts',
+        'news.spec.ts',
       ],
       use: {
         ...devices['iPhone 15 Pro'],
