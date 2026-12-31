@@ -2,8 +2,9 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { BoardColumn, Card } from '../../../shared/types';
 import { safeInsets, scaled } from '../size';
 import { type Point, watchPress } from '../ui/stillPress';
-import { airborne, gliding, still, whenOver, whenWide } from './glide';
+import { airborne, gliding, isGliding, still, whenOver, whenWide } from './glide';
 import { accepts, find, isBare, type Place, samePlace } from './places';
+import { type Hold, holdUnder, letGo } from './widths';
 
 const PRESS_MS = 400;
 const MOUSE_SLOP = 5;
@@ -30,7 +31,11 @@ type Flight = {
   frame: number;
   time: number;
   hold: { on: string; since: number; again: boolean } | null;
-  over: { section: HTMLElement; left: number; scroll: number } | null;
+  over: { section: HTMLElement; left: number; scroll: number; x: number } | null;
+  /** The column the others were last given their widths for. */
+  held: Hold | null;
+  /** How far the board has scrolled by itself since then. */
+  drift: number;
 };
 
 type Options = {
@@ -111,6 +116,8 @@ export function useCarry(options: Options) {
         time: performance.now(),
         hold: null,
         over: null,
+        held: null,
+        drift: 0,
       };
       document.documentElement.dataset.carrying = '';
       window.getSelection()?.removeAllRanges();
@@ -128,7 +135,26 @@ export function useCarry(options: Options) {
       if (!now) return;
       const same = to && now.to ? samePlace(to, now.to) : to === now.to;
       if (same && now.named === named) return;
-      gliding(() => show({ ...now, to, named }), { carried: now.card.id });
+      gliding(() => show({ ...now, to, named }), { carried: now.card.id, settle: holdOver });
+    };
+    const holdOver = () => {
+      if (!latest.current.thins || !flight) return;
+      if (landing) return letGo(track);
+      const section = flight.over?.section;
+      if (section && section !== flight.held?.section) hold(flight, section);
+    };
+    const hold = (flight: Flight, section: HTMLElement) => {
+      const { left = 0, scroll = 0 } = flight.over ?? {};
+      const column = latest.current.columns[[...track.children].indexOf(section)];
+      const stays = column !== undefined && !isBare(column);
+      flight.drift = 0;
+      flight.held = holdUnder(track, section, flight.at.x, { left: left - scroll, scroll, stays });
+    };
+    /** A column that still glides may be on its way out from under a pointer that moved on. */
+    const isLeaving = ({ over, held, at }: Flight, column: BoardColumn | undefined) => {
+      if (!column || over?.section !== held?.section || !isGliding()) return false;
+      const slack = isBare(column) ? scaled(OVERSTEP) : 0;
+      return held !== null && (at.x < held.left - slack || at.x >= held.right + slack);
     };
 
     const isWithin = (el: Element, x: number) => {
@@ -139,9 +165,13 @@ export function useCarry(options: Options) {
       isWithin(strip, x) ? [...strip.children].findIndex((name) => isWithin(name, x)) : -1;
 
     /** A bare column that has become wide stays so a little past its edges, or it would flicker there. */
-    const columnUnder = ({ at }: Flight): number => {
+    const columnUnder = ({ at, over, held, drift }: Flight): number => {
       const { columns, carried, thins } = latest.current;
       const sections = [...track.children];
+      // While a board becomes narrower its scrolling is cut short, which shakes the columns under a pointer that rests.
+      const rests = over?.x === at.x && over.section === held?.section && isGliding();
+      const x = at.x + drift;
+      if (thins && rests && x >= held.left && x < held.right) return sections.indexOf(held.section);
       const reaches = (section: Element | undefined, before: number, after: number) => {
         if (!section) return false;
         const { left, right } = section.getBoundingClientRect();
@@ -149,6 +179,9 @@ export function useCarry(options: Options) {
       };
       const open = columns.findIndex((c) => c.id === carried?.to?.column && isBare(c));
       if (thins && reaches(sections[open], OVERSTEP, OVERSTEP)) return open;
+      const last = sections.at(-1);
+      if (thins && last && isWithin(track, at.x) && at.x >= last.getBoundingClientRect().right)
+        return sections.length - 1;
       return sections.findIndex((s) => reaches(s, GAP, 0));
     };
 
@@ -159,7 +192,8 @@ export function useCarry(options: Options) {
       if (!over) return;
       const left = fromStart(over.section);
       const column = latest.current.columns[[...track.children].indexOf(over.section)];
-      if (column && !isBare(column) && Math.abs(left - over.left) >= 0.5) {
+      const isKept = flight?.held?.section !== over.section || flight.held.byScrolling;
+      if (isKept && column && !isBare(column) && Math.abs(left - over.left) >= 0.5) {
         // A board that became narrower may have been scrolled back to its end already.
         const isCut = over.scroll > track.scrollWidth - track.clientWidth;
         track.scrollLeft = (isCut ? over.scroll : track.scrollLeft) + left - over.left;
@@ -237,8 +271,11 @@ export function useCarry(options: Options) {
         const edge = scaled(EDGE);
         const side = at.x < first + edge ? -1 : at.x > last - edge ? 1 : 0;
         if (thins) stayOver();
-        if (!phone) track.scrollLeft += pull(at.x, first, last, scaled(SCROLL_ZONE)) * passed;
-        else if (side === 0) flight.hold = null;
+        if (!phone) {
+          const was = track.scrollLeft;
+          track.scrollLeft += pull(at.x, first, last, scaled(SCROLL_ZONE)) * passed;
+          flight.drift += track.scrollLeft - was;
+        } else if (side === 0) flight.hold = null;
         else if (held(`${side}`, now, EDGE_HOLD_MS, NEXT_EDGE_HOLD_MS) && columns[shown + side])
           go(shown + side, behavior);
         const under = [...track.children].find((s) => isWithin(s, at.x));
@@ -251,8 +288,14 @@ export function useCarry(options: Options) {
         }
         const index = columnUnder(flight);
         const section = track.children[index] as HTMLElement | undefined;
-        flight.over = section ? { section, left: fromStart(section), scroll: track.scrollLeft } : null;
+        flight.over = section
+          ? { section, left: fromStart(section), scroll: track.scrollLeft, x: at.x }
+          : null;
         aim(placeUnder(flight, index));
+        if (thins && section && isLeaving(flight, columns[index])) {
+          const leaving = flight;
+          gliding(() => hold(leaving, section), { carried: card.id });
+        }
         if (thins) stayOver();
       }
       flight.frame = requestAnimationFrame(fly);
@@ -292,6 +335,7 @@ export function useCarry(options: Options) {
         gliding(() => show(null), {
           carried: card.id,
           settle: () => {
+            letGo(track);
             if (top !== undefined && !name)
               holdAt(track.querySelector<HTMLElement>(`li[data-ticket="${card.id}"]`), top);
           },

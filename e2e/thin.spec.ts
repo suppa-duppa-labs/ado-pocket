@@ -3,6 +3,7 @@ import { expect, prefer, test } from './app';
 
 const THIN = 40;
 const LEAST = 236;
+const WIDEST = 440;
 const SCROLL_ZONE = 64;
 
 const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
@@ -10,12 +11,17 @@ const cardOf = (page: Page, id: number) => page.locator(`li[data-ticket="${id}"]
 const track = (page: Page) => page.locator('.board-columns');
 const widthOf = async (page: Page, name: string) =>
   Math.round((await column(page, name).boundingBox())?.width ?? 0);
-const isThin = (page: Page, name: string) => expect.poll(() => widthOf(page, name)).toBe(THIN);
+const widths = (page: Page) =>
+  page
+    .locator('.board-column')
+    .evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().width)));
 const thinOnes = (page: Page) =>
-  page.locator('.board-column').evaluateAll((all, thin) => {
-    const names = all.filter((el) => Math.round(el.getBoundingClientRect().width) === thin);
+  page.locator('.board-column').evaluateAll((all) => {
+    const widths = all.map((el) => Math.round(el.getBoundingClientRect().width));
+    const names = all.filter((_, i) => (widths[i] ?? 0) < Math.max(...widths) - 1);
     return names.map((el) => el.getAttribute('aria-label'));
-  }, THIN);
+  });
+const isThin = (page: Page, name: string) => expect.poll(() => thinOnes(page)).toContain(name);
 const isAsWideAs = async (page: Page, name: string, other: string) =>
   expect
     .poll(async () => Math.abs((await widthOf(page, name)) - (await widthOf(page, other))))
@@ -46,10 +52,11 @@ async function move(page: Page, id: number, to: string) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
+type Frame = { lit: string; off: number; x: number };
 /** Notes, on every frame, the column that is lit and how far the pointer is outside of it. */
 const watch = (page: Page) =>
   page.evaluate(() => {
-    const seen: { lit: string; off: number }[] = [];
+    const seen: Frame[] = [];
     let x = 0;
     window.addEventListener('pointermove', (e) => {
       x = e.clientX;
@@ -58,24 +65,185 @@ const watch = (page: Page) =>
       const lit = document.querySelector('.card-gap')?.closest('.board-column');
       if (lit) {
         const { left, right } = lit.getBoundingClientRect();
-        seen.push({ lit: lit.getAttribute('aria-label') ?? '', off: Math.max(0, left - x, x - right) });
+        seen.push({ lit: lit.getAttribute('aria-label') ?? '', off: Math.max(0, left - x, x - right), x });
       }
       requestAnimationFrame(look);
     };
     look();
     Object.assign(window, { seen });
   });
-const seen = (page: Page) =>
-  page.evaluate(() => (window as unknown as { seen: { lit: string; off: number }[] }).seen.splice(0));
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: Frame[] }).seen.splice(0));
+/** The columns lit while the pointer rested, for each place where that was not just one after the one lit before it came. */
+const turnsAtRest = (frames: Frame[]) => {
+  const places: Frame[][] = [];
+  for (const frame of frames) {
+    if (places.at(-1)?.[0]?.x === frame.x) places.at(-1)?.push(frame);
+    else places.push([frame]);
+  }
+  return places.map(inTurn).filter((lit, i, all) => {
+    const own = i > 0 && lit[0] === all[i - 1]?.at(-1) ? lit.slice(1) : lit;
+    return own.length > 1;
+  });
+};
 const inTurn = (frames: { lit: string }[]) =>
   frames.map((f) => f.lit).filter((lit, i, all) => lit !== all[i - 1]);
 
+/** Shows a board with these columns, and so many tickets in some of them. */
+async function show(page: Page, names: string[], tickets: Record<string, number>) {
+  await page.route(/\/board\?/, async (route) => {
+    const answer = await route.fetch();
+    const board = await answer.json();
+    const [first] = board.columns;
+    const [lane] = board.lanes;
+    const cards = board.columns.flatMap((c: typeof first) => c.groups.flatMap((g: Group) => g.cards));
+    let id = 6000;
+    const fill = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({ ...cards[i % cards.length], id: id++, order: id }));
+    board.lanes = [lane];
+    board.columns = names.map((name) => ({
+      ...{ ...first, id: name, name, split: false, latestFirst: false, more: false },
+      types: [...new Set(cards.map((c: { type: { name: string } }) => c.type.name))],
+      groups: tickets[name] ? [{ name: '', lane: lane.id, done: false, cards: fill(tickets[name]) }] : [],
+    }));
+    await route.fulfill({ response: answer, json: board });
+  });
+}
+type Group = { cards: { type: { name: string } }[] };
+const ELEVEN =
+  'New,Ready,Analysis,Design,Selected,In progress,Code review,Testing,Accepted,Released,Closed'.split(',');
+
+test('a column with tickets has a limit, and the ones without share the rest up to that', async ({
+  app,
+  page,
+}) => {
+  await show(page, ELEVEN, { 'In progress': 9 });
+  await page.setViewportSize({ width: 1740, height: 900 });
+  await app.open('/board');
+  const across = (rest: number, own: number) => ELEVEN.map((n) => (n === 'In progress' ? own : rest));
+  await expect.poll(() => widths(page)).toEqual(across(130, WIDEST));
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(() => widths(page)).toEqual(across(THIN, 400));
+  await page.setViewportSize({ width: 5000, height: 900 });
+  await expect.poll(() => widths(page)).toEqual(across(WIDEST, WIDEST));
+});
+
+test('the names of columns without tickets read across when all have room for them, and are turned otherwise', async ({
+  app,
+  page,
+}) => {
+  const names = ['New', 'Waiting for the release window', 'In progress', 'Development', 'Closed'];
+  await show(page, names, { 'In progress': 4 });
+  await page.setViewportSize({ width: 860, height: 900 });
+  await app.open('/board');
+  const name = (of: string) => column(page, of).getByRole('heading').locator('.ellipsis');
+  const isTurned = (of: string) =>
+    name(of).evaluate((el) => getComputedStyle(el).writingMode === 'vertical-rl');
+  await expect.poll(() => isTurned('Waiting for the release window')).toBe(false);
+  for (const of of names.filter((n) => n !== 'In progress')) {
+    expect(await isTurned(of)).toBe(false);
+    const [text, strip] = [await name(of).boundingBox(), await edgesOf(page, of)];
+    expect((text?.x ?? 0) + (text?.width ?? 0)).toBeLessThanOrEqual(strip.right);
+  }
+  await page.setViewportSize({ width: 800, height: 900 });
+  for (const of of ['New', 'Development', 'Closed']) await expect.poll(() => isTurned(of)).toBe(true);
+});
+
+test('a ticket let go beside the last column of a wide window goes into it', async ({ app, page }) => {
+  await show(page, ['To do', 'Doing', 'Done'], { Doing: 2 });
+  await page.setViewportSize({ width: 2200, height: 900 });
+  await app.open('/board');
+  await expect.poll(() => widths(page)).toEqual([WIDEST, WIDEST, WIDEST]);
+  await pick(page, 6000);
+  await page.mouse.move(1900, 300, { steps: 6 });
+  await expect(column(page, 'Done').locator('.card-gap')).toHaveCount(1);
+  expect(await widths(page)).toEqual([WIDEST, WIDEST, WIDEST]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+});
+
+for (const motion of ['no-preference', 'reduce'] as const)
+  test(`a full column stays under the pointer while the others get their room back, with motion: ${motion}`, async ({
+    app,
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion });
+    await show(page, ELEVEN, { 'In progress': 9 });
+    await page.setViewportSize({ width: 1512, height: 900 });
+    await app.open('/board');
+    await pick(page, 6000);
+    for (const [from, side] of [
+      ['Released', 'left'],
+      ['Ready', 'right'],
+    ] as const) {
+      const thin = await edgesOf(page, from);
+      await page.mouse.move((thin.left + thin.right) / 2, 300);
+      await expect.poll(() => widthOf(page, from)).toBe(WIDEST);
+      await page.waitForTimeout(300);
+      const x = (await edgesOf(page, 'In progress'))[side] + (side === 'left' ? 25 : -25);
+      await page.mouse.move(x, 300);
+      await expect.poll(() => widthOf(page, from)).toBeLessThan(WIDEST / 2);
+      await page.waitForTimeout(300);
+      const { left, right } = await edgesOf(page, 'In progress');
+      expect(x).toBeGreaterThan(left);
+      expect(x).toBeLessThan(right);
+      await expect(column(page, 'In progress').locator('.card-gap')).toHaveCount(1);
+    }
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect.poll(async () => (await edgesOf(page, 'In progress')).left).toBeCloseTo(536, 0);
+  });
+
+for (const { how, width, tickets } of [
+  { how: 'with one full column', width: 1512, tickets: { 'In progress': 9 } },
+  { how: 'with full columns at its ends', width: 1512, tickets: { New: 2, Released: 2 } },
+  {
+    how: 'that no longer fits when a column opens',
+    width: 1240,
+    tickets: { Ready: 2, Design: 1, 'In progress': 3, Accepted: 2 },
+  },
+])
+  test(`wherever a ticket is carried on a board ${how}, the lit column stays under the pointer`, async ({
+    app,
+    page,
+  }) => {
+    test.slow();
+    await show(page, ELEVEN, tickets);
+    await page.setViewportSize({ width, height: 900 });
+    await app.open('/board');
+    await pick(page, 6000);
+    await watch(page);
+    let seed = 9;
+    const oneOf = <T>(all: T[]) => {
+      seed = (seed * 16807) % 2147483647;
+      return all[seed % all.length] as T;
+    };
+    const full = Object.keys(tickets);
+    const thin = ELEVEN.filter((name) => !full.includes(name));
+    for (let i = 0; i < 32; i++) {
+      const { left, right } = await edgesOf(page, oneOf(i % 2 === 0 ? thin : full));
+      const x = left + (right - left) * oneOf([0.1, 0.3, 0.5, 0.7, 0.9]);
+      if (x < 70 || x > width - 70) continue;
+      await page.mouse.move(x, 300);
+      const rests = oneOf([true, true, false]);
+      await page.waitForTimeout(rests ? 360 : 60);
+      const frames = await seen(page);
+      expect(turnsAtRest(frames)).toEqual([]);
+      if (rests) expect(frames.at(-1)?.off).toBeLessThanOrEqual(12);
+    }
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(page.locator('.board-column[style]')).toHaveCount(0);
+  });
+
 test('a column without tickets is thin and says its name and count, and the others share the room', async ({
   app,
+  page,
 }) => {
-  const page = await app.open('/board');
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await app.open('/board');
   await choose(page, 'Payments', 'Released');
   await isThin(page, 'Released');
+  expect(await widthOf(page, 'Released')).toBe(THIN);
   const heading = column(page, 'Released').getByRole('heading', { name: 'Released' });
   await expect(heading.locator('.count')).toHaveText('0');
   for (const part of [heading.locator('.ellipsis'), heading.locator('.count')]) {
@@ -86,7 +254,7 @@ test('a column without tickets is thin and says its name and count, and the othe
   }
   expect(await heading.locator('.ellipsis').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
   for (const name of ['Backlog', 'Doing', 'Checking'])
-    expect(Math.abs((await widthOf(page, name)) - (1440 - THIN) / 3)).toBeLessThanOrEqual(1);
+    expect(Math.abs((await widthOf(page, name)) - (1000 - THIN) / 3)).toBeLessThanOrEqual(1);
 });
 
 test('a thin column is as wide as the others while a ticket is over it, and once it is in it', async ({
@@ -102,7 +270,7 @@ test('a thin column is as wide as the others while a ticket is over it, and once
   await page.mouse.move(700, 300, { steps: 8 });
   await isThin(page, 'Released');
   await expect(column(page, 'Checking').locator('.card')).toHaveCount(1);
-  expect(await thinOnes(page)).toEqual(['Released']);
+  await expect.poll(() => thinOnes(page)).toEqual(['Released']);
 
   await page.mouse.move((await edgesOf(page, 'Released')).left + 20, 300, { steps: 8 });
   await isAsWideAs(page, 'Released', 'Checking');
@@ -301,6 +469,14 @@ test('without motion the columns have their widths at once', async ({ app, page 
   await isThin(page, 'Checking');
 });
 
+test('without the setting no column has a limit', async ({ app, page }) => {
+  await prefer(page, { thinColumns: false });
+  await show(page, ['To do', 'Doing', 'Done'], { Doing: 2 });
+  await page.setViewportSize({ width: 2100, height: 900 });
+  await app.open('/board');
+  await expect.poll(() => widths(page)).toEqual([700, 700, 700]);
+});
+
 test('a setting keeps every column as wide as the others', async ({ app }) => {
   const page = await app.open('/board');
   await choose(page, 'Payments', 'Released');
@@ -338,3 +514,23 @@ test('a board scrolled sideways keeps its place when the setting changes', async
   await isThin(page, 'Pair review');
   expect(Math.abs((await edgesOf(page, 'Build')).left - left)).toBeLessThan(2);
 });
+
+for (const [side, to] of [
+  ['right', 1435],
+  ['left', 5],
+] as const)
+  test(`the lit column stays under the pointer while the board scrolls to the ${side} by itself`, async ({
+    app,
+  }) => {
+    const page = await app.open('/board');
+    await choose(page, 'Platform', 'Done');
+    await page.locator('.board-columns').evaluate((el) => el.scrollTo({ left: 1200 }));
+    await pick(page, 4350);
+    await watch(page);
+    await page.mouse.move(to, 300, { steps: 6 });
+    await page.waitForTimeout(1500);
+    const frames = (await seen(page)).filter((f) => f.x === to);
+    expect(Math.max(...frames.map((f) => f.off))).toBeLessThanOrEqual(24);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });

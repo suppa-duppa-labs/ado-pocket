@@ -138,6 +138,12 @@ priv fn Setting.split_word(mut s: Setting, mut widths: Widths, p: Piece, width: 
     }
 }
 
+pub fn Setting.last_wide(s: Setting) -> f32 {
+    let wide: f32 = 0.0
+    for p in s.pieces { if p.line + 1 == s.lines { wide += p.w } }
+    wide
+}
+
 pub fn Setting.text(s: Setting) -> str {
     let out = ""
     for r in s.runs { out.push(r.text) }

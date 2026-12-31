@@ -35,6 +35,7 @@ import { firstOf, KeepAcross } from './KeepAcross';
 import { KeepPlace } from './KeepPlace';
 import { useMoved } from './moves';
 import { accepts, indexIn, inGroup, isBare, thinIn, withEveryGroup } from './places';
+import { useNamesAcross } from './widths';
 
 const PLACE = 'board-column';
 const STILL_MS = 120;
@@ -377,6 +378,7 @@ function Columns(props: ColumnsProps) {
     [lifted, lifted || current],
   );
   const thin = thins ? thinIn(columns, carried?.to?.column ?? null) : [];
+  useNamesAcross(track, thin.join(), lifted);
 
   const id = columns[at]?.id;
   useEffect(() => {
@@ -443,6 +445,7 @@ function Columns(props: ColumnsProps) {
       <div
         className="board-columns"
         data-movable={board.canMove || undefined}
+        data-capped={thins || undefined}
         ref={track}
         onFocus={onFocus}
         onPointerDown={() => {
